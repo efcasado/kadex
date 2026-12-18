@@ -51,9 +51,53 @@ defmodule Kadex.IDTest do
     end
   end
 
+  describe "common_prefix_length/2" do
+    test "counts shared leading bits" do
+      zero = <<0::160>>
+
+      assert ID.common_prefix_length(zero, <<1::1, 0::159>>) == 0
+      assert ID.common_prefix_length(zero, <<0::159, 1::1>>) == 159
+      assert ID.common_prefix_length(zero, zero) == 160
+    end
+
+    test "is symmetric" do
+      left = ID.new()
+      right = ID.new()
+      forward = ID.common_prefix_length(left, right)
+      reverse = ID.common_prefix_length(right, left)
+
+      assert forward == reverse
+    end
+  end
+
+  describe "bucket_index/2" do
+    test "uses the common prefix length for distinct identifiers" do
+      zero = <<0::160>>
+
+      assert ID.bucket_index(zero, <<1::1, 0::159>>) == 0
+      assert ID.bucket_index(zero, <<0::159, 1::1>>) == 159
+    end
+
+    test "returns nil for identical identifiers" do
+      id = ID.new()
+
+      assert is_nil(ID.bucket_index(id, id))
+    end
+  end
+
   test "distance/2 rejects invalid identifiers" do
     assert_raise ArgumentError, "expected two 20-byte identifiers", fn ->
       ID.distance(<<0>>, ID.new())
+    end
+  end
+
+  test "prefix helpers reject invalid identifiers" do
+    assert_raise ArgumentError, "expected two 20-byte identifiers", fn ->
+      ID.common_prefix_length(<<0>>, ID.new())
+    end
+
+    assert_raise ArgumentError, "expected two 20-byte identifiers", fn ->
+      ID.bucket_index(<<0>>, ID.new())
     end
   end
 end

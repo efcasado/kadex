@@ -30,6 +30,23 @@ Kadex.ID.distance(left, right)
 # => 6
 ```
 
+### Contacts
+
+Transports own endpoint validation and representation. A local transport can
+use a PID instead of a host and port:
+
+```elixir
+defmodule MyApp.LocalTransport do
+  @behaviour Kadex.Transport
+
+  @impl true
+  def valid_endpoint?(endpoint), do: is_pid(endpoint)
+end
+
+id = Kadex.ID.new()
+contact = Kadex.Contact.new(id, MyApp.LocalTransport, self())
+```
+
 ## Development
 
 Install [mise](https://mise.jdx.dev/). Tool versions are defined in [mise.toml](mise.toml).
