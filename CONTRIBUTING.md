@@ -1,0 +1,42 @@
+# Contributing to Kadex
+
+Kadex welcomes focused contributions that make the protocol easier to understand as well as easier to use.
+
+## Development setup
+
+Install [mise](https://mise.jdx.dev/), then run:
+
+```sh
+mise install
+mise setup
+```
+
+The tool versions are defined in [mise.toml](mise.toml).
+
+## Verification
+
+Format the code and run all checks before opening a pull request:
+
+```sh
+mix format
+mise check
+```
+
+`mise check` verifies formatting, compiles with warnings as errors, runs Credo, and runs the test suite. If you cannot run a check in your environment, say so in the pull request.
+
+## Design guidelines
+
+- Start with observable behavior and a test that explains it.
+- Keep protocol logic pure where practical.
+- Put sockets, timers, and other side effects at the edges.
+- Prefer direct control flow and explicit state.
+- Do not add runtime dependencies without discussing the tradeoff.
+- Do not add abstractions for possible future protocols before they are needed.
+- Update module documentation and the README when public behavior changes.
+- Keep tests readable. A test should help a new contributor understand the protocol.
+
+## Pull requests
+
+Keep each pull request focused on one contribution and include the tests and documentation it needs.
+
+We use Conventional Commits for commit messages and pull request titles, such as `feat:`, `fix:`, `docs:`, `test:`, `ci:`, and `chore:`.

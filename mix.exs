@@ -1,0 +1,52 @@
+defmodule Kadex.MixProject do
+  use Mix.Project
+
+  def project do
+    [
+      app: :kadex,
+      version: "0.1.0",
+      elixir: "~> 1.20",
+      start_permanent: Mix.env() == :prod,
+      deps: deps(),
+      name: "Kadex",
+      description: description(),
+      package: package(),
+      docs: docs(),
+      source_url: "https://github.com/efcasado/kadex"
+    ]
+  end
+
+  def application do
+    [
+      extra_applications: [:crypto]
+    ]
+  end
+
+  defp deps do
+    [
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false}
+    ]
+  end
+
+  defp description do
+    "A Kademlia distributed hash table library for Elixir."
+  end
+
+  defp package do
+    [
+      files: ~w(lib .formatter.exs mix.exs README.md CONTRIBUTING.md LICENSE),
+      licenses: ["MIT"],
+      links: %{
+        "GitHub" => "https://github.com/efcasado/kadex"
+      }
+    ]
+  end
+
+  defp docs do
+    [
+      main: "Kadex",
+      extras: ["README.md", "CONTRIBUTING.md"]
+    ]
+  end
+end

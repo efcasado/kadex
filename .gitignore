@@ -1,0 +1,13 @@
+/_build/
+/cover/
+/deps/
+/doc/
+/.fetch
+/tmp/
+*.ez
+*.beam
+erl_crash.dump
+.elixir_ls/
+.DS_Store
+*~
+mise.local.toml
