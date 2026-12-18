@@ -32,19 +32,29 @@ Kadex.ID.distance(left, right)
 
 ### Contacts
 
-Transports own endpoint validation and representation. A local transport can
-use a PID instead of a host and port:
+A contact pairs an identifier with an endpoint, and the contact's transport
+decides what a valid endpoint is. `Kadex.Transport.LocalProcess` connects
+nodes that run as processes in the same VM, so its endpoints are PIDs:
 
 ```elixir
-defmodule MyApp.LocalTransport do
-  @behaviour Kadex.Transport
+contact = Kadex.Contact.new(Kadex.ID.new(), Kadex.Transport.LocalProcess, self())
+```
 
-  @impl true
-  def valid_endpoint?(endpoint), do: is_pid(endpoint)
+### Transports
+
+A transport has per-node state: the node process opens it once, sends with
+`deliver/3` and recognizes incoming messages with `handle_message/2`:
+
+```elixir
+alias Kadex.Transport.LocalProcess
+
+{:ok, state, endpoint} = LocalProcess.open([])
+:ok = LocalProcess.deliver(state, endpoint, {:ping, 1})
+
+receive do
+  info -> LocalProcess.handle_message(info, state)
 end
-
-id = Kadex.ID.new()
-contact = Kadex.Contact.new(id, MyApp.LocalTransport, self())
+# => {:ok, endpoint, {:ping, 1}, state}
 ```
 
 ### Routing table
@@ -58,7 +68,7 @@ recently seen one to make room for a new contact:
 
 ```elixir
 table = Kadex.RoutingTable.new(id)
-other = Kadex.Contact.new(Kadex.ID.new(), MyApp.LocalTransport, self())
+other = Kadex.Contact.new(Kadex.ID.new(), Kadex.Transport.LocalProcess, self())
 table = Kadex.RoutingTable.upsert(table, other)
 
 Kadex.RoutingTable.closest_to(table, id)
