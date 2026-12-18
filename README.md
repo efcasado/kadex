@@ -47,6 +47,22 @@ id = Kadex.ID.new()
 contact = Kadex.Contact.new(id, MyApp.LocalTransport, self())
 ```
 
+### Routing table
+
+`Kadex.RoutingTable` stores contacts in 160 k-buckets indexed by common
+prefix length. Each bucket holds up to `k` contacts ordered from least to
+most recently seen, and full buckets park new contacts in a replacement
+cache until a slot frees up:
+
+```elixir
+table = Kadex.RoutingTable.new(id)
+other = Kadex.Contact.new(Kadex.ID.new(), MyApp.LocalTransport, self())
+table = Kadex.RoutingTable.upsert(table, other)
+
+Kadex.RoutingTable.closest_to(table, id)
+# => [other]
+```
+
 ## Development
 
 Install [mise](https://mise.jdx.dev/). Tool versions are defined in [mise.toml](mise.toml).

@@ -1,0 +1,191 @@
+defmodule Kadex.RoutingTable do
+  @moduledoc """
+  Stores the contacts a node knows about in Kademlia k-buckets.
+
+  The table has 160 buckets, one per bit of the identifier space. A contact
+  belongs to the bucket given by `Kadex.ID.bucket_index/2` between its
+  identifier and the local identifier. Each bucket holds at most `k`
+  contacts, ordered from least to most recently seen.
+
+  When a bucket is full, new contacts wait in a per-bucket replacement cache
+  instead of evicting a contact that may still be alive. Evicting an
+  unresponsive contact is a side effect: call `delete/2` once the transport
+  layer detects a failure, and the most recently seen replacement is
+  promoted into the freed slot.
+
+  The table is pure data and performs no I/O, so routing decisions stay
+  testable without sockets or timers.
+  """
+
+  alias Kadex.{Contact, ID}
+
+  @default_k 20
+
+  @enforce_keys [:local_id, :k]
+  defstruct [:local_id, :k, buckets: %{}, replacements: %{}]
+
+  @type t :: %__MODULE__{
+          local_id: ID.t(),
+          k: pos_integer(),
+          buckets: %{optional(non_neg_integer()) => [Contact.t()]},
+          replacements: %{optional(non_neg_integer()) => [Contact.t()]}
+        }
+
+  @doc """
+  Creates an empty routing table for the local identifier.
+
+  `k` is the maximum number of contacts per bucket. It defaults to 20, the
+  value recommended by the Kademlia paper.
+
+  ## Examples
+
+      table = Kadex.RoutingTable.new(<<0::160>>)
+      table = Kadex.RoutingTable.new(<<0::160>>, 20)
+  """
+  @spec new(ID.t(), pos_integer()) :: t()
+  def new(local_id, k \\ @default_k) do
+    unless ID.valid?(local_id) do
+      raise ArgumentError, "expected a 20-byte identifier"
+    end
+
+    unless is_integer(k) and k > 0 do
+      raise ArgumentError, "expected a positive bucket size"
+    end
+
+    %__MODULE__{local_id: local_id, k: k}
+  end
+
+  @doc """
+  Adds a contact or marks it as most recently seen.
+
+  Contacts are matched by identifier: re-adding a known identifier replaces
+  its contact and moves it to the tail of its bucket. A contact for the
+  local identifier itself is ignored, and a contact for a full bucket waits
+  in that bucket's replacement cache.
+
+  ## Examples
+
+      table = Kadex.RoutingTable.new(<<0::160>>)
+      contact = Kadex.Contact.new(<<0::159, 1::1>>, MyApp.LocalTransport, self())
+      Kadex.RoutingTable.upsert(table, contact)
+  """
+  @spec upsert(t(), Contact.t()) :: t()
+  def upsert(%__MODULE__{} = table, %Contact{} = contact) do
+    case ID.bucket_index(table.local_id, contact.id) do
+      nil -> table
+      index -> upsert_at(table, index, contact)
+    end
+  end
+
+  @doc """
+  Removes the contact with the given identifier from the table.
+
+  When the contact belonged to a bucket, the most recently seen contact in
+  that bucket's replacement cache is promoted into the freed slot. Unknown
+  identifiers leave the table unchanged.
+
+  ## Examples
+
+      Kadex.RoutingTable.delete(table, contact.id)
+  """
+  @spec delete(t(), ID.t()) :: t()
+  def delete(%__MODULE__{} = table, id) do
+    unless ID.valid?(id) do
+      raise ArgumentError, "expected a 20-byte identifier"
+    end
+
+    case ID.bucket_index(table.local_id, id) do
+      nil -> table
+      index -> delete_at(table, index, id)
+    end
+  end
+
+  @doc """
+  Returns the known contacts closest to a target identifier.
+
+  Contacts are ordered by XOR distance to the target, nearest first, and at
+  most `count` are returned. `count` defaults to the table's `k`.
+  Replacement caches are not part of the routing table and are excluded.
+
+  ## Examples
+
+      Kadex.RoutingTable.closest_to(table, target_id)
+      Kadex.RoutingTable.closest_to(table, target_id, 3)
+  """
+  @spec closest_to(t(), ID.t(), non_neg_integer() | nil) :: [Contact.t()]
+  def closest_to(%__MODULE__{} = table, target_id, count \\ nil) do
+    unless ID.valid?(target_id) do
+      raise ArgumentError, "expected a 20-byte identifier"
+    end
+
+    count = count || table.k
+
+    unless is_integer(count) and count >= 0 do
+      raise ArgumentError, "expected a non-negative count"
+    end
+
+    table.buckets
+    |> Map.values()
+    |> List.flatten()
+    |> Enum.sort_by(&ID.distance(target_id, &1.id))
+    |> Enum.take(count)
+  end
+
+  defp upsert_at(table, index, contact) do
+    bucket = Map.get(table.buckets, index, [])
+
+    if Enum.any?(bucket, &(&1.id == contact.id)) or length(bucket) < table.k do
+      put_bucket(table, index, mark_seen(bucket, contact))
+    else
+      replacements = Map.get(table.replacements, index, [])
+      put_replacements(table, index, mark_seen(replacements, contact))
+    end
+  end
+
+  defp delete_at(table, index, id) do
+    bucket = Map.get(table.buckets, index, [])
+    replacements = Map.get(table.replacements, index, [])
+
+    cond do
+      Enum.any?(bucket, &(&1.id == id)) ->
+        {promoted, replacements} = promote_replacement(replacements)
+
+        table
+        |> put_bucket(index, Enum.reject(bucket, &(&1.id == id)) ++ promoted)
+        |> put_replacements(index, replacements)
+
+      Enum.any?(replacements, &(&1.id == id)) ->
+        put_replacements(table, index, Enum.reject(replacements, &(&1.id == id)))
+
+      true ->
+        table
+    end
+  end
+
+  defp mark_seen(contacts, contact) do
+    Enum.reject(contacts, &(&1.id == contact.id)) ++ [contact]
+  end
+
+  defp promote_replacement([]), do: {[], []}
+
+  defp promote_replacement(replacements) do
+    {rest, [most_recent]} = Enum.split(replacements, -1)
+    {[most_recent], rest}
+  end
+
+  defp put_bucket(table, index, []) do
+    %{table | buckets: Map.delete(table.buckets, index)}
+  end
+
+  defp put_bucket(table, index, bucket) do
+    %{table | buckets: Map.put(table.buckets, index, bucket)}
+  end
+
+  defp put_replacements(table, index, []) do
+    %{table | replacements: Map.delete(table.replacements, index)}
+  end
+
+  defp put_replacements(table, index, replacements) do
+    %{table | replacements: Map.put(table.replacements, index, replacements)}
+  end
+end
