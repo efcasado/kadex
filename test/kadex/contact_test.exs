@@ -8,7 +8,7 @@ defmodule Kadex.ContactTest do
 
     @impl true
     def valid_endpoint?({host, port}) do
-      is_binary(host) and is_integer(port) and port in 1..65535
+      is_binary(host) and is_integer(port) and port in 1..65_535
     end
 
     def valid_endpoint?(_endpoint), do: false
