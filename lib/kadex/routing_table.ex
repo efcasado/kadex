@@ -7,14 +7,9 @@ defmodule Kadex.RoutingTable do
   identifier and the local identifier. Each bucket holds at most `k`
   contacts, ordered from least to most recently seen.
 
-  When a bucket is full, new contacts wait in a per-bucket replacement cache
-  instead of evicting a contact that may still be alive. Evicting an
-  unresponsive contact is a side effect: call `delete/2` once the transport
-  layer detects a failure, and the most recently seen replacement is
-  promoted into the freed slot.
-
-  The table is pure data and performs no I/O, so routing decisions stay
-  testable without sockets or timers.
+  When a bucket is full, new contacts wait in a per-bucket replacement cache.
+  `delete/2` removes a contact and promotes the most recently seen replacement
+  into the freed slot.
   """
 
   alias Kadex.{Contact, ID}
