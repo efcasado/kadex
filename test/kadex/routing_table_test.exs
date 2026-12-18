@@ -143,6 +143,24 @@ defmodule Kadex.RoutingTableTest do
       assert table.replacements == %{}
     end
 
+    test "places a promoted replacement by when it was last seen" do
+      first = contact(id_in_bucket(157, 0))
+      second = contact(id_in_bucket(157, 1))
+      third = contact(id_in_bucket(157, 2))
+
+      table =
+        @local_id
+        |> RoutingTable.new(2)
+        |> RoutingTable.upsert(first)
+        |> RoutingTable.upsert(second)
+        |> RoutingTable.upsert(third)
+        |> RoutingTable.upsert(second)
+        |> RoutingTable.delete(first.id)
+
+      assert table.buckets == %{157 => [third, second]}
+      assert table.replacements == %{}
+    end
+
     test "removes a replacement without touching its bucket" do
       first = contact(id_in_bucket(157, 0))
       second = contact(id_in_bucket(157, 1))

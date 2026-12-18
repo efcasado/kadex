@@ -9,7 +9,7 @@ defmodule Kadex.RoutingTable do
 
   When a bucket is full, new contacts wait in a per-bucket replacement cache.
   `delete/2` removes a contact and promotes the most recently seen replacement
-  into the freed slot.
+  into the freed slot, inserted by when it was last seen.
   """
 
   alias Kadex.{Contact, ID}
@@ -17,13 +17,15 @@ defmodule Kadex.RoutingTable do
   @default_k 20
 
   @enforce_keys [:local_id, :k]
-  defstruct [:local_id, :k, buckets: %{}, replacements: %{}]
+  defstruct [:local_id, :k, buckets: %{}, replacements: %{}, last_seen: %{}, clock: 0]
 
   @type t :: %__MODULE__{
           local_id: ID.t(),
           k: pos_integer(),
           buckets: %{optional(non_neg_integer()) => [Contact.t()]},
-          replacements: %{optional(non_neg_integer()) => [Contact.t()]}
+          replacements: %{optional(non_neg_integer()) => [Contact.t()]},
+          last_seen: %{optional(ID.t()) => pos_integer()},
+          clock: non_neg_integer()
         }
 
   @doc """
@@ -76,7 +78,8 @@ defmodule Kadex.RoutingTable do
   Removes the contact with the given identifier from the table.
 
   When the contact belonged to a bucket, the most recently seen contact in
-  that bucket's replacement cache is promoted into the freed slot. Unknown
+  that bucket's replacement cache is promoted into the freed slot. It is
+  inserted in last-seen order, ahead of any contact seen after it. Unknown
   identifiers leave the table unchanged.
 
   ## Examples
@@ -127,6 +130,7 @@ defmodule Kadex.RoutingTable do
   end
 
   defp upsert_at(table, index, contact) do
+    table = record_seen(table, contact.id)
     bucket = Map.get(table.buckets, index, [])
 
     if Enum.any?(bucket, &(&1.id == contact.id)) or length(bucket) < table.k do
@@ -145,16 +149,31 @@ defmodule Kadex.RoutingTable do
       Enum.any?(bucket, &(&1.id == id)) ->
         {promoted, replacements} = promote_replacement(replacements)
 
+        bucket = Enum.reject(bucket, &(&1.id == id)) ++ promoted
+        bucket = Enum.sort_by(bucket, &Map.fetch!(table.last_seen, &1.id))
+
         table
-        |> put_bucket(index, Enum.reject(bucket, &(&1.id == id)) ++ promoted)
+        |> forget(id)
+        |> put_bucket(index, bucket)
         |> put_replacements(index, replacements)
 
       Enum.any?(replacements, &(&1.id == id)) ->
-        put_replacements(table, index, Enum.reject(replacements, &(&1.id == id)))
+        table
+        |> forget(id)
+        |> put_replacements(index, Enum.reject(replacements, &(&1.id == id)))
 
       true ->
         table
     end
+  end
+
+  defp record_seen(table, id) do
+    clock = table.clock + 1
+    %{table | clock: clock, last_seen: Map.put(table.last_seen, id, clock)}
+  end
+
+  defp forget(table, id) do
+    %{table | last_seen: Map.delete(table.last_seen, id)}
   end
 
   defp mark_seen(contacts, contact) do
