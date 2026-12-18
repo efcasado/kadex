@@ -1,7 +1,10 @@
 defmodule Kadex.IDTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   doctest Kadex.ID
+
+  import Kadex.Generators
 
   alias Kadex.ID
 
@@ -21,33 +24,50 @@ defmodule Kadex.IDTest do
       refute ID.valid?(:binary.copy(<<0>>, 21))
       refute ID.valid?(0)
     end
+
+    property "rejects anything but a 20-byte binary" do
+      check all value <- invalid_id() do
+        refute ID.valid?(value)
+      end
+    end
   end
 
   describe "distance/2" do
-    test "is symmetric" do
-      left = <<0::152, 5::8>>
-      right = <<0::152, 3::8>>
-
-      assert ID.distance(left, right) == ID.distance(right, left)
+    property "is symmetric" do
+      check all left <- id(), right <- related_id(left) do
+        assert ID.distance(left, right) == ID.distance(right, left)
+      end
     end
 
-    test "is zero only for identical identifiers" do
-      id = <<0::160>>
-      other = <<0::152, 1::8>>
-
-      assert ID.distance(id, id) == 0
-      refute ID.distance(id, other) == 0
+    property "is zero only for identical identifiers" do
+      check all left <- id(), right <- related_id(left) do
+        assert ID.distance(left, right) == 0 == (left == right)
+      end
     end
 
-    test "satisfies the triangle inequality" do
-      first = ID.new()
-      second = ID.new()
-      third = ID.new()
+    property "composes with XOR" do
+      check all first <- id(), second <- related_id(first), third <- related_id(second) do
+        assert ID.distance(first, third) ==
+                 Bitwise.bxor(ID.distance(first, second), ID.distance(second, third))
+      end
+    end
 
-      direct = ID.distance(first, third)
-      indirect = ID.distance(first, second) + ID.distance(second, third)
+    property "satisfies the triangle inequality" do
+      check all first <- id(), second <- related_id(first), third <- related_id(second) do
+        direct = ID.distance(first, third)
+        indirect = ID.distance(first, second) + ID.distance(second, third)
 
-      assert direct <= indirect
+        assert direct <= indirect
+      end
+    end
+
+    property "gives distinct identifiers distinct distances from an origin" do
+      check all origin <- id(),
+                left <- related_id(origin),
+                right <- related_id(left),
+                left != right do
+        refute ID.distance(origin, left) == ID.distance(origin, right)
+      end
     end
   end
 
@@ -60,13 +80,13 @@ defmodule Kadex.IDTest do
       assert ID.common_prefix_length(zero, zero) == 160
     end
 
-    test "is symmetric" do
-      left = ID.new()
-      right = ID.new()
-      forward = ID.common_prefix_length(left, right)
-      reverse = ID.common_prefix_length(right, left)
-
-      assert forward == reverse
+    property "counts the leading bits two identifiers share" do
+      check all origin <- id(),
+                shared_bits <- shared_bits(),
+                other <- id_sharing_prefix(origin, shared_bits) do
+        assert ID.common_prefix_length(origin, other) == shared_bits
+        assert ID.common_prefix_length(other, origin) == shared_bits
+      end
     end
   end
 
@@ -78,26 +98,36 @@ defmodule Kadex.IDTest do
       assert ID.bucket_index(zero, <<0::159, 1::1>>) == 159
     end
 
-    test "returns nil for identical identifiers" do
-      id = ID.new()
+    property "returns nil for identical identifiers" do
+      check all origin <- id() do
+        assert is_nil(ID.bucket_index(origin, origin))
+      end
+    end
 
-      assert is_nil(ID.bucket_index(id, id))
+    property "bounds the distance to the identifiers in each bucket" do
+      check all origin <- id(),
+                index <- distinct_shared_bits(),
+                other <- id_sharing_prefix(origin, index) do
+        distance = ID.distance(origin, other)
+
+        assert ID.bucket_index(origin, other) == index
+        assert distance >= Integer.pow(2, 159 - index)
+        assert distance < Integer.pow(2, 160 - index)
+      end
     end
   end
 
-  test "distance/2 rejects invalid identifiers" do
-    assert_raise ArgumentError, "expected two 20-byte identifiers", fn ->
-      ID.distance(<<0>>, ID.new())
-    end
-  end
+  property "rejects invalid identifiers" do
+    check all invalid <- invalid_id(), valid <- id() do
+      for fun <- [&ID.distance/2, &ID.common_prefix_length/2, &ID.bucket_index/2] do
+        assert_raise ArgumentError, "expected two 20-byte identifiers", fn ->
+          fun.(invalid, valid)
+        end
 
-  test "prefix helpers reject invalid identifiers" do
-    assert_raise ArgumentError, "expected two 20-byte identifiers", fn ->
-      ID.common_prefix_length(<<0>>, ID.new())
-    end
-
-    assert_raise ArgumentError, "expected two 20-byte identifiers", fn ->
-      ID.bucket_index(<<0>>, ID.new())
+        assert_raise ArgumentError, "expected two 20-byte identifiers", fn ->
+          fun.(valid, invalid)
+        end
+      end
     end
   end
 end
