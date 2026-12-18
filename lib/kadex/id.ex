@@ -113,7 +113,7 @@ defmodule Kadex.ID do
       iex> Kadex.ID.bucket_index(<<0::160>>, <<0::160>>)
       nil
   """
-  @spec bucket_index(t(), t()) :: (0..159) | nil
+  @spec bucket_index(t(), t()) :: 0..159 | nil
   def bucket_index(left, right) do
     case common_prefix_length(left, right) do
       @bit_size -> nil
