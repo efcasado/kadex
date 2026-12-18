@@ -16,12 +16,6 @@ def deps do
 end
 ```
 
-Then fetch the dependency:
-
-```sh
-mix deps.get
-```
-
 ## Usage
 
 ```elixir
