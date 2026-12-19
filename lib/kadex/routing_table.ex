@@ -71,7 +71,7 @@ defmodule Kadex.RoutingTable do
   ## Examples
 
       table = Kadex.RoutingTable.new(<<0::160>>)
-      contact = Kadex.Contact.new(<<0::159, 1::1>>, MyApp.LocalTransport, self())
+      contact = Kadex.Contact.new(<<0::159, 1::1>>, Kadex.Transport.LocalProcess, self())
       Kadex.RoutingTable.upsert(table, contact)
   """
   @spec upsert(t(), Contact.t()) :: t()

@@ -7,11 +7,10 @@ defmodule Kadex.SimulatedNetwork do
 
   alias Kadex.{Contact, ID, RoutingTable}
 
+  # Endpoints are only validated here: the network calls nodes directly.
   defmodule Transport do
     @moduledoc false
-    @behaviour Kadex.Transport
 
-    @impl true
     def valid_endpoint?(port), do: is_integer(port)
   end
 

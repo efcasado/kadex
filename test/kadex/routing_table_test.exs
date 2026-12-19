@@ -5,24 +5,15 @@ defmodule Kadex.RoutingTableTest do
   import Kadex.Generators
 
   alias Kadex.{Contact, ID, RoutingTable}
-
-  defmodule LocalTransport do
-    @behaviour Kadex.Transport
-
-    @impl true
-    def valid_endpoint?(endpoint), do: is_pid(endpoint)
-  end
+  alias Kadex.Transport.LocalProcess
 
   defmodule PortTransport do
-    @behaviour Kadex.Transport
-
-    @impl true
     def valid_endpoint?(port), do: is_integer(port)
   end
 
   @local_id <<0::160>>
 
-  defp contact(id), do: Contact.new(id, LocalTransport, self())
+  defp contact(id), do: Contact.new(id, LocalProcess, self())
 
   defp id_in_bucket(index, suffix) do
     <<0::size(index), 1::1, suffix::size(159 - index)>>
@@ -95,8 +86,8 @@ defmodule Kadex.RoutingTableTest do
       on_exit(fn -> Process.exit(other_pid, :kill) end)
 
       id = <<0::159, 1::1>>
-      stale = Contact.new(id, LocalTransport, self())
-      fresh = Contact.new(id, LocalTransport, other_pid)
+      stale = Contact.new(id, LocalProcess, self())
+      fresh = Contact.new(id, LocalProcess, other_pid)
 
       table =
         @local_id

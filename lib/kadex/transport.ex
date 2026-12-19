@@ -1,15 +1,59 @@
 defmodule Kadex.Transport do
   @moduledoc """
-  Defines transport-specific contact endpoints.
+  Defines how a node reaches its peers.
 
   Endpoint terms are opaque to `Kadex.Contact`. A UDP transport can use
   `{host, port}`, while a local transport can use a PID.
+
+  A transport has per-node state. The node process calls `open/1` once, owns
+  whatever it opens, such as a socket, and makes every other call itself. It
+  sends with `deliver/3`. Every mailbox message the node does not handle
+  itself, such as its own timers, goes to `handle_message/2`, which
+  recognizes the ones the transport delivered.
   """
 
   @type endpoint :: term()
+
+  @typedoc """
+  A Kadex protocol message.
+
+  A transport that sends bytes encodes and decodes messages itself.
+  """
+  @type message :: term()
+
+  @type state :: term()
 
   @doc """
   Returns whether the endpoint is valid for this transport.
   """
   @callback valid_endpoint?(endpoint()) :: boolean()
+
+  @doc """
+  Opens the transport for the calling process.
+
+  Returns the transport's state and the caller's local endpoint. Peers may
+  not reach that endpoint as it is, for example behind a NAT. Invalid
+  options raise; `{:error, reason}` is for failures at run time, such as a
+  port already in use.
+  """
+  @callback open(opts :: keyword()) :: {:ok, state(), endpoint()} | {:error, term()}
+
+  @doc """
+  Sends a message to an endpoint without waiting.
+
+  Returning `:ok` means the transport accepted the message. It does not
+  guarantee that the recipient received or processed it.
+  """
+  @callback deliver(state(), endpoint(), message()) :: :ok | {:error, term()}
+
+  @doc """
+  Recognizes a mailbox message that the transport delivered.
+
+  Returns the sender's endpoint and the message. Anything else is
+  `{:ignore, state}`: messages that are not the transport's, data that does
+  not decode, and the transport's own control messages, such as a UDP
+  socket's `{:udp_passive, socket}`, which it handles itself.
+  """
+  @callback handle_message(info :: term(), state()) ::
+              {:ok, endpoint(), message(), state()} | {:ignore, state()}
 end

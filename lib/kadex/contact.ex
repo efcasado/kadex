@@ -21,20 +21,16 @@ defmodule Kadex.Contact do
   @doc """
   Creates a contact after validating its identifier and endpoint.
 
-  The transport must implement `Kadex.Transport`. Endpoint validation is
-  delegated to that transport so contacts remain transport-agnostic.
+  Endpoint validation is delegated to the transport module's
+  `c:Kadex.Transport.valid_endpoint?/1`, so contacts remain
+  transport-agnostic. Contacts need no other transport callback.
 
   ## Examples
 
-      defmodule MyApp.LocalTransport do
-        @behaviour Kadex.Transport
-
-        @impl true
-        def valid_endpoint?(endpoint), do: is_pid(endpoint)
-      end
+      alias Kadex.Transport.LocalProcess
 
       id = Kadex.ID.new()
-      contact = Kadex.Contact.new(id, MyApp.LocalTransport, self())
+      contact = Kadex.Contact.new(id, LocalProcess, self())
   """
   @spec new(ID.t(), module(), Transport.endpoint()) :: t()
   def new(id, transport, endpoint) do
