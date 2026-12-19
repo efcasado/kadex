@@ -16,13 +16,15 @@ mise run setup
 mise run dev
 ```
 
-The Vite server listens on `127.0.0.1` and the Popcorn plugin supplies the cross-origin isolation headers required by `SharedArrayBuffer`.
+`mise run dev` builds the app and serves it with Wrangler at `http://127.0.0.1:8787`, including the cross-origin isolation headers required by `SharedArrayBuffer`. Use `mise run dev:vite` instead when you want Vite’s hot reload.
 
 Run all checks and create a production build with:
 
 ```sh
 mise run check
 ```
+
+After `wrangler login`, `mise run deploy` runs those checks and deploys the assets-only Worker configured in `wrangler.json`.
 
 The Elixir app lives in `wasm/` and depends on the repository root through a path dependency. Its tests exercise real nodes natively; JavaScript tests cover the ring geometry and identifier helpers. Task environment limits keep Mix and Rebar within small CI containers, and setup prebuilds Brotli with two jobs because its Rebar hook otherwise uses an unbounded `make -j`.
 
@@ -36,18 +38,3 @@ npm run capture
 ```
 
 The browser test and preview server use loopback only. `npm run capture` writes `docs/playground.png` after exercising join, inspect, lookup, and removal.
-
-## Cloudflare Pages
-
-Use these project settings:
-
-| Setting | Value |
-| --- | --- |
-| Root directory | `site` |
-| Build system | Version 3 (latest) |
-| Build command | `bash cloudflare-build.sh` |
-| Build output directory | `dist` |
-
-Cloudflare Pages does not provide the required OTP 29 toolchain. The build script installs mise, uses the exact Elixir/OTP versions in `mise.toml`, fetches both JavaScript and Mix dependencies, and runs the Vite production build.
-
-`public/_headers` is copied into the output and supplies the COOP/COEP headers, CSP, and cache policy. Keep these headers in production; without cross-origin isolation the VM cannot start. Serve the generated layout unchanged so Popcorn's workers and hashed runtime assets retain their paths.

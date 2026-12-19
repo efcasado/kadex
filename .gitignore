@@ -18,3 +18,5 @@ mise.local.toml
 /site/wasm/.fetch
 /site/test-results/
 /site/playwright-report/
+/site/.wrangler/
+/site/.dev.vars

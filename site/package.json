@@ -8,8 +8,9 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "dev:wrangler": "npm run build && wrangler dev --ip 127.0.0.1 --port 8787",
     "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1",
+    "deploy": "wrangler deploy",
     "test": "node --test tests/*.test.js",
     "test:e2e": "playwright test",
     "capture": "CAPTURE=1 playwright test"

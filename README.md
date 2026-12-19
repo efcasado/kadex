@@ -57,7 +57,7 @@ only transport for now.
 
 ## Interactive playground
 
-The `site/` directory contains a minimal landing page with a live identifier ring. It runs real Kadex nodes in the browser with Popcorn VM, and lets you add or remove nodes, run lookups, and inspect live routing tables. See [the playground guide](site/README.md) for local development and Cloudflare Pages deployment.
+The `site/` directory contains a minimal landing page with a live identifier ring. It runs real Kadex nodes in the browser with Popcorn VM, and lets you add or remove nodes, run lookups, and inspect live routing tables. See [the playground guide](site/README.md) for local development and Wrangler deployment.
 
 ## Under the hood
 

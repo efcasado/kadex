@@ -7,7 +7,11 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     if (message.type() === "error") errors.push(message.text());
   });
 
-  await page.goto("/");
+  const response = await page.goto("/");
+  expect(response.headers()["cross-origin-opener-policy"]).toBe("same-origin");
+  expect(response.headers()["cross-origin-embedder-policy"]).toBe("require-corp");
+  expect(response.headers()["content-security-policy"]).toContain("unsafe-eval");
+  expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
   await expect(page.locator("#vm-status")).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
   await expect(page.locator("#node-count")).toHaveText("5");
   await expect(page.locator("#boot-message")).toBeHidden();
