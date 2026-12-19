@@ -8,6 +8,55 @@ defmodule Kadex.Generators do
 
   def id, do: binary(length: 20)
 
+  def request_id, do: binary(length: 8)
+
+  def udp_endpoint do
+    bind(one_of([ipv4_address(), ipv6_address()]), fn address ->
+      tuple({constant(address), integer(1..65_535)})
+    end)
+  end
+
+  def udp_message do
+    one_of([
+      map(tuple({request_id(), id()}), fn {request_id, from} ->
+        {:ping, request_id, from}
+      end),
+      map(tuple({request_id(), id()}), fn {request_id, from} ->
+        {:pong, request_id, from}
+      end),
+      map(tuple({request_id(), id(), id()}), fn {request_id, from, target} ->
+        {:find_node, request_id, from, target}
+      end),
+      map(tuple({request_id(), id(), udp_contacts()}), fn {request_id, from, contacts} ->
+        {:nodes, request_id, from, contacts}
+      end)
+    ])
+  end
+
+  def udp_wire_input do
+    frequency([
+      {3, binary()},
+      {2, map(binary(), &<<1, &1::binary>>)},
+      {1, map(binary(), &<<2, &1::binary>>)},
+      {1,
+       map(tuple({request_id(), id(), binary()}), fn {request_id, from, rest} ->
+         <<1, 6, request_id::binary, from::binary, rest::binary>>
+       end)}
+    ])
+  end
+
+  defp ipv4_address do
+    tuple({integer(0..255), integer(0..255), integer(0..255), integer(0..255)})
+  end
+
+  defp ipv6_address do
+    map(list_of(integer(0..65_535), length: 8), &List.to_tuple/1)
+  end
+
+  defp udp_contacts do
+    list_of(tuple({id(), udp_endpoint()}), length: 0..8)
+  end
+
   def related_id(origin), do: bind(shared_bits(), &id_sharing_prefix(origin, &1))
 
   def id_sharing_prefix(origin, 160), do: constant(origin)
