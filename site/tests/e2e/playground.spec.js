@@ -8,6 +8,13 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   });
 
   const response = await page.goto("/");
+  await expect(page.locator(".hero")).toHaveCount(0);
+  await expect(page.locator(".library-strip")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "View Kadex on GitHub" })).toBeVisible();
+  await expect(page.locator(".nav-github svg")).toBeVisible();
+  await expect(page.locator(".site-footer")).toHaveText(
+    "Made with <3 by @efcasado; Powered by Elixir & Popcorn VM.",
+  );
   expect(response.headers()["cross-origin-opener-policy"]).toBe("same-origin");
   expect(response.headers()["cross-origin-embedder-policy"]).toBe("require-corp");
   expect(response.headers()["content-security-policy"]).toContain("unsafe-eval");
