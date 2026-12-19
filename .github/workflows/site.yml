@@ -1,0 +1,66 @@
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "lib/**"
+      - "mix.exs"
+      - "mix.lock"
+      - "site/**"
+      - ".github/workflows/site.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "lib/**"
+      - "mix.exs"
+      - "mix.lock"
+      - "site/**"
+      - ".github/workflows/site.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Test and build the playground
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Install mise
+        uses: jdx/mise-action@v5.6.0
+        with:
+          experimental: true
+
+      - name: Install tools
+        run: mise install
+
+      - name: Cache dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/share/mise
+            ~/.cache/mise
+            ~/.npm
+            ~/.cache/ms-playwright
+            site/wasm/deps
+            site/wasm/_build
+          key: ${{ runner.os }}-site-${{ hashFiles('site/mise.toml', 'site/package-lock.json', 'site/wasm/mix.lock', 'mix.exs', 'mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-site-
+
+      - name: Run checks and build
+        run: mise run check
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser smoke test
+        run: npm run test:e2e

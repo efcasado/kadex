@@ -1,6 +1,7 @@
 # Kadex
 
 [![CI](https://github.com/efcasado/kadex/actions/workflows/ci.yml/badge.svg)](https://github.com/efcasado/kadex/actions/workflows/ci.yml)
+[![See it live!](https://img.shields.io/badge/See%20it%20live%21-F38020?logo=cloudflare&logoColor=white)](https://kadex-playground.your-subdomain.workers.dev)
 
 <img src="assets/logo/kadex-icon.svg" alt="Kadex logo" width="96">
 
@@ -54,6 +55,10 @@ children = [
 A restarted node starts with an empty routing table and must join again.
 `Kadex.Transport.LocalProcess`, which connects nodes in the same VM, is the
 only transport for now.
+
+## Interactive playground
+
+The `site/` directory contains a minimal landing page with a live identifier ring. It runs real Kadex nodes in the browser with Popcorn VM, and lets you add or remove nodes, run lookups, and inspect live routing tables. See [the playground guide](site/README.md) for local development and Wrangler deployment.
 
 ## Under the hood
 
