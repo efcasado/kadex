@@ -48,6 +48,38 @@ defmodule Kadex.Generators do
     ])
   end
 
+  def message do
+    one_of([
+      map(id(), &{:ping, &1}),
+      map(id(), &{:pong, &1}),
+      map(tuple({id(), id(), blob()}), fn {from, key, value} ->
+        {:store, from, key, value}
+      end),
+      map(tuple({id(), id()}), fn {from, target} -> {:find_node, from, target} end),
+      map(tuple({id(), id()}), fn {from, key} -> {:find_value, from, key} end),
+      map(tuple({id(), wire_contacts()}), fn {from, contacts} ->
+        {:nodes, from, contacts}
+      end),
+      map(tuple({id(), id(), blob()}), fn {from, key, value} ->
+        {:value, from, key, value}
+      end)
+    ])
+  end
+
+  def blob, do: bind(integer(0..64), &binary(length: &1))
+
+  def wire_input do
+    frequency([
+      {3, binary()},
+      {2, map(binary(), fn bytes -> <<1, bytes::binary>> end)},
+      {1, map(binary(), fn bytes -> <<2, bytes::binary>> end)}
+    ])
+  end
+
+  defp wire_contacts do
+    list_of(map(tuple({id(), blob()}), fn {id, endpoint} -> {id, endpoint} end), length: 0..8)
+  end
+
   def invalid_id, do: one_of([wrong_size_bitstring(), non_bitstring()])
 
   defp wrong_size_bitstring do

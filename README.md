@@ -64,6 +64,21 @@ Kadex.RoutingTable.closest_to(table, id)
 # => [other]
 ```
 
+### Wire protocol
+
+`Kadex.Message` encodes and decodes protocol messages as explicit binaries:
+a version byte, a type byte, the sender's 20-byte identifier, and a
+type-specific payload. Values and endpoints carry a 16-bit length prefix,
+and endpoint binaries in `nodes` replies are opaque to Kadex:
+
+```elixir
+binary = Kadex.Message.encode({:ping, id})
+# => <<1, 1, id::binary>>
+
+Kadex.Message.decode(binary)
+# => {:ok, {:ping, id}}
+```
+
 ## Development
 
 Install [mise](https://mise.jdx.dev/). Tool versions are defined in [mise.toml](mise.toml).
