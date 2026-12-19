@@ -29,6 +29,14 @@ defmodule Kadex do
   while a ping takes any identifier. Contacts listed in replies only feed
   lookups. Malformed messages and unsolicited replies are dropped.
 
+  A node keeps long-lived contacts, as the paper does. When a new
+  identifier finds its bucket full, it waits in the bucket's replacement
+  cache and the node pings the bucket's least recently seen contact. That
+  contact stays if it answers, and is deleted if it doesn't, which promotes
+  the most recently seen replacement. Each bucket has at most one such ping
+  in flight, and any message from the pinged contact counts as its answer.
+  A known identifier keeps its endpoint: the node ignores it at any other.
+
   `find_node/3` runs a `Kadex.Lookup` inside the node, so the node keeps
   answering peers while lookups wait. Each query has a timer, the request
   timeout, after which the lookup asks its next contact; a reply that comes
