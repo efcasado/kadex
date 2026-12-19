@@ -1,0 +1,24 @@
+{
+  "name": "kadex-site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "playwright test",
+    "capture": "CAPTURE=1 playwright test"
+  },
+  "dependencies": {
+    "@swmansion/popcorn": "1.0.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "vite": "8.4.4"
+  }
+}

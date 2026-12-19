@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0c0b11" />
+    <meta
+      name="description"
+      content="Explore Kadex, a Kademlia distributed hash table for Elixir, through live nodes and routing tables running in your browser."
+    />
+    <title>Kadex — Kademlia, made visible</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <div class="site-shell">
+      <header class="site-header">
+        <a class="brand" href="/" aria-label="Kadex home">
+          <img src="/favicon.svg" alt="" width="34" height="34" />
+          <span>kadex</span>
+        </a>
+        <nav class="site-nav" aria-label="Main navigation">
+          <a href="#playground">Playground</a>
+          <a class="nav-github" href="https://github.com/efcasado/kadex" target="_blank" rel="noreferrer">
+            GitHub <span aria-hidden="true">↗</span>
+          </a>
+        </nav>
+      </header>
+
+      <main>
+        <section class="hero">
+          <p class="eyebrow"><span class="eyebrow-dot"></span> Kademlia for Elixir</p>
+          <h1>Kademlia, made <em>visible.</em></h1>
+          <p class="hero-description">
+            Kadex is a distributed hash table built from small Elixir processes.
+            Add nodes, run lookups, and watch real routing tables change—entirely in your browser.
+          </p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="#playground">Explore the network <span aria-hidden="true">↓</span></a>
+            <a class="button button-secondary" href="https://github.com/efcasado/kadex" target="_blank" rel="noreferrer">View on GitHub</a>
+          </div>
+        </section>
+
+        <section class="playground" id="playground" aria-label="Interactive Kadex network">
+          <div class="playground-toolbar">
+            <div class="toolbar-status">
+              <div class="vm-status" id="vm-status" data-state="loading">
+                <span class="status-dot"></span>
+                <span id="vm-status-text">Starting VM</span>
+              </div>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <span class="node-count"><strong id="node-count">0</strong> nodes</span>
+            </div>
+            <div class="toolbar-actions">
+              <button class="button button-quiet" id="reset" type="button" disabled>Reset</button>
+              <button class="button button-primary button-small" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
+            </div>
+          </div>
+
+          <div class="playground-grid">
+            <div class="network-panel">
+              <div class="ring-wrap">
+                <div id="ring" class="ring-container"></div>
+                <div class="boot-message" id="boot-message" role="status">
+                  <span class="loader" aria-hidden="true"></span>
+                  <strong>Starting Elixir in your browser</strong>
+                  <span>Creating a small network of real Kadex nodes…</span>
+                </div>
+              </div>
+              <div class="network-caption">
+                <p id="selection-hint">Click a node to inspect its live routing table.</p>
+                <div class="activity" id="activity" aria-live="off">
+                  <span class="activity-kind" id="activity-kind"></span>
+                  <span id="activity-text">Waiting for messages</span>
+                </div>
+              </div>
+            </div>
+
+            <aside class="inspector" aria-label="Node inspector">
+              <div class="inspector-empty" id="inspector-empty">
+                <span class="empty-orbit" aria-hidden="true"><i></i></span>
+                <h2>Select a node</h2>
+                <p>Its routing table will appear here and update as the network changes.</p>
+              </div>
+
+              <div class="inspector-content" id="inspector-content" hidden>
+                <div class="inspector-header">
+                  <div>
+                    <p class="panel-kicker">Live inspector</p>
+                    <h2>Node <span id="inspector-node-label"></span></h2>
+                  </div>
+                  <span class="live-badge"><span class="status-dot"></span> Live</span>
+                </div>
+                <code class="inspector-id" id="inspector-node-id"></code>
+                <p class="inspector-summary" id="inspector-summary"></p>
+                <div class="routing-table" id="routing-table" aria-label="Live routing table"></div>
+
+                <form class="lookup-form" id="lookup-form">
+                  <label for="lookup-target">Look up from this node</label>
+                  <div class="lookup-controls">
+                    <select id="lookup-target" name="target"></select>
+                    <button class="button button-primary button-small" id="lookup" type="submit" disabled>Find closest</button>
+                  </div>
+                </form>
+                <div class="lookup-result" id="lookup-result" hidden></div>
+                <button class="remove-button" id="remove-node" type="button" disabled>Remove this node</button>
+              </div>
+            </aside>
+          </div>
+          <p class="action-status" id="action-status" aria-live="polite"></p>
+        </section>
+
+        <section class="library-strip" aria-label="Kadex library">
+          <div>
+            <p class="eyebrow">Small by design</p>
+            <h2>Real protocol. Composable Elixir.</h2>
+            <p>Pure identifier, routing-table, and lookup modules sit behind a simple node API.</p>
+          </div>
+          <div class="library-code">
+            <code>Kadex.find_node(node, target)</code>
+            <a href="https://github.com/efcasado/kadex#usage" target="_blank" rel="noreferrer">Read the API <span aria-hidden="true">↗</span></a>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <a class="brand" href="/"><img src="/favicon.svg" alt="" width="28" height="28" /><span>kadex</span></a>
+        <p>Real Kadex nodes · Popcorn VM · No backend required</p>
+        <a href="https://github.com/efcasado/kadex/blob/main/LICENSE" target="_blank" rel="noreferrer">MIT License</a>
+      </footer>
+    </div>
+    <noscript>This interactive playground needs JavaScript and WebAssembly.</noscript>
+  </body>
+</html>
