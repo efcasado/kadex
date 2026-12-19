@@ -61,12 +61,18 @@ defmodule Kadex.RoutingTable do
   @doc """
   Adds a contact or marks it as most recently seen.
 
-  Contacts are matched by identifier: re-adding a known identifier replaces
-  its contact and moves it to the tail of its bucket, or of the replacement
-  cache when it is waiting there. A contact for the local identifier itself
-  is ignored, and a contact for a full bucket waits in that bucket's
-  replacement cache. A contact new to a cache that already holds `k` drops
-  the cache's least recently seen contact.
+  Contacts are matched by identifier: re-adding a known contact moves it to
+  the tail of its bucket, or of the replacement cache when it is waiting
+  there. A contact for the local identifier itself is ignored, and a contact
+  for a full bucket waits in that bucket's replacement cache. A contact new
+  to a cache that already holds `k` drops the cache's least recently seen
+  contact.
+
+  A known identifier at another endpoint or transport is ignored, so a peer
+  that claims another node's identifier cannot redirect it. The first
+  endpoint stored for an identifier therefore wins: upsert only peers heard
+  from directly, not contacts listed in their replies. To accept a known
+  node's new endpoint, `delete/2` its contact first.
 
   ## Examples
 
@@ -77,8 +83,13 @@ defmodule Kadex.RoutingTable do
   @spec upsert(t(), Contact.t()) :: t()
   def upsert(%__MODULE__{} = table, %Contact{} = contact) do
     case ID.bucket_index(table.local_id, contact.id) do
-      nil -> table
-      index -> upsert_at(table, index, contact)
+      nil ->
+        table
+
+      index ->
+        if known_at_another_endpoint?(table, index, contact),
+          do: table,
+          else: upsert_at(table, index, contact)
     end
   end
 
@@ -154,6 +165,11 @@ defmodule Kadex.RoutingTable do
           put_replacements(table, index, replacements)
       end
     end
+  end
+
+  defp known_at_another_endpoint?(table, index, contact) do
+    (Map.get(table.buckets, index, []) ++ Map.get(table.replacements, index, []))
+    |> Enum.any?(&(&1.id == contact.id and &1 !== contact))
   end
 
   defp delete_at(table, index, id) do

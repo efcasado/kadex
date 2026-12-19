@@ -11,6 +11,10 @@ defmodule Kadex.RoutingTableTest do
     def valid_endpoint?(port), do: is_integer(port)
   end
 
+  defmodule OtherPortTransport do
+    def valid_endpoint?(port), do: is_integer(port)
+  end
+
   @local_id <<0::160>>
 
   defp contact(id), do: Contact.new(id, LocalProcess, self())
@@ -81,21 +85,37 @@ defmodule Kadex.RoutingTableTest do
       assert table.buckets == %{157 => [second, first]}
     end
 
-    test "replaces the contact when a known identifier is re-added" do
-      other_pid = spawn(fn -> Process.sleep(:infinity) end)
-      on_exit(fn -> Process.exit(other_pid, :kill) end)
-
-      id = <<0::159, 1::1>>
-      stale = Contact.new(id, LocalProcess, self())
-      fresh = Contact.new(id, LocalProcess, other_pid)
+    test "keeps the endpoint of a known identifier claimed elsewhere" do
+      known = Contact.new(id_in_bucket(157, 0), PortTransport, 1)
+      other = Contact.new(id_in_bucket(157, 1), PortTransport, 1)
 
       table =
         @local_id
         |> RoutingTable.new()
-        |> RoutingTable.upsert(stale)
-        |> RoutingTable.upsert(fresh)
+        |> RoutingTable.upsert(known)
+        |> RoutingTable.upsert(other)
 
-      assert table.buckets == %{159 => [fresh]}
+      assert RoutingTable.upsert(table, %{known | endpoint: 2}) == table
+    end
+
+    test "keeps the transport of a known identifier claimed through another" do
+      known = Contact.new(id_in_bucket(157, 0), PortTransport, 1)
+      table = @local_id |> RoutingTable.new() |> RoutingTable.upsert(known)
+
+      assert RoutingTable.upsert(table, %{known | transport: OtherPortTransport}) == table
+    end
+
+    test "keeps the endpoint of a known replacement claimed elsewhere" do
+      first = contact(id_in_bucket(157, 0))
+      waiting = Contact.new(id_in_bucket(157, 1), PortTransport, 1)
+
+      table =
+        @local_id
+        |> RoutingTable.new(k: 1)
+        |> RoutingTable.upsert(first)
+        |> RoutingTable.upsert(waiting)
+
+      assert RoutingTable.upsert(table, %{waiting | endpoint: 2}) == table
     end
 
     test "diverts contacts to a replacement cache when the bucket is full" do
@@ -364,7 +384,9 @@ defmodule Kadex.RoutingTableTest do
 
             assert table.buckets == model_contacts(model, :bucket)
             assert table.replacements == model_contacts(model, :replacement)
-            assert Enum.sort(Map.keys(table.last_seen)) == Enum.sort(Map.keys(model.contacts))
+
+            assert table.last_seen ==
+                     Map.new(model.contacts, fn {id, entry} -> {id, entry.seen} end)
 
             {table, model}
         end)
@@ -381,6 +403,27 @@ defmodule Kadex.RoutingTableTest do
   defp run_model(%{local_id: id} = model, {:delete, id}), do: model
 
   defp run_model(model, {:upsert, id, port}) do
+    case model.contacts do
+      %{^id => %{contact: %{endpoint: ^port}}} -> insert_model(model, id, port)
+      %{^id => _entry} -> model
+      _contacts -> insert_model(model, id, port)
+    end
+  end
+
+  defp run_model(model, {:delete, id}) do
+    case Map.pop(model.contacts, id) do
+      {nil, _contacts} ->
+        model
+
+      {%{slot: :replacement}, contacts} ->
+        %{model | contacts: contacts}
+
+      {%{slot: :bucket}, contacts} ->
+        promote_newest_replacement(%{model | contacts: contacts}, id)
+    end
+  end
+
+  defp insert_model(model, id, port) do
     slot =
       case model.contacts do
         %{^id => %{slot: slot}} -> slot
@@ -398,19 +441,6 @@ defmodule Kadex.RoutingTableTest do
 
       _replacements ->
         model
-    end
-  end
-
-  defp run_model(model, {:delete, id}) do
-    case Map.pop(model.contacts, id) do
-      {nil, _contacts} ->
-        model
-
-      {%{slot: :replacement}, contacts} ->
-        %{model | contacts: contacts}
-
-      {%{slot: :bucket}, contacts} ->
-        promote_newest_replacement(%{model | contacts: contacts}, id)
     end
   end
 

@@ -75,6 +75,11 @@ Kadex.RoutingTable.closest_to(table, id)
 # => [other]
 ```
 
+A known identifier keeps its first endpoint: the table ignores it at any
+other, so a peer cannot redirect another node's identifier. Upsert only
+peers heard from directly, and delete a contact before accepting its node's
+new endpoint.
+
 ### Node lookup
 
 `Kadex.Lookup` finds the `k` nodes closest to a target, asking at most
