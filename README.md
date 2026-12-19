@@ -1,10 +1,8 @@
 # Kadex
 
-<p align="center">
-  <img src="assets/logo/kadex-icon.svg" alt="Kadex logo" width="96">
-</p>
-
 [![CI](https://github.com/efcasado/kadex/actions/workflows/ci.yml/badge.svg)](https://github.com/efcasado/kadex/actions/workflows/ci.yml)
+
+<img src="assets/logo/kadex-icon.svg" alt="Kadex logo" width="96">
 
 Kadex is a Kademlia distributed hash table library for Elixir.
 
