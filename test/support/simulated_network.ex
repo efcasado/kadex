@@ -1,11 +1,12 @@
 defmodule Kadex.SimulatedNetwork do
   @moduledoc false
 
-  # A Kademlia network inside the test process. Every node knows every other
-  # node through its own routing table, and answers FIND_NODE from that table
-  # with its k closest contacts other than the requester.
+  # A Kademlia network inside the test process. Each node answers FIND_NODE
+  # from its own routing table with its k closest contacts other than the
+  # requester. `new/3` gives every node a table of every other node; `join/3`
+  # builds the tables the way joining a real network would.
 
-  alias Kadex.{Contact, ID, RoutingTable}
+  alias Kadex.{Contact, ID, Lookup, RoutingTable}
 
   # Endpoints are only validated here: the network calls nodes directly.
   defmodule Transport do
@@ -36,6 +37,93 @@ defmodule Kadex.SimulatedNetwork do
       end)
 
     %__MODULE__{k: k, contacts: contacts, tables: tables}
+  end
+
+  # Nodes join one at a time, each through a random earlier node, as the
+  # paper describes: ping the bootstrap node, look up the node's own
+  # identifier, then look up a random identifier in every bucket farther away
+  # than the closest neighbour found. Nodes upsert only the peers they hear
+  # from directly, never the contacts listed in replies.
+  def join([first | rest] = ids, k, seed) do
+    network = add(%__MODULE__{k: k}, first, 0)
+
+    rest
+    |> Enum.with_index(1)
+    |> Enum.reduce(network, fn {id, port}, network ->
+      bootstrap = Enum.at(ids, :erlang.phash2({seed, id}, port))
+      network = network |> add(id, port) |> meet(id, bootstrap) |> lookup(id, id)
+      refresh_buckets(network, id, 0..(neighbour_index(network, id) - 1)//1, seed)
+    end)
+  end
+
+  # Every node looks up a random identifier in each bucket up to that of its
+  # closest neighbour, as the paper's periodic refresh would.
+  def refresh(network, seed) do
+    network.tables
+    |> Map.keys()
+    |> Enum.sort()
+    |> Enum.reduce(network, fn id, network ->
+      refresh_buckets(network, id, 0..neighbour_index(network, id)//1, {:refresh, seed})
+    end)
+  end
+
+  defp add(network, id, port) do
+    %{
+      network
+      | contacts: Map.put(network.contacts, id, Contact.new(id, Transport, port)),
+        tables: Map.put(network.tables, id, RoutingTable.new(id, k: network.k))
+    }
+  end
+
+  defp meet(network, id, other_id) do
+    network
+    |> upsert(id, contact(network, other_id))
+    |> upsert(other_id, contact(network, id))
+  end
+
+  defp upsert(network, id, contact),
+    do: %{network | tables: Map.update!(network.tables, id, &RoutingTable.upsert(&1, contact))}
+
+  defp neighbour_index(network, id) do
+    [neighbour] = network.tables |> Map.fetch!(id) |> RoutingTable.closest_to(id, 1)
+    ID.bucket_index(id, neighbour.id)
+  end
+
+  defp refresh_buckets(network, id, indexes, seed) do
+    Enum.reduce(indexes, network, &lookup(&2, id, id_in_bucket(id, &1, seed)))
+  end
+
+  defp id_in_bucket(id, index, seed) do
+    <<prefix::bitstring-size(^index), bit::1, _rest::bitstring>> = id
+
+    <<suffix::bitstring-size(159 - ^index), _::bitstring>> =
+      :crypto.hash(:sha, :erlang.term_to_binary({seed, id, index}))
+
+    <<prefix::bitstring, 1 - bit::1, suffix::bitstring>>
+  end
+
+  # A lookup in which every node answers. Each node asked hears from the
+  # requester, and the requester hears from each node that answers.
+  defp lookup(network, id, target) do
+    seeds = network.tables |> Map.fetch!(id) |> RoutingTable.closest_to(target)
+    run_lookup(network, Lookup.new(id, target, seeds, k: network.k))
+  end
+
+  defp run_lookup(network, lookup) do
+    case Lookup.next_contacts(lookup) do
+      {[], _lookup} ->
+        network
+
+      {contacts, lookup} ->
+        {network, lookup} =
+          Enum.reduce(contacts, {network, lookup}, fn contact, {network, lookup} ->
+            network = meet(network, lookup.local_id, contact.id)
+            reply = find_node(network, lookup.local_id, contact, lookup.target)
+            {network, Lookup.put_reply(lookup, contact, reply)}
+          end)
+
+        run_lookup(network, lookup)
+    end
   end
 
   def contact(network, id), do: Map.fetch!(network.contacts, id)

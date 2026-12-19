@@ -72,6 +72,19 @@ defmodule Kadex.Generators do
     end
   end
 
+  # A network whose tables were built by joining nodes one at a time and then
+  # refreshing every bucket once. Joining and refreshing cost a lookup per
+  # bucket, so these networks stay smaller.
+  def joined_network do
+    gen all k <- integer(2..8),
+            ids <- scale(uniq_list_of(id(), min_length: 20, max_length: 80), fn _ -> 80 end),
+            seed <- integer() do
+      ids
+      |> SimulatedNetwork.join(k, seed)
+      |> SimulatedNetwork.refresh(seed)
+    end
+  end
+
   # Each step names the query it acts on by position, so a shrunk schedule
   # still acts on whatever is in flight. Like the node count, the length
   # ignores the generation size, so whole lookups follow the schedule.
