@@ -44,12 +44,17 @@ defmodule Kadex.Transport.LocalProcess do
   end
 
   @doc """
-  Recognizes `{Kadex.Transport.LocalProcess, sender, message}` and ignores
-  anything else.
+  Recognizes `{Kadex.Transport.LocalProcess, sender, message}` when `sender`
+  is a valid endpoint, and ignores anything else.
   """
   @impl true
-  def handle_message({__MODULE__, sender, message}, owner) when is_pid(sender),
-    do: {:ok, sender, message, owner}
+  def handle_message({__MODULE__, sender, message}, owner) do
+    if valid_endpoint?(sender) do
+      {:ok, sender, message, owner}
+    else
+      {:ignore, owner}
+    end
+  end
 
   def handle_message(_info, owner), do: {:ignore, owner}
 end
