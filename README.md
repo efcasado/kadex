@@ -126,6 +126,11 @@ other, so a peer cannot redirect another node's identifier. Upsert only
 peers heard from directly, and delete a contact before accepting its node's
 new endpoint.
 
+`Kadex.RoutingTable.bucket/2` lists a bucket's contacts from least to most
+recently seen, and `Kadex.RoutingTable.replacements/2` the contacts waiting
+for it. When a new identifier starts waiting for a full bucket, a node pings
+the bucket's first contact, and deletes it only if it fails to answer.
+
 ### Node lookup
 
 `Kadex.Lookup` finds the `k` nodes closest to a target, asking at most

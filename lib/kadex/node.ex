@@ -26,7 +26,8 @@ defmodule Kadex.Node do
     :endpoint,
     :table,
     requests: %{},
-    lookups: %{}
+    lookups: %{},
+    liveness: %{}
   ]
 
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -214,6 +215,15 @@ defmodule Kadex.Node do
         {:noreply,
          state |> update_lookup(ref, &Lookup.put_failure(&1, request.contact)) |> advance(ref)}
 
+      %{^request_id => %{owner: {:liveness, index}, contact: contact}} ->
+        {:noreply,
+         %{
+           state
+           | requests: Map.delete(state.requests, request_id),
+             liveness: Map.delete(state.liveness, index),
+             table: RoutingTable.delete(state.table, contact.id)
+         }}
+
       _requests ->
         {:noreply, state}
     end
@@ -248,7 +258,7 @@ defmodule Kadex.Node do
     if ID.valid?(sender_id) do
       state
       |> reply(endpoint, {:pong, request_id, state.id})
-      |> upsert(sender_id, endpoint)
+      |> heard_from(sender_id, endpoint)
     else
       state
     end
@@ -266,7 +276,7 @@ defmodule Kadex.Node do
 
       state
       |> reply(endpoint, {:nodes, request_id, state.id, pairs})
-      |> upsert(sender_id, endpoint)
+      |> heard_from(sender_id, endpoint)
     else
       state
     end
@@ -284,10 +294,18 @@ defmodule Kadex.Node do
           )
 
           %{state | requests: Map.delete(state.requests, request_id)}
-          |> upsert(sender_id, endpoint)
+          |> heard_from(sender_id, endpoint)
         else
           state
         end
+
+      %{
+        ^request_id => %{
+          owner: {:liveness, _index},
+          contact: %{id: ^sender_id, endpoint: ^endpoint}
+        }
+      } ->
+        heard_from(state, sender_id, endpoint)
 
       _requests ->
         state
@@ -311,7 +329,7 @@ defmodule Kadex.Node do
           end
 
         %{state | requests: Map.delete(state.requests, request_id)}
-        |> upsert(sender_id, endpoint)
+        |> heard_from(sender_id, endpoint)
         |> update_lookup(ref, &Lookup.put_reply(&1, request.contact, contacts))
         |> advance(ref)
 
@@ -426,12 +444,55 @@ defmodule Kadex.Node do
     state
   end
 
-  defp upsert(state, id, endpoint) do
+  # Upserts a peer heard from directly. A new identifier waiting for a full
+  # bucket makes the node ping the bucket's least recently seen contact.
+  defp heard_from(state, id, endpoint) do
     if state.transport.valid_endpoint?(endpoint) do
       contact = %Contact{id: id, transport: state.transport, endpoint: endpoint}
-      %{state | table: RoutingTable.upsert(state.table, contact)}
+      state = settle_liveness(state, contact)
+      bucket = RoutingTable.bucket(state.table, id)
+      known = bucket ++ RoutingTable.replacements(state.table, id)
+      state = %{state | table: RoutingTable.upsert(state.table, contact)}
+
+      if length(bucket) == state.k and not Enum.any?(known, &(&1.id == id)),
+        do: check_liveness(state, hd(bucket)),
+        else: state
     else
       state
+    end
+  end
+
+  # Pings a bucket contact, unless its bucket already has a ping in flight. A
+  # contact that does not answer, or cannot be reached, is deleted.
+  defp check_liveness(state, contact) do
+    index = ID.bucket_index(state.id, contact.id)
+    request = %{owner: {:liveness, index}, contact: contact}
+
+    if Map.has_key?(state.liveness, index) do
+      state
+    else
+      case send_request(state, contact.endpoint, request, &{:ping, &1, state.id}) do
+        {:ok, request_id, state} -> put_in(state.liveness[index], request_id)
+        :error -> %{state | table: RoutingTable.delete(state.table, contact.id)}
+      end
+    end
+  end
+
+  # Hearing from a contact whose liveness ping is in flight answers that ping.
+  defp settle_liveness(state, contact) do
+    index = ID.bucket_index(state.id, contact.id)
+
+    with %{^index => request_id} <- state.liveness,
+         %{^request_id => %{contact: ^contact} = request} <- state.requests do
+      Process.cancel_timer(request.timer)
+
+      %{
+        state
+        | requests: Map.delete(state.requests, request_id),
+          liveness: Map.delete(state.liveness, index)
+      }
+    else
+      _not_checked -> state
     end
   end
 end

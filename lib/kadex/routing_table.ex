@@ -148,6 +148,40 @@ defmodule Kadex.RoutingTable do
     |> Enum.take(count)
   end
 
+  @doc """
+  Returns the contacts in the bucket that `id` belongs to, from least to
+  most recently seen. The local identifier belongs to no bucket, so it gets
+  `[]`.
+
+  ## Examples
+
+      Kadex.RoutingTable.bucket(table, contact.id)
+  """
+  @spec bucket(t(), ID.t()) :: [Contact.t()]
+  def bucket(%__MODULE__{} = table, id), do: contacts_at(table, table.buckets, id)
+
+  @doc """
+  Returns the contacts waiting in the replacement cache of the bucket that
+  `id` belongs to, from least to most recently seen.
+
+  ## Examples
+
+      Kadex.RoutingTable.replacements(table, contact.id)
+  """
+  @spec replacements(t(), ID.t()) :: [Contact.t()]
+  def replacements(%__MODULE__{} = table, id), do: contacts_at(table, table.replacements, id)
+
+  defp contacts_at(table, contacts, id) do
+    unless ID.valid?(id) do
+      raise ArgumentError, "expected a 20-byte identifier"
+    end
+
+    case ID.bucket_index(table.local_id, id) do
+      nil -> []
+      index -> Map.get(contacts, index, [])
+    end
+  end
+
   defp upsert_at(table, index, contact) do
     table = record_seen(table, contact.id)
     bucket = Map.get(table.buckets, index, [])

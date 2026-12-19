@@ -77,16 +77,6 @@ defmodule Kadex.NodeTest do
       assert Enum.map(pairs, &elem(&1, 0)) == [id(4), id(1)]
     end
 
-    test "keeps a known identifier's endpoint when another peer claims it", %{node: node} do
-      known = start_peer()
-      meet(node, known, id(1))
-
-      send_as(self(), node, {:ping, @request_id, id(1)})
-
-      assert_node_sent(node, {:pong, @request_id, _node_id})
-      assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), known)]
-    end
-
     test "drops malformed messages, unsolicited replies and stale timers", %{node: node} do
       table = table(node)
 
@@ -108,6 +98,101 @@ defmodule Kadex.NodeTest do
 
       assert table(node) == table
       refute_received {LocalProcess, ^node, _message}
+    end
+  end
+
+  # With k = 2, id(4) to id(7) share one bucket, and the test process is the
+  # least recently seen contact in it.
+  describe "keeping long-lived contacts" do
+    test "keeps the least recently seen contact of a full bucket when it answers",
+         %{node: node, node_id: node_id} do
+      fill_bucket(node)
+      newcomer = start_peer()
+      meet(node, newcomer, id(6))
+
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      send_as(self(), node, {:pong, request_id, id(4)})
+
+      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(4)]
+      assert ids(RoutingTable.replacements(table(node), id(4))) == [id(6)]
+      assert %{liveness: liveness, requests: requests} = :sys.get_state(node)
+      assert liveness == %{} and requests == %{}
+    end
+
+    test "replaces the least recently seen contact when it fails the ping",
+         %{node_id: node_id} do
+      node = start_node(request_timeout: 100)
+      fill_bucket(node)
+      newcomer = start_peer()
+      meet(node, newcomer, id(6))
+
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      send_as(newcomer, node, {:pong, request_id, id(4)})
+      send_as(self(), node, {:pong, request_id, id(1)})
+
+      eventually(fn -> ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)] end)
+      assert %{liveness: liveness, requests: requests} = :sys.get_state(node)
+      assert liveness == %{} and requests == %{}
+      assert RoutingTable.bucket(table(node), id(1)) == []
+    end
+
+    test "keeps one liveness ping in flight per bucket", %{node: node, node_id: node_id} do
+      fill_bucket(node)
+      meet(node, start_peer(), id(6))
+      meet(node, start_peer(), id(7))
+
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+      assert map_size(:sys.get_state(node).liveness) == 1
+      refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+    end
+
+    test "counts any message from the pinged contact as its answer",
+         %{node: node, node_id: node_id} do
+      fill_bucket(node)
+      meet(node, start_peer(), id(6))
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+
+      send_as(self(), node, {:find_node, @request_id, id(4), id(4)})
+
+      assert_node_sent(node, {:nodes, @request_id, ^node_id, _pairs})
+      assert %{liveness: liveness, requests: requests} = :sys.get_state(node)
+      assert liveness == %{} and requests == %{}
+      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(4)]
+    end
+
+    test "keeps a known identifier's endpoint when another peer claims it",
+         %{node: node} do
+      meet(node, self(), id(1))
+      meet(node, start_peer(), id(1))
+
+      assert RoutingTable.bucket(table(node), id(1)) == [contact(id(1), self())]
+      assert :sys.get_state(node).liveness == %{}
+      refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+    end
+
+    test "pings only when a new identifier starts waiting", %{node: node, node_id: node_id} do
+      fill_bucket(node)
+      newcomer = start_peer()
+      meet(node, newcomer, id(6))
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      send_as(self(), node, {:pong, request_id, id(4)})
+
+      meet(node, newcomer, id(6))
+
+      assert :sys.get_state(node).liveness == %{}
+      refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+    end
+
+    test "deletes a contact it cannot ping" do
+      node = start_node(transport: UndeliverableTransport)
+      gone = start_peer()
+      meet(node, gone, id(4))
+      meet(node, start_peer(), id(5))
+      exited_process(gone)
+
+      meet(node, start_peer(), id(6))
+
+      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)]
     end
   end
 
@@ -494,6 +579,27 @@ defmodule Kadex.NodeTest do
         flunk("the node kept #{inspect(state.lookups)}")
     end
   end
+
+  defp fill_bucket(node) do
+    meet(node, self(), id(4))
+    meet(node, start_peer(), id(5))
+  end
+
+  defp eventually(fun, tries \\ 100) do
+    cond do
+      fun.() ->
+        :ok
+
+      tries == 0 ->
+        flunk("the node never got there")
+
+      true ->
+        Process.sleep(10)
+        eventually(fun, tries - 1)
+    end
+  end
+
+  defp ids(contacts), do: Enum.map(contacts, & &1.id)
 
   defp table(node), do: :sys.get_state(node).table
 

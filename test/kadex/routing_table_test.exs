@@ -369,6 +369,43 @@ defmodule Kadex.RoutingTableTest do
     end
   end
 
+  describe "bucket/2 and replacements/2" do
+    test "list a bucket's contacts from least to most recently seen" do
+      [first, second] = for n <- [2, 3], do: Contact.new(<<n::160>>, PortTransport, n)
+
+      table =
+        RoutingTable.new(@local_id)
+        |> RoutingTable.upsert(first)
+        |> RoutingTable.upsert(second)
+        |> RoutingTable.upsert(first)
+
+      assert RoutingTable.bucket(table, <<2::160>>) == [second, first]
+      assert RoutingTable.bucket(table, <<1::160>>) == []
+      assert RoutingTable.bucket(table, @local_id) == []
+    end
+
+    test "list the contacts waiting for a full bucket" do
+      [first, second] = for n <- [2, 3], do: Contact.new(<<n::160>>, PortTransport, n)
+
+      table =
+        RoutingTable.new(@local_id, k: 1)
+        |> RoutingTable.upsert(first)
+        |> RoutingTable.upsert(second)
+
+      assert RoutingTable.replacements(table, <<2::160>>) == [second]
+      assert RoutingTable.replacements(table, <<1::160>>) == []
+      assert RoutingTable.replacements(table, @local_id) == []
+    end
+
+    test "reject an invalid identifier" do
+      for fun <- [&RoutingTable.bucket/2, &RoutingTable.replacements/2] do
+        assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
+          fun.(RoutingTable.new(@local_id), <<0>>)
+        end
+      end
+    end
+  end
+
   describe "operation sequences" do
     property "match a model that orders contacts by when they were last seen" do
       check all local_id <- id(),
@@ -384,6 +421,15 @@ defmodule Kadex.RoutingTableTest do
 
             assert table.buckets == model_contacts(model, :bucket)
             assert table.replacements == model_contacts(model, :replacement)
+
+            id = elem(command, 1)
+            index = ID.bucket_index(local_id, id)
+
+            assert RoutingTable.bucket(table, id) ==
+                     Map.get(model_contacts(model, :bucket), index, [])
+
+            assert RoutingTable.replacements(table, id) ==
+                     Map.get(model_contacts(model, :replacement), index, [])
 
             assert table.last_seen ==
                      Map.new(model.contacts, fn {id, entry} -> {id, entry.seen} end)
