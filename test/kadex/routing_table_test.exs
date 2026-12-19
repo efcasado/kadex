@@ -1,13 +1,23 @@
 defmodule Kadex.RoutingTableTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
-  alias Kadex.{Contact, RoutingTable}
+  import Kadex.Generators
+
+  alias Kadex.{Contact, ID, RoutingTable}
 
   defmodule LocalTransport do
     @behaviour Kadex.Transport
 
     @impl true
     def valid_endpoint?(endpoint), do: is_pid(endpoint)
+  end
+
+  defmodule PortTransport do
+    @behaviour Kadex.Transport
+
+    @impl true
+    def valid_endpoint?(port), do: is_integer(port)
   end
 
   @local_id <<0::160>>
@@ -269,6 +279,29 @@ defmodule Kadex.RoutingTableTest do
       assert RoutingTable.closest_to(table, closer.id) == [farther]
     end
 
+    property "returns the nearest known contacts in order" do
+      check all local_id <- id(),
+                k <- integer(1..4),
+                commands <- routing_commands(local_id),
+                command_id <- commands |> Enum.map(&elem(&1, 1)) |> member_of(),
+                target <- one_of([id(), related_id(command_id)]),
+                count <- integer(0..4),
+                max_runs: 300 do
+        table = Enum.reduce(commands, RoutingTable.new(local_id, k), &run(&2, &1))
+        known = table.buckets |> Map.values() |> List.flatten()
+        closest = RoutingTable.closest_to(table, target, count)
+        distances = Enum.map(closest, &ID.distance(target, &1.id))
+
+        assert length(closest) == min(count, length(known))
+        assert closest -- known == []
+        assert distances == Enum.sort(distances)
+
+        for skipped <- known -- closest, distance <- distances do
+          assert ID.distance(target, skipped.id) > distance
+        end
+      end
+    end
+
     test "rejects an invalid target identifier" do
       assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
         RoutingTable.closest_to(RoutingTable.new(@local_id), <<0>>)
@@ -280,5 +313,94 @@ defmodule Kadex.RoutingTableTest do
         RoutingTable.closest_to(RoutingTable.new(@local_id), @local_id, -1)
       end
     end
+  end
+
+  describe "operation sequences" do
+    property "match a model that orders contacts by when they were last seen" do
+      check all local_id <- id(), k <- integer(1..4), commands <- routing_commands(local_id) do
+        model = %{local_id: local_id, k: k, clock: 0, contacts: %{}}
+
+        Enum.reduce(commands, {RoutingTable.new(local_id, k), model}, fn
+          command, {table, model} ->
+            table = run(table, command)
+            model = run_model(model, command)
+
+            assert table.buckets == model_contacts(model, :bucket)
+            assert table.replacements == model_contacts(model, :replacement)
+            assert Enum.sort(Map.keys(table.last_seen)) == Enum.sort(Map.keys(model.contacts))
+
+            {table, model}
+        end)
+      end
+    end
+  end
+
+  defp run(table, {:upsert, id, port}),
+    do: RoutingTable.upsert(table, Contact.new(id, PortTransport, port))
+
+  defp run(table, {:delete, id}), do: RoutingTable.delete(table, id)
+
+  defp run_model(%{local_id: id} = model, {:upsert, id, _port}), do: model
+  defp run_model(%{local_id: id} = model, {:delete, id}), do: model
+
+  defp run_model(model, {:upsert, id, port}) do
+    slot =
+      case model.contacts do
+        %{^id => %{slot: slot}} -> slot
+        _contacts -> if bucket_full?(model, id), do: :replacement, else: :bucket
+      end
+
+    clock = model.clock + 1
+    entry = %{contact: Contact.new(id, PortTransport, port), seen: clock, slot: slot}
+
+    %{model | clock: clock, contacts: Map.put(model.contacts, id, entry)}
+  end
+
+  defp run_model(model, {:delete, id}) do
+    case Map.pop(model.contacts, id) do
+      {nil, _contacts} ->
+        model
+
+      {%{slot: :replacement}, contacts} ->
+        %{model | contacts: contacts}
+
+      {%{slot: :bucket}, contacts} ->
+        promote_newest_replacement(%{model | contacts: contacts}, id)
+    end
+  end
+
+  defp bucket_full?(model, id) do
+    index = ID.bucket_index(model.local_id, id)
+
+    Enum.count(model.contacts, fn {other, entry} ->
+      entry.slot == :bucket and ID.bucket_index(model.local_id, other) == index
+    end) == model.k
+  end
+
+  defp promote_newest_replacement(model, deleted_id) do
+    index = ID.bucket_index(model.local_id, deleted_id)
+
+    newest =
+      model.contacts
+      |> Enum.filter(fn {id, entry} ->
+        entry.slot == :replacement and ID.bucket_index(model.local_id, id) == index
+      end)
+      |> Enum.max_by(fn {_id, entry} -> entry.seen end, fn -> nil end)
+
+    case newest do
+      nil -> model
+      {id, entry} -> put_in(model.contacts[id], %{entry | slot: :bucket})
+    end
+  end
+
+  defp model_contacts(model, slot) do
+    model.contacts
+    |> Enum.filter(fn {_id, entry} -> entry.slot == slot end)
+    |> Enum.group_by(fn {id, _entry} -> ID.bucket_index(model.local_id, id) end, fn {_id, entry} ->
+      entry
+    end)
+    |> Map.new(fn {index, entries} ->
+      {index, entries |> Enum.sort_by(& &1.seen) |> Enum.map(& &1.contact)}
+    end)
   end
 end

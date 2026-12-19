@@ -1,6 +1,7 @@
 defmodule Kadex.Generators do
   @moduledoc false
 
+  import ExUnitProperties, only: [gen: 2]
   import StreamData
 
   def id, do: binary(length: 20)
@@ -21,6 +22,28 @@ defmodule Kadex.Generators do
   def shared_bits, do: one_of([member_of([0, 1, 158, 159, 160]), integer(0..160)])
 
   def distinct_shared_bits, do: one_of([member_of([0, 1, 158, 159]), integer(0..159)])
+
+  # Packs a few identifiers into one or two buckets so they fill up.
+  def routing_commands(local_id) do
+    gen all indexes <- list_of(distinct_shared_bits(), length: 1..2),
+            contact_ids <- unshrinkable(list_of(id_in_one_of(local_id, indexes), length: 2..8)),
+            commands <- list_of(routing_command([local_id | contact_ids]), length: 1..40) do
+      commands
+    end
+  end
+
+  defp id_in_one_of(local_id, indexes) do
+    bind(member_of(indexes), &id_sharing_prefix(local_id, &1))
+  end
+
+  defp routing_command(ids) do
+    id = member_of(ids)
+
+    frequency([
+      {2, tuple({constant(:upsert), id, integer(1..2)})},
+      {1, tuple({constant(:delete), id})}
+    ])
+  end
 
   def invalid_id, do: one_of([wrong_size_bitstring(), non_bitstring()])
 
