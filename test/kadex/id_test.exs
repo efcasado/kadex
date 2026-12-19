@@ -117,6 +117,35 @@ defmodule Kadex.IDTest do
     end
   end
 
+  describe "random_in_bucket/2" do
+    property "draws an identifier in the given bucket" do
+      check all origin <- id(), index <- distinct_shared_bits() do
+        id = ID.random_in_bucket(origin, index)
+
+        assert ID.valid?(id)
+        assert ID.bucket_index(origin, id) == index
+      end
+    end
+
+    test "draws different identifiers" do
+      ids = for _ <- 1..100, do: ID.random_in_bucket(<<0::160>>, 0)
+
+      assert length(Enum.uniq(ids)) == 100
+    end
+
+    property "rejects invalid identifiers" do
+      check all invalid <- invalid_id() do
+        assert_raise ArgumentError, fn -> ID.random_in_bucket(invalid, 0) end
+      end
+    end
+
+    test "rejects invalid indexes" do
+      for index <- [-1, 160, 1.0, nil] do
+        assert_raise ArgumentError, fn -> ID.random_in_bucket(<<0::160>>, index) end
+      end
+    end
+  end
+
   property "rejects invalid identifiers" do
     check all invalid <- invalid_id(), valid <- id() do
       for fun <- [&ID.distance/2, &ID.common_prefix_length/2, &ID.bucket_index/2] do

@@ -106,17 +106,21 @@ Kadex.Lookup.result(lookup)
 `Kadex.Node` runs a node as a process. It owns a routing table and a
 transport, answers `PING` and `FIND_NODE` from its peers, and runs lookups
 for its callers. Each query waits up to the request timeout, 1 s by
-default, and each lookup up to its deadline, 10 s by default:
+default, and each lookup up to its deadline, 10 s by default. A node joins
+the network through any node it can reach:
 
 ```elixir
 alias Kadex.Transport.LocalProcess
 
 {:ok, first} = Kadex.Node.start_link(transport: LocalProcess, k: 8)
 {:ok, second} = Kadex.Node.start_link(transport: LocalProcess, k: 8)
+{:ok, third} = Kadex.Node.start_link(transport: LocalProcess, k: 8)
 
-{:ok, contact} = Kadex.Node.ping(first, Kadex.Node.contact(second).endpoint)
-Kadex.Node.find_node(first, Kadex.ID.new(), timeout: 5_000)
-# => [contact]
+:ok = Kadex.Node.join(second, Kadex.Node.contact(first).endpoint)
+:ok = Kadex.Node.join(third, Kadex.Node.contact(second).endpoint)
+
+Kadex.Node.find_node(first, Kadex.Node.contact(third).id, timeout: 5_000)
+# => [third's contact, second's contact]
 ```
 
 ## Development

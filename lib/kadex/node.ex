@@ -4,7 +4,7 @@ defmodule Kadex.Node do
   transport, answers its peers and looks up nodes for its callers.
 
       {:ok, node} = Kadex.Node.start_link(transport: Kadex.Transport.LocalProcess, k: 8)
-      {:ok, contact} = Kadex.Node.ping(node, other_endpoint)
+      :ok = Kadex.Node.join(node, bootstrap_endpoint)
       contacts = Kadex.Node.find_node(node, target)
 
   ## Answering peers
@@ -174,6 +174,46 @@ defmodule Kadex.Node do
     node
     |> GenServer.call({:find_node, target, timeout}, timeout + 1_000)
     |> raise_argument_error()
+  end
+
+  @doc """
+  Joins the network through the node at `endpoint`.
+
+  Pings the endpoint, then looks up the node's own identifier, which fills
+  its nearby buckets. Then it looks up a random identifier in every bucket
+  farther away than the closest neighbor found, which fills the far buckets
+  and makes the node known across the network. In a network of `n` nodes
+  that takes about `log2(n)` lookups.
+
+  Joining runs in the caller. Returns `{:error, :unreachable}` when the ping
+  times out or no node answers the lookup of the node's own identifier, and
+  `{:error, :own_endpoint}` when the node at `endpoint` has this node's
+  identifier. Raises in the caller when the endpoint or the timeout is
+  invalid.
+
+  ## Options
+
+    * `:timeout` - the deadline of each lookup, and the longest wait for the
+      ping, in milliseconds. It must exceed the request timeout. Defaults to
+      10,000.
+  """
+  @spec join(GenServer.server(), Kadex.Transport.endpoint(), timeout: pos_integer()) ::
+          :ok | {:error, :unreachable | :own_endpoint}
+  def join(node, endpoint, opts \\ []) when is_list(opts) do
+    [timeout: timeout] = Keyword.validate!(opts, timeout: @default_lookup_timeout)
+    %Contact{id: id} = contact(node)
+
+    with {:ok, %Contact{id: bootstrap_id}} when bootstrap_id != id <-
+           ping(node, endpoint, timeout: timeout),
+         [neighbor | _contacts] <- find_node(node, id, timeout: timeout) do
+      Enum.each(0..(ID.bucket_index(id, neighbor.id) - 1)//1, fn index ->
+        find_node(node, ID.random_in_bucket(id, index), timeout: timeout)
+      end)
+    else
+      {:ok, %Contact{}} -> {:error, :own_endpoint}
+      {:error, :timeout} -> {:error, :unreachable}
+      [] -> {:error, :unreachable}
+    end
   end
 
   defp validate_timeout!(timeout) do
