@@ -51,7 +51,16 @@ defmodule Kadex.MixProject do
   defp docs do
     [
       main: "Kadex",
-      extras: ["README.md", "CONTRIBUTING.md"]
+      extras: ["README.md", "CONTRIBUTING.md"],
+      groups_for_modules: [
+        "Building blocks": [
+          Kadex.ID,
+          Kadex.Contact,
+          Kadex.RoutingTable,
+          Kadex.Lookup
+        ],
+        Transports: [Kadex.Transport, Kadex.Transport.LocalProcess, Kadex.Message]
+      ]
     ]
   end
 end
