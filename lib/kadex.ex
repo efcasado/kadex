@@ -57,6 +57,16 @@ defmodule Kadex do
   timeout, after which the lookup asks its next contact; a reply that comes
   later still counts. A lookup sends at most `10 * k` queries and answers
   with the best result so far at its deadline.
+
+  Every quarter of `:refresh_interval`, a node refreshes the buckets that
+  no lookup has touched within the interval by looking up a random
+  identifier in each, one at a time, farthest first. It skips buckets
+  closer than the one holding its closest contact, which are empty.
+  Lookups of the node's own identifier touch no bucket, and buckets no
+  lookup has touched count from a random time in the interval before the
+  node started. Like any lookup, a refresh resets the failures of contacts
+  that reply and counts those that time out, so it probes buckets the
+  node's callers never look into.
   """
 
   alias Kadex.{Contact, ID, Transport}
@@ -76,12 +86,17 @@ defmodule Kadex do
     * `:alpha` - the number of queries a lookup keeps in flight. Defaults
       to 3.
     * `:request_timeout` - how long to wait for each reply, in
-      milliseconds. Defaults to 1,000. Lookup deadlines must exceed it.
+      milliseconds, up to 4,294,966,295. Defaults to 1,000. Lookup deadlines
+      must exceed it.
     * `:stale_after` - the failed requests in a row that make a contact
       stale. Defaults to 5, so a dead contact gives way after five request
       timeouts, while a live one rarely misses five replies in a row.
     * `:check_after` - how long, in milliseconds, a contact that replied
       is spared from checks. Defaults to 900,000, 15 minutes.
+    * `:refresh_interval` - how long, in milliseconds, a bucket can go
+      without a lookup before the node refreshes it, or `:infinity` to never
+      refresh. It must exceed the request timeout, so a refresh's queries
+      can answer before the next is due. Defaults to 3,600,000, one hour.
     * `:name` - registers the node, as in `GenServer.start_link/3`.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
