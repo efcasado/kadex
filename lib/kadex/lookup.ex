@@ -12,10 +12,11 @@ defmodule Kadex.Lookup do
       seeds = Kadex.RoutingTable.closest_to(table, target)
       lookup = Kadex.Lookup.new(local_id, target, seeds, k: table.k)
       {contacts, lookup} = Kadex.Lookup.next_contacts(lookup)
-      # send FIND_NODE to each contact, then for every reply or timeout:
+      # Send FIND_NODE to each contact. When one replies:
       lookup = Kadex.Lookup.put_reply(lookup, contact, returned_contacts)
+      # When one times out instead:
       lookup = Kadex.Lookup.put_failure(lookup, contact)
-      # ...until Kadex.Lookup.done?(lookup), then:
+      # Ask again until Kadex.Lookup.done?(lookup), then:
       Kadex.Lookup.result(lookup)
 
   The caller must resolve every contact `next_contacts/1` returns, and pass a
@@ -26,9 +27,8 @@ defmodule Kadex.Lookup do
   At most `alpha` contacts are waiting at a time, and the lookup is done once
   the `k` closest contacts that have not failed have all responded. Each
   contact is queried once, and again only if it failed and a later reply
-  lists it at another endpoint. A contact that replies
-  after it failed still counts, and a failed contact that a later reply lists
-  at a different endpoint is queried again there.
+  lists it at another endpoint. A contact that replies after it failed still
+  counts.
   """
 
   alias Kadex.{Contact, ID}
@@ -116,10 +116,11 @@ defmodule Kadex.Lookup do
   Takes a contact's reply: marks the contact as responded and adds the
   contacts it returned.
 
-  The reply is ignored unless the lookup holds `contact`, endpoint included,
-  as waiting or failed, and always once the lookup is done. Returned entries
-  that are not contacts with valid identifiers are skipped, the first entry
-  for each identifier wins, and only the `k` closest to the target are kept.
+  The reply is ignored once the lookup is done, and unless the lookup holds
+  `contact`, endpoint included, as waiting or failed. Returned entries that
+  are not contacts with valid identifiers are skipped, the first entry for
+  each identifier wins, the local identifier is dropped, and only the `k`
+  closest to the target are kept.
   Only identifiers are checked: entries should come from `Kadex.Contact.new/3`
   or a decoder that validates their transport and endpoint. A known
   contact keeps its status and endpoint, except that a failed contact listed

@@ -73,12 +73,15 @@ next and when the answer is complete, and its caller sends the messages and
 keeps the timers:
 
 ```elixir
-lookup = Kadex.Lookup.new(id, target, Kadex.RoutingTable.closest_to(table, target), k: table.k)
+target = Kadex.ID.new()
+seeds = Kadex.RoutingTable.closest_to(table, target)
+lookup = Kadex.Lookup.new(id, target, seeds, k: table.k)
 {contacts, lookup} = Kadex.Lookup.next_contacts(lookup)
-# Send FIND_NODE to each contact, then for every reply or timeout:
+# Send FIND_NODE to each contact. When one replies:
 lookup = Kadex.Lookup.put_reply(lookup, contact, returned_contacts)
+# When one times out instead:
 lookup = Kadex.Lookup.put_failure(lookup, contact)
-# ...until Kadex.Lookup.done?(lookup), then:
+# Ask again until Kadex.Lookup.done?(lookup), then:
 Kadex.Lookup.result(lookup)
 ```
 

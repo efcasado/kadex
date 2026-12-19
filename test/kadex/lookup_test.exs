@@ -306,6 +306,7 @@ defmodule Kadex.LookupTest do
                 max_runs: 50 do
         driver = drive(network, local_id, target, alpha, steps)
 
+        assert driver.asked == Enum.uniq(driver.asked)
         assert Lookup.result(driver.lookup) == SimulatedNetwork.closest(network, target, local_id)
       end
     end
