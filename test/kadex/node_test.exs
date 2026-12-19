@@ -102,89 +102,116 @@ defmodule Kadex.NodeTest do
   end
 
   # With k = 2, id(4) to id(7) share one bucket, and the test process is the
-  # least recently seen contact in it.
-  describe "keeping long-lived contacts" do
-    test "keeps the least recently seen contact of a full bucket when it answers",
-         %{node: node, node_id: node_id} do
+  # least recently seen contact in it, its head.
+  describe "liveness checks" do
+    test "keep the head of a full bucket when it answers", %{node: node, node_id: node_id} do
       fill_bucket(node)
-      newcomer = start_peer()
-      meet(node, newcomer, id(6))
+      meet(node, start_peer(), id(6))
 
       assert_node_sent(node, {:ping, request_id, ^node_id})
       send_as(self(), node, {:pong, request_id, id(4)})
 
       assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(4)]
       assert ids(RoutingTable.replacements(table(node), id(4))) == [id(6)]
-      assert %{liveness: liveness, requests: requests} = :sys.get_state(node)
-      assert liveness == %{} and requests == %{}
+      assert :sys.get_state(node).requests == %{}
     end
 
-    test "replaces the least recently seen contact when it fails the ping",
-         %{node_id: node_id} do
-      node = start_node(request_timeout: 100)
-      fill_bucket(node)
-      newcomer = start_peer()
-      meet(node, newcomer, id(6))
-
-      assert_node_sent(node, {:ping, request_id, ^node_id})
-      send_as(newcomer, node, {:pong, request_id, id(4)})
-      send_as(self(), node, {:pong, request_id, id(1)})
-
-      eventually(fn -> ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)] end)
-      assert %{liveness: liveness, requests: requests} = :sys.get_state(node)
-      assert liveness == %{} and requests == %{}
-      assert RoutingTable.bucket(table(node), id(1)) == []
-    end
-
-    test "keeps one liveness ping in flight per bucket", %{node: node, node_id: node_id} do
+    test "ping again until the head is stale, then promote the newcomer", %{node_id: node_id} do
+      node = start_node(request_timeout: 100, stale_after: 2)
       fill_bucket(node)
       meet(node, start_peer(), id(6))
-      meet(node, start_peer(), id(7))
 
-      assert_node_sent(node, {:ping, _request_id, ^node_id})
-      assert map_size(:sys.get_state(node).liveness) == 1
+      assert_node_sent(node, {:ping, first, ^node_id})
+      assert_node_sent(node, {:ping, second, ^node_id})
+      assert first != second
+
+      eventually(fn -> ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)] end)
+      assert %{requests: requests, checks: checks} = :sys.get_state(node)
+      assert requests == %{} and checks == %{}
       refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
     end
 
-    test "counts any message from the pinged contact as its answer",
+    test "ping again when a failure falls within the window of a lookup's",
+         %{node_id: node_id} do
+      node = start_node(request_timeout: 100, stale_after: 2)
+      fill_bucket(node)
+      lookup = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_node_sent(node, {:find_node, _request_id, _node_id, @target})
+
+      # The ping goes out after the query, so it times out within one request
+      # timeout after the query's counted failure.
+      meet(node, start_peer(), id(6))
+
+      assert_node_sent(node, {:ping, _first, ^node_id})
+      assert_node_sent(node, {:ping, _second, ^node_id})
+      Task.await(lookup)
+      eventually(fn -> ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)] end)
+    end
+
+    test "settle on a late pong to an earlier ping", %{node_id: node_id} do
+      node = start_node(request_timeout: 100, stale_after: 3)
+      fill_bucket(node)
+      meet(node, start_peer(), id(6))
+      assert_node_sent(node, {:ping, first, ^node_id})
+      assert_node_sent(node, {:ping, _second, ^node_id})
+
+      send_as(self(), node, {:pong, first, id(4)})
+
+      assert :sys.get_state(node).requests == %{}
+      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(4)]
+    end
+
+    test "run one at a time per bucket, past an unsolicited message from the head",
          %{node: node, node_id: node_id} do
       fill_bucket(node)
       meet(node, start_peer(), id(6))
       assert_node_sent(node, {:ping, _request_id, ^node_id})
 
       send_as(self(), node, {:find_node, @request_id, id(4), id(4)})
-
       assert_node_sent(node, {:nodes, @request_id, ^node_id, _pairs})
-      assert %{liveness: liveness, requests: requests} = :sys.get_state(node)
-      assert liveness == %{} and requests == %{}
+      meet(node, start_peer(), id(7))
+
       assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(4)]
-    end
 
-    test "keeps a known identifier's endpoint when another peer claims it",
-         %{node: node} do
-      meet(node, self(), id(1))
-      meet(node, start_peer(), id(1))
+      assert [%{owner: {:liveness, _index}, contact: head}] =
+               Map.values(:sys.get_state(node).requests)
 
-      assert RoutingTable.bucket(table(node), id(1)) == [contact(id(1), self())]
-      assert :sys.get_state(node).liveness == %{}
+      assert head == contact(id(4), self())
       refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
     end
 
-    test "pings only when a new identifier starts waiting", %{node: node, node_id: node_id} do
+    test "skip a head that replied within check_after", %{node: node} do
       fill_bucket(node)
-      newcomer = start_peer()
-      meet(node, newcomer, id(6))
-      assert_node_sent(node, {:ping, request_id, ^node_id})
-      send_as(self(), node, {:pong, request_id, id(4)})
+      answer_lookup(node)
 
-      meet(node, newcomer, id(6))
+      meet(node, start_peer(), id(6))
 
-      assert :sys.get_state(node).liveness == %{}
+      assert :sys.get_state(node).requests == %{}
+      refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+
+      node = start_node(check_after: 0)
+      fill_bucket(node)
+      answer_lookup(node)
+      meet(node, start_peer(), id(6))
+      assert_node_sent(node, {:ping, _request_id, _node_id})
+    end
+
+    test "start none when the newcomer takes a stale contact's slot" do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      [_self, peer] = fill_bucket(node)
+      assert Node.find_node(node, @target) == []
+      assert_node_sent(node, {:find_node, _request_id, _node_id, @target})
+      assert_peer_receives(peer, node, {:find_node, _request_id, _node_id, @target})
+
+      meet(node, start_peer(), id(6))
+
+      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)]
+      assert :sys.get_state(node).requests == %{}
       refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
     end
 
-    test "deletes a contact it cannot ping" do
-      node = start_node(transport: UndeliverableTransport)
+    test "count a ping they cannot deliver when it times out" do
+      node = start_node(transport: UndeliverableTransport, request_timeout: 100, stale_after: 1)
       gone = start_peer()
       meet(node, gone, id(4))
       meet(node, start_peer(), id(5))
@@ -192,7 +219,224 @@ defmodule Kadex.NodeTest do
 
       meet(node, start_peer(), id(6))
 
+      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(4), id(5)]
+      eventually(fn -> ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)] end)
+    end
+  end
+
+  describe "counting failures" do
+    test "counts a lookup query that times out or cannot be delivered" do
+      node = start_node(transport: UndeliverableTransport, request_timeout: 100, stale_after: 1)
+      [gone, silent] = [start_peer(), start_peer()]
+      meet(node, gone, id(1))
+      meet(node, silent, id(2))
+      exited_process(gone)
+
+      assert Node.find_node(node, @target) == []
+
+      for {id, peer} <- [{id(1), gone}, {id(2), silent}] do
+        contact = %{contact(id, peer) | transport: UndeliverableTransport}
+        assert RoutingTable.stale?(table(node), contact)
+      end
+    end
+
+    test "counts failures within one request timeout once" do
+      node = start_node(request_timeout: 100, stale_after: 2)
+      meet(node, self(), id(1))
+
+      [
+        Task.async(fn -> Node.find_node(node, @target) end),
+        Task.async(fn -> Node.find_node(node, @target) end)
+      ]
+      |> Task.await_many()
+
+      refute RoutingTable.stale?(table(node), contact(id(1), self()))
+      assert Node.find_node(node, @target) == []
+      assert RoutingTable.stale?(table(node), contact(id(1), self()))
+    end
+
+    test "neither counts nor resets on a ping to an endpoint" do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+      test = self()
+      task = Task.async(fn -> Node.ping(node, test) end)
+      assert_node_sent(node, {:ping, request_id, _node_id})
+
+      send_as(self(), node, {:pong, request_id, id(1)})
+
+      assert {:ok, _contact} = Task.await(task)
+      assert RoutingTable.stale?(table(node), contact(id(1), self()))
+      assert {:error, :timeout} = Node.ping(node, self(), timeout: 1_000)
+      assert_node_sent(node, {:ping, _request_id, _node_id})
+      assert RoutingTable.stale?(table(node), contact(id(1), self()))
+    end
+
+    test "pings a stale contact back when it sends a request, and resets on the reply",
+         %{node_id: node_id} do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+
+      send_as(self(), node, {:ping, @request_id, id(1)})
+      assert_node_sent(node, {:pong, @request_id, ^node_id})
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      send_as(self(), node, {:find_node, @request_id, id(1), id(1)})
+      assert_node_sent(node, {:nodes, @request_id, ^node_id, _pairs})
+      refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+
+      send_as(self(), node, {:pong, request_id, id(1)})
+
+      refute RoutingTable.stale?(table(node), contact(id(1), self()))
+      assert %{requests: requests, checks: checks} = :sys.get_state(node)
+      assert requests == %{} and checks == %{}
+    end
+
+    test "pings a stale contact back once when it does not answer", %{node_id: node_id} do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+
+      send_as(self(), node, {:ping, @request_id, id(1)})
+      assert_node_sent(node, {:pong, @request_id, ^node_id})
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+
+      eventually(fn -> :sys.get_state(node).checks == %{} end)
+      assert RoutingTable.stale?(table(node), contact(id(1), self()))
+      assert :sys.get_state(node).requests == %{}
+      refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+    end
+
+    test "resets on a reply to the node's request, not on an unsolicited message" do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      meet(node, self(), id(1))
+      assert Node.find_node(node, @target) == []
+      assert_node_sent(node, {:find_node, _request_id, _node_id, @target})
+
+      send_as(self(), node, {:find_node, @request_id, id(1), id(1)})
+      assert_node_sent(node, {:nodes, @request_id, _node_id, _pairs})
+      assert RoutingTable.stale?(table(node), contact(id(1), self()))
+      assert_node_sent(node, {:ping, _request_id, _node_id})
+      eventually(fn -> :sys.get_state(node).checks == %{} end)
+
+      answer_lookup(node)
+
+      refute RoutingTable.stale?(table(node), contact(id(1), self()))
+      assert RoutingTable.replied_at(table(node), contact(id(1), self()))
+    end
+  end
+
+  describe "moving a known identifier" do
+    test "ignores a claim for a fresh identifier and sends nothing", %{node: node} do
+      meet(node, self(), id(1))
+      meet(node, start_peer(), id(1))
+
+      assert RoutingTable.bucket(table(node), id(1)) == [contact(id(1), self())]
+      assert :sys.get_state(node).requests == %{}
+      refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+    end
+
+    test "moves a stale identifier whose old endpoint fails one confirmation ping",
+         %{node_id: node_id} do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+      claimant = start_peer()
+
+      meet(node, claimant, id(1))
+      meet(node, start_peer(), id(1))
+
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+      eventually(fn -> RoutingTable.bucket(table(node), id(1)) == [contact(id(1), claimant)] end)
+      refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+    end
+
+    test "keeps an identifier that replies to the node while it is being confirmed",
+         %{node_id: node_id} do
+      node = start_node(request_timeout: 200, stale_after: 2)
+      make_stale(node, id(1))
+
+      meet(node, start_peer(), id(1))
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+      answer_lookup(node)
+
+      eventually(fn -> :sys.get_state(node).requests == %{} end)
+      assert RoutingTable.bucket(table(node), id(1)) == [contact(id(1), self())]
+    end
+
+    test "stores the claimant when the stale contact left the table meanwhile",
+         %{node_id: node_id} do
+      node = start_node(request_timeout: 200, stale_after: 1)
+      [_self, peer] = fill_bucket(node)
+      assert Node.find_node(node, @target) == []
+      assert_node_sent(node, {:find_node, _request_id, _node_id, @target})
+      assert_peer_receives(peer, node, {:find_node, _request_id, _node_id, @target})
+      claimant = start_peer()
+
+      meet(node, claimant, id(4))
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+      meet(node, start_peer(), id(6))
       assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)]
+
+      eventually(fn -> contact(id(4), claimant) in RoutingTable.bucket(table(node), id(4)) end)
+    end
+
+    test "keeps a stale identifier whose old endpoint answers", %{node_id: node_id} do
+      node = start_node(request_timeout: 1_000, stale_after: 1)
+      make_stale(node, id(1))
+
+      meet(node, start_peer(), id(1))
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      send_as(self(), node, {:pong, request_id, id(1)})
+
+      assert RoutingTable.bucket(table(node), id(1)) == [contact(id(1), self())]
+      refute RoutingTable.stale?(table(node), contact(id(1), self()))
+      assert :sys.get_state(node).requests == %{}
+    end
+  end
+
+  describe "stale contacts" do
+    test "make up k in distance order when fewer are fresh" do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+      near = meet(node, start_peer(), id(2))
+
+      send_as(near, node, {:find_node, @request_id, id(2), @target})
+      assert_peer_receives(near, node, {:nodes, @request_id, _node_id, pairs})
+      assert Enum.map(pairs, &elem(&1, 0)) == [id(1)]
+
+      asker = start_peer()
+      send_as(asker, node, {:find_node, @request_id, id(9), @target})
+      assert_peer_receives(asker, node, {:nodes, @request_id, _node_id, pairs})
+      assert Enum.map(pairs, &elem(&1, 0)) == [id(1), id(2)]
+    end
+
+    test "take every fresh contact before a closer stale one" do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+      make_stale(node, id(2))
+      meet(node, start_peer(), id(3))
+
+      asker = start_peer()
+      send_as(asker, node, {:find_node, @request_id, id(9), @target})
+      assert_peer_receives(asker, node, {:nodes, @request_id, _node_id, pairs})
+      assert Enum.map(pairs, &elem(&1, 0)) == [id(1), id(3)]
+    end
+
+    test "come after fresh ones in lookup seeds and FIND_NODE answers" do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+      [near, far] = for n <- 2..3, do: meet(node, start_peer(), id(n))
+
+      asker = start_peer()
+      send_as(asker, node, {:find_node, @request_id, id(9), @target})
+      assert_peer_receives(asker, node, {:nodes, @request_id, _node_id, pairs})
+      assert Enum.map(pairs, &elem(&1, 0)) == [id(2), id(3)]
+
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_peer_receives(near, node, {:find_node, request_id, _node_id, @target})
+      send_as(near, node, {:nodes, request_id, id(2), []})
+      assert_peer_receives(far, node, {:find_node, request_id, _node_id, @target})
+      send_as(far, node, {:nodes, request_id, id(3), []})
+
+      assert Task.await(task) == [contact(id(2), near), contact(id(3), far)]
+      refute_received {LocalProcess, ^node, {:find_node, _request_id, _node_id, _target}}
     end
   end
 
@@ -469,6 +713,8 @@ defmodule Kadex.NodeTest do
             [transport: Kadex.ID],
             [transport: LocalProcess, transport_opts: :none],
             [transport: LocalProcess, k: 0],
+            [transport: LocalProcess, stale_after: 0],
+            [transport: LocalProcess, check_after: -1],
             [transport: LocalProcess, id: <<1>>],
             [transport: LocalProcess, port: 1]
           ] do
@@ -581,8 +827,49 @@ defmodule Kadex.NodeTest do
   end
 
   defp fill_bucket(node) do
-    meet(node, self(), id(4))
-    meet(node, start_peer(), id(5))
+    [meet(node, self(), id(4)), meet(node, start_peer(), id(5))]
+  end
+
+  # The test process, the closest contact, answers a lookup, and so does
+  # every other contact.
+  defp answer_lookup(node) do
+    task = Task.async(fn -> Node.find_node(node, @target) end)
+    answer_queries(node, task)
+  end
+
+  defp answer_queries(node, %Task{ref: ref} = task) do
+    receive do
+      {LocalProcess, ^node, {:find_node, request_id, _node_id, @target}} ->
+        send_as(self(), node, {:nodes, request_id, query_id(node, request_id), []})
+        answer_queries(node, task)
+
+      {peer, {LocalProcess, ^node, {:find_node, request_id, _node_id, @target}}} ->
+        send_as(peer, node, {:nodes, request_id, query_id(node, request_id), []})
+        answer_queries(node, task)
+
+      {^ref, result} ->
+        Process.demonitor(ref, [:flush])
+        result
+    after
+      1_000 -> flunk("the lookup neither asked nor returned")
+    end
+  end
+
+  defp query_id(node, request_id), do: :sys.get_state(node).requests[request_id].contact.id
+
+  # The test process plays the contact, which fails lookup queries until it
+  # is stale. Each lookup ends when its query fails, so the next query fails
+  # a request timeout later and counts.
+  defp make_stale(node, id) do
+    meet(node, self(), id)
+    fail_lookups(node, contact(id, self()))
+  end
+
+  defp fail_lookups(node, contact) do
+    assert Node.find_node(node, @target) == []
+    assert_node_sent(node, {:find_node, _request_id, _node_id, @target})
+
+    unless RoutingTable.stale?(table(node), contact), do: fail_lookups(node, contact)
   end
 
   defp eventually(fun, tries \\ 100) do
