@@ -56,9 +56,10 @@ defmodule Kadex.RoutingTable do
   Adds a contact or marks it as most recently seen.
 
   Contacts are matched by identifier: re-adding a known identifier replaces
-  its contact and moves it to the tail of its bucket. A contact for the
-  local identifier itself is ignored, and a contact for a full bucket waits
-  in that bucket's replacement cache.
+  its contact and moves it to the tail of its bucket, or of the replacement
+  cache when it is waiting there. A contact for the local identifier itself
+  is ignored, and a contact for a full bucket waits in that bucket's
+  replacement cache.
 
   ## Examples
 
