@@ -13,7 +13,16 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.getByRole("link", { name: "View Kadex on GitHub" })).toBeVisible();
   await expect(page.locator(".nav-github svg")).toBeVisible();
   await expect(page.locator(".site-footer")).toHaveText(
-    "Made with <3 by @efcasado; Powered by Elixir & Popcorn VM.",
+    "Made with ❤️ by @efcasado; Powered by Elixir & Popcorn VM.",
+  );
+  await expect(page.getByRole("img", { name: "love" })).toHaveText("❤️");
+  await expect(page.getByRole("link", { name: "Elixir", exact: true })).toHaveAttribute(
+    "href",
+    "https://github.com/elixir-lang/elixir",
+  );
+  await expect(page.getByRole("link", { name: "Popcorn VM", exact: true })).toHaveAttribute(
+    "href",
+    "https://github.com/software-mansion/popcorn",
   );
   expect(response.headers()["cross-origin-opener-policy"]).toBe("same-origin");
   expect(response.headers()["cross-origin-embedder-policy"]).toBe("require-corp");

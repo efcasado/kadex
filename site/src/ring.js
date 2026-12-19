@@ -74,12 +74,12 @@ function svgElement(name, attributes = {}, text = null) {
 
 export function createRing(container, { onSelect }) {
   container.innerHTML = `
-    <svg class="topology" viewBox="0 0 640 640" role="group" aria-label="Interactive Kadex identifier ring">
+    <svg class="topology" viewBox="40 40 560 560" role="group" aria-label="Interactive Kadex identifier ring">
       <defs>
         <radialGradient id="ring-halo-gradient">
-          <stop offset="0%" stop-color="#9182ff" stop-opacity="0.08" />
-          <stop offset="70%" stop-color="#9182ff" stop-opacity="0.025" />
-          <stop offset="100%" stop-color="#9182ff" stop-opacity="0" />
+          <stop offset="0%" stop-color="#8b7cf6" stop-opacity="0.1" />
+          <stop offset="70%" stop-color="#8b7cf6" stop-opacity="0.03" />
+          <stop offset="100%" stop-color="#8b7cf6" stop-opacity="0" />
         </radialGradient>
       </defs>
       <circle cx="320" cy="320" r="292" fill="url(#ring-halo-gradient)" />
