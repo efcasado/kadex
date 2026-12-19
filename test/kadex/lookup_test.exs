@@ -212,6 +212,23 @@ defmodule Kadex.LookupTest do
       assert {[contact], _lookup} = Lookup.next_contacts(lookup)
       assert contact == contact(1, 2)
     end
+
+    test "counts a late reply as the answer to a contact asked again at the same endpoint" do
+      lookup = lookup([contact(1, 1), contact(5), contact(6), contact(7)], alpha: 1)
+      {[1], lookup} = ask(lookup)
+      lookup = Lookup.put_failure(lookup, contact(1, 1))
+      {[5], lookup} = ask(lookup)
+      lookup = Lookup.put_reply(lookup, contact(5), [contact(1, 2)])
+      {[1], lookup} = ask(lookup)
+      lookup = Lookup.put_failure(lookup, contact(1, 2))
+      {[6], lookup} = ask(lookup)
+      lookup = Lookup.put_reply(lookup, contact(6), [contact(1, 1)])
+      {[1], lookup} = ask(lookup)
+
+      lookup = Lookup.put_reply(lookup, contact(1, 1), [])
+
+      assert {[7], _lookup} = ask(lookup)
+    end
   end
 
   describe "done?/1 and result/1" do
@@ -451,7 +468,9 @@ defmodule Kadex.LookupTest do
   # A reply the lookup takes comes from a contact it asked, once, before it
   # was done. Honest peers keep their endpoints, so the lookup takes every
   # reply they send before it is done. A hostile peer can move a timed-out
-  # contact to another endpoint, after which its late reply is ignored.
+  # contact to another endpoint, after which its late reply is ignored. If
+  # another peer moves it back and it is asked again, a late reply to the
+  # first query answers the second, which then no longer counts as in flight.
   defp deliver(driver, contact, reply) do
     spoofed = %{contact | endpoint: -2}
     assert Lookup.put_reply(driver.lookup, spoofed, reply) == driver.lookup
@@ -469,8 +488,16 @@ defmodule Kadex.LookupTest do
       assert taken? == not Lookup.done?(driver.lookup)
     end
 
-    replied = if taken?, do: driver.replied ++ [contact], else: driver.replied
-    %{driver | lookup: lookup, replied: replied}
+    if taken? do
+      %{
+        driver
+        | lookup: lookup,
+          in_flight: List.delete(driver.in_flight, contact),
+          replied: driver.replied ++ [contact]
+      }
+    else
+      %{driver | lookup: lookup}
+    end
   end
 
   defp find_node(driver, contact) do
