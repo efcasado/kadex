@@ -12,14 +12,47 @@ defmodule Kadex.RoutingTable do
   full cache drops its least recently seen contact to make room. `delete/2`
   removes a contact and promotes the most recently seen replacement
   into the freed slot, inserted by when it was last seen.
+
+  The table also tracks how each bucket contact answers the local node.
+  `record_failure/3` counts a request the contact failed and
+  `record_reply/3` records a reply, which resets the count. A contact is
+  stale once it has failed `stale_after` requests in a row. A bucket with a
+  waiting replacement holds no stale contact: a contact that turns stale
+  gives its slot to the most recently seen replacement, and a contact that
+  starts waiting for a bucket with a stale contact takes the least recently
+  seen one's slot. A stale contact stays only while nothing waits for its
+  bucket. Times are monotonic milliseconds chosen by the caller; the table
+  reads no clock.
   """
 
   alias Kadex.{Contact, ID}
 
   @default_k 20
+  @default_stale_after 5
+  @fresh %{failures: 0, failed_at: nil, replied_at: nil}
 
   @enforce_keys [:local_id, :k]
-  defstruct [:local_id, :k, buckets: %{}, replacements: %{}, last_seen: %{}, clock: 0]
+  defstruct [
+    :local_id,
+    :k,
+    stale_after: @default_stale_after,
+    failure_window: 0,
+    buckets: %{},
+    replacements: %{},
+    last_seen: %{},
+    health: %{},
+    clock: 0
+  ]
+
+  @typedoc """
+  How a bucket contact answers: its failures in a row, when the last
+  counted failure happened, and when it last replied.
+  """
+  @type health :: %{
+          failures: non_neg_integer(),
+          failed_at: integer() | nil,
+          replied_at: integer() | nil
+        }
 
   @type t :: %__MODULE__{
           local_id: ID.t(),
@@ -27,6 +60,9 @@ defmodule Kadex.RoutingTable do
           buckets: %{optional(non_neg_integer()) => [Contact.t()]},
           replacements: %{optional(non_neg_integer()) => [Contact.t()]},
           last_seen: %{optional(ID.t()) => pos_integer()},
+          stale_after: pos_integer(),
+          failure_window: non_neg_integer(),
+          health: %{optional(ID.t()) => health()},
           clock: non_neg_integer()
         }
 
@@ -37,25 +73,47 @@ defmodule Kadex.RoutingTable do
 
     * `:k` - the maximum number of contacts per bucket. Defaults to 20, the
       value recommended by the Kademlia paper.
+    * `:stale_after` - the failures in a row that make a contact stale.
+      Defaults to 5.
+    * `:failure_window` - milliseconds after a counted failure during which
+      further failures of the same contact are not counted, so requests
+      that fail together count once. Defaults to 0.
 
   ## Examples
 
       table = Kadex.RoutingTable.new(<<0::160>>)
-      table = Kadex.RoutingTable.new(<<0::160>>, k: 8)
+      table = Kadex.RoutingTable.new(<<0::160>>, k: 8, stale_after: 3)
   """
-  @spec new(ID.t(), k: pos_integer()) :: t()
+  @spec new(ID.t(),
+          k: pos_integer(),
+          stale_after: pos_integer(),
+          failure_window: non_neg_integer()
+        ) :: t()
   def new(local_id, opts \\ []) when is_list(opts) do
     unless ID.valid?(local_id) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
-    [k: k] = Keyword.validate!(opts, k: @default_k)
+    opts =
+      Keyword.validate!(opts,
+        k: @default_k,
+        stale_after: @default_stale_after,
+        failure_window: 0
+      )
 
-    unless is_integer(k) and k > 0 do
+    unless is_integer(opts[:k]) and opts[:k] > 0 do
       raise ArgumentError, "expected a positive bucket size"
     end
 
-    %__MODULE__{local_id: local_id, k: k}
+    unless is_integer(opts[:stale_after]) and opts[:stale_after] > 0 do
+      raise ArgumentError, "expected a positive :stale_after"
+    end
+
+    unless is_integer(opts[:failure_window]) and opts[:failure_window] >= 0 do
+      raise ArgumentError, "expected a non-negative :failure_window"
+    end
+
+    struct!(__MODULE__, [local_id: local_id] ++ opts)
   end
 
   @doc """
@@ -73,6 +131,11 @@ defmodule Kadex.RoutingTable do
   endpoint stored for an identifier therefore wins: upsert only peers heard
   from directly, not contacts listed in their replies. To accept a known
   node's new endpoint, `delete/2` its contact first.
+
+  A contact that starts waiting for a bucket that holds a stale contact
+  takes its place: the least recently seen stale contact is deleted, and
+  the newcomer is promoted into its slot. So an upsert can delete a contact
+  other than the one it was given.
 
   ## Examples
 
@@ -115,6 +178,86 @@ defmodule Kadex.RoutingTable do
       nil -> table
       index -> delete_at(table, index, id)
     end
+  end
+
+  @doc """
+  Counts a request that `contact` failed at time `now`.
+
+  Only a bucket contact held at that exact endpoint and transport is
+  counted, and only once per `failure_window`: a failure less than
+  `failure_window` milliseconds before or after the last counted one is
+  not counted. Returns the outcome with the new table:
+
+    * `:counted` - the contact failed, but is not stale.
+    * `:within_window` - a failure of the contact was already counted
+      within the window, so this one was not.
+    * `:stale` - the contact is stale and stays, as nothing waits for its
+      bucket.
+    * `:deleted` - the contact is gone: it became stale while a replacement
+      was waiting, which took its slot, or it was waiting in a replacement
+      cache itself and was dropped.
+    * `:ignored` - the table does not hold the contact at that endpoint and
+      transport.
+
+  ## Examples
+
+      {:counted, table} = Kadex.RoutingTable.record_failure(table, contact, now)
+  """
+  @spec record_failure(t(), Contact.t(), integer()) ::
+          {:counted | :within_window | :stale | :deleted | :ignored, t()}
+  def record_failure(%__MODULE__{} = table, %Contact{} = contact, now) when is_integer(now) do
+    case slot(table, contact) do
+      :bucket -> count_failure(table, contact, now)
+      :replacement -> {:deleted, delete(table, contact.id)}
+      nil -> {:ignored, table}
+    end
+  end
+
+  @doc """
+  Records that `contact` replied to a request at time `now`, which resets
+  its failures. Only a bucket contact held at that exact endpoint and
+  transport is affected. A reply timed before the last one recorded keeps
+  the later time.
+
+  ## Examples
+
+      table = Kadex.RoutingTable.record_reply(table, contact, now)
+  """
+  @spec record_reply(t(), Contact.t(), integer()) :: t()
+  def record_reply(%__MODULE__{} = table, %Contact{} = contact, now) when is_integer(now) do
+    if slot(table, contact) == :bucket do
+      replied_at = max(now, health_of(table, contact.id).replied_at || now)
+      put_in(table.health[contact.id], %{@fresh | replied_at: replied_at})
+    else
+      table
+    end
+  end
+
+  @doc """
+  Returns `true` when `contact` is a bucket contact held at that exact
+  endpoint and transport, and has failed `stale_after` requests in a row.
+
+  ## Examples
+
+      Kadex.RoutingTable.stale?(table, contact)
+  """
+  @spec stale?(t(), Contact.t()) :: boolean()
+  def stale?(%__MODULE__{} = table, %Contact{} = contact) do
+    slot(table, contact) == :bucket and stale_id?(table, contact.id)
+  end
+
+  @doc """
+  Returns when `contact` last replied to a request, or `nil` if it never
+  did or the table does not hold it in a bucket at that exact endpoint and
+  transport.
+
+  ## Examples
+
+      Kadex.RoutingTable.replied_at(table, contact)
+  """
+  @spec replied_at(t(), Contact.t()) :: integer() | nil
+  def replied_at(%__MODULE__{} = table, %Contact{} = contact) do
+    if slot(table, contact) == :bucket, do: health_of(table, contact.id).replied_at
   end
 
   @doc """
@@ -196,10 +339,52 @@ defmodule Kadex.RoutingTable do
           |> put_replacements(index, replacements)
 
         replacements ->
-          put_replacements(table, index, replacements)
+          table
+          |> put_replacements(index, replacements)
+          |> replace_stale(index)
       end
     end
   end
+
+  defp replace_stale(table, index) do
+    case Enum.find(Map.fetch!(table.buckets, index), &stale_id?(table, &1.id)) do
+      nil -> table
+      stale -> delete_at(table, index, stale.id)
+    end
+  end
+
+  defp count_failure(table, contact, now) do
+    health = health_of(table, contact.id)
+
+    if health.failed_at && abs(now - health.failed_at) < table.failure_window do
+      {:within_window, table}
+    else
+      health = %{health | failures: health.failures + 1, failed_at: now}
+      table = put_in(table.health[contact.id], health)
+      index = ID.bucket_index(table.local_id, contact.id)
+
+      cond do
+        health.failures < table.stale_after -> {:counted, table}
+        Map.has_key?(table.replacements, index) -> {:deleted, delete_at(table, index, contact.id)}
+        true -> {:stale, table}
+      end
+    end
+  end
+
+  defp slot(table, contact) do
+    index = ID.bucket_index(table.local_id, contact.id)
+
+    cond do
+      index == nil -> nil
+      contact in Map.get(table.buckets, index, []) -> :bucket
+      contact in Map.get(table.replacements, index, []) -> :replacement
+      true -> nil
+    end
+  end
+
+  defp health_of(table, id), do: Map.get(table.health, id, @fresh)
+
+  defp stale_id?(table, id), do: health_of(table, id).failures >= table.stale_after
 
   defp known_at_another_endpoint?(table, index, contact) do
     (Map.get(table.buckets, index, []) ++ Map.get(table.replacements, index, []))
@@ -238,7 +423,7 @@ defmodule Kadex.RoutingTable do
   end
 
   defp forget(table, id) do
-    %{table | last_seen: Map.delete(table.last_seen, id)}
+    %{table | last_seen: Map.delete(table.last_seen, id), health: Map.delete(table.health, id)}
   end
 
   defp mark_seen(contacts, contact) do
