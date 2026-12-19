@@ -52,8 +52,9 @@ children = [
 ```
 
 A restarted node starts with an empty routing table and must join again.
-`Kadex.Transport.LocalProcess`, which connects nodes in the same VM, is the
-only transport for now.
+`Kadex.Transport.LocalProcess` connects nodes in the same VM, while
+`Kadex.Transport.UDP` connects nodes over IPv4 or IPv6. UDP binds to loopback
+and an ephemeral port by default.
 
 ## Under the hood
 
@@ -104,6 +105,20 @@ receive do
 end
 # => {:ok, endpoint, {:ping, <<1::64>>, id}, state}
 ```
+
+`Kadex.Transport.UDP` uses numeric `{ip_address, port}` endpoints and versioned
+binary datagrams. Bind to an address your peers can reach when running across
+machines:
+
+```elixir
+alias Kadex.Transport.UDP
+
+{:ok, node} = Kadex.start_link(transport: UDP)
+Kadex.contact(node).endpoint
+# => {{127, 0, 0, 1}, port}
+```
+
+See `Kadex.Transport.UDP` for the wire layout. Malformed datagrams are ignored.
 
 ### Routing table
 
