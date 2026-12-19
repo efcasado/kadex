@@ -33,19 +33,23 @@ defmodule Kadex.RoutingTable do
   @doc """
   Creates an empty routing table for the local identifier.
 
-  `k` is the maximum number of contacts per bucket. It defaults to 20, the
-  value recommended by the Kademlia paper.
+  ## Options
+
+    * `:k` - the maximum number of contacts per bucket. Defaults to 20, the
+      value recommended by the Kademlia paper.
 
   ## Examples
 
       table = Kadex.RoutingTable.new(<<0::160>>)
-      table = Kadex.RoutingTable.new(<<0::160>>, 20)
+      table = Kadex.RoutingTable.new(<<0::160>>, k: 8)
   """
-  @spec new(ID.t(), pos_integer()) :: t()
-  def new(local_id, k \\ @default_k) do
+  @spec new(ID.t(), k: pos_integer()) :: t()
+  def new(local_id, opts \\ []) when is_list(opts) do
     unless ID.valid?(local_id) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
+
+    [k: k] = Keyword.validate!(opts, k: @default_k)
 
     unless is_integer(k) and k > 0 do
       raise ArgumentError, "expected a positive bucket size"

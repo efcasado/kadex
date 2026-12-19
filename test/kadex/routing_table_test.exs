@@ -39,7 +39,7 @@ defmodule Kadex.RoutingTableTest do
     end
 
     test "accepts a custom bucket size" do
-      assert %RoutingTable{k: 3} = RoutingTable.new(@local_id, 3)
+      assert %RoutingTable{k: 3} = RoutingTable.new(@local_id, k: 3)
     end
 
     test "rejects an invalid local identifier" do
@@ -50,7 +50,13 @@ defmodule Kadex.RoutingTableTest do
 
     test "rejects a non-positive bucket size" do
       assert_raise ArgumentError, "expected a positive bucket size", fn ->
-        RoutingTable.new(@local_id, 0)
+        RoutingTable.new(@local_id, k: 0)
+      end
+    end
+
+    test "rejects unknown options" do
+      assert_raise ArgumentError, ~r/unknown keys \[:size\]/, fn ->
+        RoutingTable.new(@local_id, size: 3)
       end
     end
   end
@@ -76,7 +82,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(2)
+        |> RoutingTable.new(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(first)
@@ -108,7 +114,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(2)
+        |> RoutingTable.new(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -122,7 +128,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(2)
+        |> RoutingTable.new(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -139,7 +145,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(2)
+        |> RoutingTable.new(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -161,7 +167,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(2)
+        |> RoutingTable.new(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -178,7 +184,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(2)
+        |> RoutingTable.new(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -195,7 +201,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(2)
+        |> RoutingTable.new(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -214,7 +220,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(1)
+        |> RoutingTable.new(k: 1)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.delete(second.id)
@@ -278,7 +284,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(2)
+        |> RoutingTable.new(k: 2)
         |> RoutingTable.upsert(near)
         |> RoutingTable.upsert(middle)
         |> RoutingTable.upsert(far)
@@ -308,7 +314,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(1)
+        |> RoutingTable.new(k: 1)
         |> RoutingTable.upsert(farther)
         |> RoutingTable.upsert(closer)
 
@@ -324,7 +330,7 @@ defmodule Kadex.RoutingTableTest do
                 target <- one_of([id(), related_id(command_id)]),
                 count <- integer(0..4),
                 max_runs: 300 do
-        table = Enum.reduce(commands, RoutingTable.new(local_id, k), &run(&2, &1))
+        table = Enum.reduce(commands, RoutingTable.new(local_id, k: k), &run(&2, &1))
         known = table.buckets |> Map.values() |> List.flatten()
         closest = RoutingTable.closest_to(table, target, count)
         distances = Enum.map(closest, &ID.distance(target, &1.id))
@@ -360,7 +366,7 @@ defmodule Kadex.RoutingTableTest do
                 max_runs: 300 do
         model = %{local_id: local_id, k: k, clock: 0, contacts: %{}}
 
-        Enum.reduce(commands, {RoutingTable.new(local_id, k), model}, fn
+        Enum.reduce(commands, {RoutingTable.new(local_id, k: k), model}, fn
           command, {table, model} ->
             table = run(table, command)
             model = run_model(model, command)
