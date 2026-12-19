@@ -133,6 +133,16 @@ recently seen, and `Kadex.RoutingTable.replacements/2` the contacts waiting
 for it. When a new identifier starts waiting for a full bucket, a node pings
 the bucket's first contact, and deletes it only if it fails to answer.
 
+The table can also track how its contacts answer, though a node does not
+use this yet. `Kadex.RoutingTable.record_failure/3` counts a failed request,
+at most once per `:failure_window` milliseconds, and
+`Kadex.RoutingTable.record_reply/3` resets the count. A contact is stale
+after `:stale_after` failures in a row, 5 by default. A stale contact gives
+its slot to a waiting replacement, and a new identifier that starts waiting
+for its bucket takes its slot at once, so an upsert can delete another
+contact. A replacement that fails is dropped from the cache. Times are
+monotonic milliseconds passed in by the caller.
+
 ### Node lookup
 
 `Kadex.Lookup` finds the `k` nodes closest to a target, asking at most

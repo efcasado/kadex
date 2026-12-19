@@ -32,7 +32,7 @@ defmodule Kadex.Generators do
               unshrinkable(
                 list_of(id_in_one_of(local_id, indexes), length: (2 * k + 1)..(3 * k + 4))
               ),
-            commands <- list_of(routing_command([local_id | contact_ids]), length: 1..40) do
+            commands <- list_of(routing_command([local_id | contact_ids]), length: 1..60) do
       commands
     end
   end
@@ -43,10 +43,15 @@ defmodule Kadex.Generators do
 
   defp routing_command(ids) do
     id = member_of(ids)
+    # Mostly one endpoint, so failures and replies usually reach a held contact.
+    port = frequency([{3, constant(1)}, {1, constant(2)}])
+    elapsed = integer(-1..2)
 
     frequency([
-      {2, tuple({constant(:upsert), id, integer(1..2)})},
-      {1, tuple({constant(:delete), id})}
+      {4, tuple({constant(:upsert), id, port})},
+      {2, tuple({constant(:delete), id})},
+      {3, tuple({constant(:failure), id, port, elapsed})},
+      {2, tuple({constant(:reply), id, port, elapsed})}
     ])
   end
 
