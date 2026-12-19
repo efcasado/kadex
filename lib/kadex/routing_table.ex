@@ -7,8 +7,10 @@ defmodule Kadex.RoutingTable do
   identifier and the local identifier. Each bucket holds at most `k`
   contacts, ordered from least to most recently seen.
 
-  When a bucket is full, new contacts wait in a per-bucket replacement cache.
-  `delete/2` removes a contact and promotes the most recently seen replacement
+  When a bucket is full, new contacts wait in a per-bucket replacement cache
+  of at most `k` contacts, also ordered from least to most recently seen. A
+  full cache drops its least recently seen contact to make room. `delete/2`
+  removes a contact and promotes the most recently seen replacement
   into the freed slot, inserted by when it was last seen.
   """
 
@@ -59,7 +61,8 @@ defmodule Kadex.RoutingTable do
   its contact and moves it to the tail of its bucket, or of the replacement
   cache when it is waiting there. A contact for the local identifier itself
   is ignored, and a contact for a full bucket waits in that bucket's
-  replacement cache.
+  replacement cache. A contact new to a cache that already holds `k` drops
+  the cache's least recently seen contact.
 
   ## Examples
 
@@ -137,8 +140,15 @@ defmodule Kadex.RoutingTable do
     if Enum.any?(bucket, &(&1.id == contact.id)) or length(bucket) < table.k do
       put_bucket(table, index, mark_seen(bucket, contact))
     else
-      replacements = Map.get(table.replacements, index, [])
-      put_replacements(table, index, mark_seen(replacements, contact))
+      case mark_seen(Map.get(table.replacements, index, []), contact) do
+        [oldest | replacements] when length(replacements) == table.k ->
+          table
+          |> forget(oldest.id)
+          |> put_replacements(index, replacements)
+
+        replacements ->
+          put_replacements(table, index, replacements)
+      end
     end
   end
 

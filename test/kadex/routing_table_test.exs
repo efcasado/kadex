@@ -118,20 +118,38 @@ defmodule Kadex.RoutingTableTest do
     end
 
     test "orders the replacement cache from least to most recently seen" do
-      first = contact(id_in_bucket(157, 0))
-      second = contact(id_in_bucket(157, 1))
-      third = contact(id_in_bucket(157, 2))
+      [first, second, third, fourth] = for suffix <- 0..3, do: contact(id_in_bucket(156, suffix))
 
       table =
         @local_id
-        |> RoutingTable.new(1)
+        |> RoutingTable.new(2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
-        |> RoutingTable.upsert(second)
+        |> RoutingTable.upsert(fourth)
+        |> RoutingTable.upsert(third)
 
-      assert table.buckets == %{157 => [first]}
-      assert table.replacements == %{157 => [third, second]}
+      assert table.buckets == %{156 => [first, second]}
+      assert table.replacements == %{156 => [fourth, third]}
+    end
+
+    test "drops the least recently seen replacement when the cache is full" do
+      [first, second, third, fourth, fifth] =
+        for suffix <- 0..4, do: contact(id_in_bucket(156, suffix))
+
+      table =
+        @local_id
+        |> RoutingTable.new(2)
+        |> RoutingTable.upsert(first)
+        |> RoutingTable.upsert(second)
+        |> RoutingTable.upsert(third)
+        |> RoutingTable.upsert(fourth)
+        |> RoutingTable.upsert(third)
+        |> RoutingTable.upsert(fifth)
+
+      assert table.buckets == %{156 => [first, second]}
+      assert table.replacements == %{156 => [third, fifth]}
+      refute Map.has_key?(table.last_seen, fourth.id)
     end
   end
 
@@ -169,6 +187,25 @@ defmodule Kadex.RoutingTableTest do
 
       assert table.buckets == %{157 => [third, second]}
       assert table.replacements == %{}
+    end
+
+    test "promotes the newest replacement left after the cache dropped one" do
+      [first, second, third, fourth, fifth] =
+        for suffix <- 0..4, do: contact(id_in_bucket(156, suffix))
+
+      table =
+        @local_id
+        |> RoutingTable.new(2)
+        |> RoutingTable.upsert(first)
+        |> RoutingTable.upsert(second)
+        |> RoutingTable.upsert(third)
+        |> RoutingTable.upsert(fourth)
+        |> RoutingTable.upsert(fifth)
+        |> RoutingTable.delete(first.id)
+
+      assert table.buckets == %{156 => [second, fifth]}
+      assert table.replacements == %{156 => [fourth]}
+      refute Map.has_key?(table.last_seen, third.id)
     end
 
     test "removes a replacement without touching its bucket" do
@@ -282,7 +319,7 @@ defmodule Kadex.RoutingTableTest do
     property "returns the nearest known contacts in order" do
       check all local_id <- id(),
                 k <- integer(1..4),
-                commands <- routing_commands(local_id),
+                commands <- routing_commands(local_id, k),
                 command_id <- commands |> Enum.map(&elem(&1, 1)) |> member_of(),
                 target <- one_of([id(), related_id(command_id)]),
                 count <- integer(0..4),
@@ -317,7 +354,10 @@ defmodule Kadex.RoutingTableTest do
 
   describe "operation sequences" do
     property "match a model that orders contacts by when they were last seen" do
-      check all local_id <- id(), k <- integer(1..4), commands <- routing_commands(local_id) do
+      check all local_id <- id(),
+                k <- integer(1..4),
+                commands <- routing_commands(local_id, k),
+                max_runs: 300 do
         model = %{local_id: local_id, k: k, clock: 0, contacts: %{}}
 
         Enum.reduce(commands, {RoutingTable.new(local_id, k), model}, fn
@@ -352,8 +392,16 @@ defmodule Kadex.RoutingTableTest do
 
     clock = model.clock + 1
     entry = %{contact: Contact.new(id, PortTransport, port), seen: clock, slot: slot}
+    model = %{model | clock: clock, contacts: Map.put(model.contacts, id, entry)}
 
-    %{model | clock: clock, contacts: Map.put(model.contacts, id, entry)}
+    case replacements_of(model, id) do
+      replacements when length(replacements) > model.k ->
+        {oldest, _entry} = Enum.min_by(replacements, fn {_id, entry} -> entry.seen end)
+        %{model | contacts: Map.delete(model.contacts, oldest)}
+
+      _replacements ->
+        model
+    end
   end
 
   defp run_model(model, {:delete, id}) do
@@ -378,19 +426,23 @@ defmodule Kadex.RoutingTableTest do
   end
 
   defp promote_newest_replacement(model, deleted_id) do
-    index = ID.bucket_index(model.local_id, deleted_id)
-
     newest =
-      model.contacts
-      |> Enum.filter(fn {id, entry} ->
-        entry.slot == :replacement and ID.bucket_index(model.local_id, id) == index
-      end)
+      model
+      |> replacements_of(deleted_id)
       |> Enum.max_by(fn {_id, entry} -> entry.seen end, fn -> nil end)
 
     case newest do
       nil -> model
       {id, entry} -> put_in(model.contacts[id], %{entry | slot: :bucket})
     end
+  end
+
+  defp replacements_of(model, id) do
+    index = ID.bucket_index(model.local_id, id)
+
+    Enum.filter(model.contacts, fn {other, entry} ->
+      entry.slot == :replacement and ID.bucket_index(model.local_id, other) == index
+    end)
   end
 
   defp model_contacts(model, slot) do
