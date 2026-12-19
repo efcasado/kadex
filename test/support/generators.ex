@@ -23,10 +23,13 @@ defmodule Kadex.Generators do
 
   def distinct_shared_bits, do: one_of([member_of([0, 1, 158, 159]), integer(0..159)])
 
-  # Packs a few identifiers into one or two buckets so they fill up.
-  def routing_commands(local_id) do
+  # Packs identifiers into one or two buckets so their caches can overflow.
+  def routing_commands(local_id, k) do
     gen all indexes <- list_of(distinct_shared_bits(), length: 1..2),
-            contact_ids <- unshrinkable(list_of(id_in_one_of(local_id, indexes), length: 2..8)),
+            contact_ids <-
+              unshrinkable(
+                list_of(id_in_one_of(local_id, indexes), length: (2 * k + 1)..(3 * k + 4))
+              ),
             commands <- list_of(routing_command([local_id | contact_ids]), length: 1..40) do
       commands
     end

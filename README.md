@@ -52,7 +52,8 @@ contact = Kadex.Contact.new(id, MyApp.LocalTransport, self())
 `Kadex.RoutingTable` stores contacts in 160 k-buckets indexed by common
 prefix length. Each bucket holds up to `k` contacts ordered from least to
 most recently seen, and full buckets park new contacts in a replacement
-cache until a slot frees up:
+cache until a slot frees up. The cache also holds up to `k` contacts and
+drops its least recently seen one to make room for a new contact:
 
 ```elixir
 table = Kadex.RoutingTable.new(id)
