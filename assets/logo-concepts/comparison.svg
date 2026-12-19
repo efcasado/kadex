@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1120" viewBox="0 0 1800 1120">
+    <rect width="1800" height="1120" fill="#FAF9FC"/>
+    <text x="50" y="76" font-family="Inter" font-size="42" font-weight="600" letter-spacing="-1.4" fill="#191625">Kadex — three logo directions</text>
+    <text x="50" y="116" font-family="Inter" font-size="20" font-weight="400" fill="#706B7D">Icon + README lockup + small-size behavior. All marks use the same underlying geometry.</text>
+
+      <rect x="50" y="170" width="560" height="880" rx="28" fill="#FFFFFF" stroke="#E7E3EF" stroke-width="2"/>
+      <text x="84" y="228" font-family="Inter" font-size="18" font-weight="600" letter-spacing="1.8" fill="#6E56CF">01</text>
+      <text x="84" y="272" font-family="Inter" font-size="34" font-weight="600" letter-spacing="-0.8" fill="#191625">Node K</text>
+      <text x="84" y="305" font-family="Inter" font-size="18" font-weight="500" fill="#706B7D">Routes + contacts</text>
+      <g transform="translate(240 345) scale(1.40625)">
+      <rect x="0" y="0" width="128" height="128" rx="29" fill="#191625"/>
+      <path d="M38 29 V99 M42 64 L86 29 M42 64 L88 99" fill="none" stroke="#9182FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <g fill="#F7F5FF">
+        <circle cx="38" cy="29" r="7"/>
+        <circle cx="38" cy="99" r="7"/>
+        <circle cx="86" cy="29" r="7"/>
+        <circle cx="88" cy="99" r="7"/>
+      </g>
+      <circle cx="42" cy="64" r="5" fill="#9182FF"/></g>
+      <line x1="84" y1="560" x2="576" y2="560" stroke="#E7E3EF" stroke-width="2"/>
+      <text x="84" y="602" font-family="Inter" font-size="15" font-weight="600" letter-spacing="1.4" fill="#706B7D">README LOCKUP</text>
+      <g transform="translate(86 635) scale(0.625)">
+      <rect x="0" y="0" width="128" height="128" rx="29" fill="#191625"/>
+      <path d="M38 29 V99 M42 64 L86 29 M42 64 L88 99" fill="none" stroke="#9182FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <g fill="#F7F5FF">
+        <circle cx="38" cy="29" r="7"/>
+        <circle cx="38" cy="99" r="7"/>
+        <circle cx="86" cy="29" r="7"/>
+        <circle cx="88" cy="99" r="7"/>
+      </g>
+      <circle cx="42" cy="64" r="5" fill="#9182FF"/></g>
+      <text x="180" y="705" font-family="Inter" font-size="54" font-weight="600" letter-spacing="-2.97" fill="#191625">kadex</text>
+      <text x="182" y="738" font-family="Inter" font-size="15" font-weight="400" letter-spacing="0.2" fill="#706B7D">Kademlia DHT for Elixir</text>
+      <line x1="84" y1="790" x2="576" y2="790" stroke="#E7E3EF" stroke-width="2"/>
+      <text x="84" y="832" font-family="Inter" font-size="15" font-weight="600" letter-spacing="1.4" fill="#706B7D">SMALL-SIZE CHECK</text>
+      <g transform="translate(88 865) scale(0.375)">
+      <rect x="0" y="0" width="128" height="128" rx="29" fill="#191625"/>
+      <path d="M38 29 V99 M42 64 L86 29 M42 64 L88 99" fill="none" stroke="#9182FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <g fill="#F7F5FF">
+        <circle cx="38" cy="29" r="7"/>
+        <circle cx="38" cy="99" r="7"/>
+        <circle cx="86" cy="29" r="7"/>
+        <circle cx="88" cy="99" r="7"/>
+      </g>
+      <circle cx="42" cy="64" r="5" fill="#9182FF"/></g>
+      <g transform="translate(162 873) scale(0.25)">
+      <rect x="0" y="0" width="128" height="128" rx="29" fill="#191625"/>
+      <path d="M38 29 V99 M42 64 L86 29 M42 64 L88 99" fill="none" stroke="#9182FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <g fill="#F7F5FF">
+        <circle cx="38" cy="29" r="7"/>
+        <circle cx="38" cy="99" r="7"/>
+        <circle cx="86" cy="29" r="7"/>
+        <circle cx="88" cy="99" r="7"/>
+      </g>
+      <circle cx="42" cy="64" r="5" fill="#9182FF"/></g>
+      <g transform="translate(216 879) scale(0.1875)">
+      <rect x="0" y="0" width="128" height="128" rx="29" fill="#191625"/>
+      <path d="M38 29 V99 M42 64 L86 29 M42 64 L88 99" fill="none" stroke="#9182FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <g fill="#F7F5FF">
+        <circle cx="38" cy="29" r="7"/>
+        <circle cx="38" cy="99" r="7"/>
+        <circle cx="86" cy="29" r="7"/>
+        <circle cx="88" cy="99" r="7"/>
+      </g>
+      <circle cx="42" cy="64" r="5" fill="#9182FF"/></g>
+      <text x="88" y="928" font-family="Inter" font-size="13" fill="#706B7D">48 px</text>
+      <text x="162" y="928" font-family="Inter" font-size="13" fill="#706B7D">32 px</text>
+      <text x="216" y="928" font-family="Inter" font-size="13" fill="#706B7D">24 px</text>
+      <text x="84" y="980" font-family="Inter" font-size="17" font-weight="400" fill="#191625">
+        <tspan x="84" dy="0">The most literal DHT expression. Friendly and</tspan>
+        <tspan x="84" dy="25">network-like, with four endpoint nodes.</tspan>
+      </text>
+      <rect x="640" y="170" width="560" height="880" rx="28" fill="#FFFFFF" stroke="#E7E3EF" stroke-width="2"/>
+      <text x="674" y="228" font-family="Inter" font-size="18" font-weight="600" letter-spacing="1.8" fill="#6E56CF">02</text>
+      <text x="674" y="272" font-family="Inter" font-size="34" font-weight="600" letter-spacing="-0.8" fill="#191625">XOR Monogram</text>
+      <text x="674" y="305" font-family="Inter" font-size="18" font-weight="500" fill="#706B7D">Negative-space X</text>
+      <g transform="translate(830 345) scale(1.40625)">
+      <rect x="0" y="0" width="128" height="128" rx="29" fill="#F0EDFF"/>
+      <rect x="29" y="24" width="13" height="80" rx="6.5" fill="#191625"/>
+      <path d="M43 65 L91 25" fill="none" stroke="#6E56CF" stroke-width="14" stroke-linecap="round"/>
+      <path d="M43 65 L91 103" fill="none" stroke="#191625" stroke-width="14" stroke-linecap="round"/>
+      <path d="M42 53 L54 65 L42 77 L30 65 Z" fill="#F0EDFF"/>
+      <path d="M42 58 L49 65 L42 72 L35 65 Z" fill="#6E56CF"/></g>
+      <line x1="674" y1="560" x2="1166" y2="560" stroke="#E7E3EF" stroke-width="2"/>
+      <text x="674" y="602" font-family="Inter" font-size="15" font-weight="600" letter-spacing="1.4" fill="#706B7D">README LOCKUP</text>
+      <g transform="translate(676 635) scale(0.625)">
+      <rect x="0" y="0" width="128" height="128" rx="29" fill="#F0EDFF"/>
+      <rect x="29" y="24" width="13" height="80" rx="6.5" fill="#191625"/>
+      <path d="M43 65 L91 25" fill="none" stroke="#6E56CF" stroke-width="14" stroke-linecap="round"/>
+      <path d="M43 65 L91 103" fill="none" stroke="#191625" stroke-width="14" stroke-linecap="round"/>
+      <path d="M42 53 L54 65 L42 77 L30 65 Z" fill="#F0EDFF"/>
+      <path d="M42 58 L49 65 L42 72 L35 65 Z" fill="#6E56CF"/></g>
+      <text x="770" y="705" font-family="Inter" font-size="54" font-weight="600" letter-spacing="-2.97"><tspan fill="#6E56CF">k</tspan><tspan fill="#191625">adex</tspan></text>
+      <text x="772" y="738" font-family="Inter" font-size="15" font-weight="400" letter-spacing="0.2" fill="#706B7D">Kademlia DHT for Elixir</text>
+      <line x1="674" y1="790" x2="1166" y2="790" stroke="#E7E3EF" stroke-width="2"/>
+      <text x="674" y="832" font-family="Inter" font-size="15" font-weight="600" letter-spacing="1.4" fill="#706B7D">SMALL-SIZE CHECK</text>
+      <g transform="translate(678 865) scale(0.375)">
+      <rect x="0" y="0" width="128" height="128" rx="29" fill="#F0EDFF"/>
+      <rect x="29" y="24" width="13" height="80" rx="6.5" fill="#191625"/>
+      <path d="M43 65 L91 25" fill="none" stroke="#6E56CF" stroke-width="14" stroke-linecap="round"/>
+      <path d="M43 65 L91 103" fill="none" stroke="#191625" stroke-width="14" stroke-linecap="round"/>
+      <path d="M42 53 L54 65 L42 77 L30 65 Z" fill="#F0EDFF"/>
+      <path d="M42 58 L49 65 L42 72 L35 65 Z" fill="#6E56CF"/></g>
+      <g transform="translate(752 873) scale(0.25)">
+      <rect x="0" y="0" width="128" height="128" rx="29" fill="#F0EDFF"/>
+      <rect x="29" y="24" width="13" height="80" rx="6.5" fill="#191625"/>
+      <path d="M43 65 L91 25" fill="none" stroke="#6E56CF" stroke-width="14" stroke-linecap="round"/>
+      <path d="M43 65 L91 103" fill="none" stroke="#191625" stroke-width="14" stroke-linecap="round"/>
+      <path d="M42 53 L54 65 L42 77 L30 65 Z" fill="#F0EDFF"/>
+      <path d="M42 58 L49 65 L42 72 L35 65 Z" fill="#6E56CF"/></g>
+      <g transform="translate(806 879) scale(0.1875)">
+      <rect x="0" y="0" width="128" height="128" rx="29" fill="#F0EDFF"/>
+      <rect x="29" y="24" width="13" height="80" rx="6.5" fill="#191625"/>
+      <path d="M43 65 L91 25" fill="none" stroke="#6E56CF" stroke-width="14" stroke-linecap="round"/>
+      <path d="M43 65 L91 103" fill="none" stroke="#191625" stroke-width="14" stroke-linecap="round"/>
+      <path d="M42 53 L54 65 L42 77 L30 65 Z" fill="#F0EDFF"/>
+      <path d="M42 58 L49 65 L42 72 L35 65 Z" fill="#6E56CF"/></g>
+      <text x="678" y="928" font-family="Inter" font-size="13" fill="#706B7D">48 px</text>
+      <text x="752" y="928" font-family="Inter" font-size="13" fill="#706B7D">32 px</text>
+      <text x="806" y="928" font-family="Inter" font-size="13" fill="#706B7D">24 px</text>
+      <text x="674" y="980" font-family="Inter" font-size="17" font-weight="400" fill="#191625">
+        <tspan x="674" dy="0">The most abstract and ownable. A sharp</tspan>
+        <tspan x="674" dy="25">K monogram with an XOR-like cut at the junction.</tspan>
+      </text>
+      <rect x="1230" y="170" width="560" height="880" rx="28" fill="#FFFFFF" stroke="#E7E3EF" stroke-width="2"/>
+      <text x="1264" y="228" font-family="Inter" font-size="18" font-weight="600" letter-spacing="1.8" fill="#6E56CF">03</text>
+      <text x="1264" y="272" font-family="Inter" font-size="34" font-weight="600" letter-spacing="-0.8" fill="#191625">Bucket K</text>
+      <text x="1264" y="305" font-family="Inter" font-size="18" font-weight="500" fill="#706B7D">Segmented stem</text>
+      <g transform="translate(1420 345) scale(1.40625)">
+    <rect x="0" y="0" width="128" height="128" rx="29" fill="#6E56CF"/>
+    <g fill="#FFFFFF">
+      <rect x="29" y="23" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="52.5" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="82" width="13" height="23" rx="6.5"/>
+    </g>
+    <path d="M43 64 L91 26 M43 64 L91 102" fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="43" cy="64" r="6" fill="#FFFFFF"/></g>
+      <line x1="1264" y1="560" x2="1756" y2="560" stroke="#E7E3EF" stroke-width="2"/>
+      <text x="1264" y="602" font-family="Inter" font-size="15" font-weight="600" letter-spacing="1.4" fill="#706B7D">README LOCKUP</text>
+      <g transform="translate(1266 635) scale(0.625)">
+    <rect x="0" y="0" width="128" height="128" rx="29" fill="#6E56CF"/>
+    <g fill="#FFFFFF">
+      <rect x="29" y="23" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="52.5" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="82" width="13" height="23" rx="6.5"/>
+    </g>
+    <path d="M43 64 L91 26 M43 64 L91 102" fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="43" cy="64" r="6" fill="#FFFFFF"/></g>
+      <text x="1360" y="705" font-family="Inter" font-size="54" font-weight="700" letter-spacing="-2.97" fill="#191625">kadex</text>
+      <text x="1362" y="738" font-family="Inter" font-size="15" font-weight="400" letter-spacing="0.2" fill="#706B7D">Kademlia DHT for Elixir</text>
+      <line x1="1264" y1="790" x2="1756" y2="790" stroke="#E7E3EF" stroke-width="2"/>
+      <text x="1264" y="832" font-family="Inter" font-size="15" font-weight="600" letter-spacing="1.4" fill="#706B7D">SMALL-SIZE CHECK</text>
+      <g transform="translate(1268 865) scale(0.375)">
+    <rect x="0" y="0" width="128" height="128" rx="29" fill="#6E56CF"/>
+    <g fill="#FFFFFF">
+      <rect x="29" y="23" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="52.5" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="82" width="13" height="23" rx="6.5"/>
+    </g>
+    <path d="M43 64 L91 26 M43 64 L91 102" fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="43" cy="64" r="6" fill="#FFFFFF"/></g>
+      <g transform="translate(1342 873) scale(0.25)">
+    <rect x="0" y="0" width="128" height="128" rx="29" fill="#6E56CF"/>
+    <g fill="#FFFFFF">
+      <rect x="29" y="23" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="52.5" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="82" width="13" height="23" rx="6.5"/>
+    </g>
+    <path d="M43 64 L91 26 M43 64 L91 102" fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="43" cy="64" r="6" fill="#FFFFFF"/></g>
+      <g transform="translate(1396 879) scale(0.1875)">
+    <rect x="0" y="0" width="128" height="128" rx="29" fill="#6E56CF"/>
+    <g fill="#FFFFFF">
+      <rect x="29" y="23" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="52.5" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="82" width="13" height="23" rx="6.5"/>
+    </g>
+    <path d="M43 64 L91 26 M43 64 L91 102" fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="43" cy="64" r="6" fill="#FFFFFF"/></g>
+      <text x="1268" y="928" font-family="Inter" font-size="13" fill="#706B7D">48 px</text>
+      <text x="1342" y="928" font-family="Inter" font-size="13" fill="#706B7D">32 px</text>
+      <text x="1396" y="928" font-family="Inter" font-size="13" fill="#706B7D">24 px</text>
+      <text x="1264" y="980" font-family="Inter" font-size="17" font-weight="400" fill="#191625">
+        <tspan x="1264" dy="0">A compact nod to k-buckets. The broken</tspan>
+        <tspan x="1264" dy="25">stem adds meaning without adding another symbol.</tspan>
+      </text>
+    <text x="50" y="1090" font-family="Inter" font-size="16" fill="#706B7D">Concept preview · Inter wordmark · flat vector artwork · no gradients or effects</text>
+  </svg>

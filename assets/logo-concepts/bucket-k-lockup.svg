@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="260" viewBox="0 0 900 260">
+    <rect width="900" height="260" fill="#FFFFFF"/>
+    <g transform="translate(42 46) scale(1.3125)">
+    <rect x="0" y="0" width="128" height="128" rx="29" fill="#6E56CF"/>
+    <g fill="#FFFFFF">
+      <rect x="29" y="23" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="52.5" width="13" height="23" rx="6.5"/>
+      <rect x="29" y="82" width="13" height="23" rx="6.5"/>
+    </g>
+    <path d="M43 64 L91 26 M43 64 L91 102" fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="43" cy="64" r="6" fill="#FFFFFF"/></g>
+    <text x="252" y="130" font-family="Inter" font-size="76" font-weight="700" letter-spacing="-4.18" fill="#191625">kadex</text>
+    <text x="256" y="171" font-family="Inter" font-size="21" font-weight="400" letter-spacing="0.2" fill="#706B7D">Kademlia DHT for Elixir</text>
+  </svg>
