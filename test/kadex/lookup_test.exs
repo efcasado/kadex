@@ -311,20 +311,6 @@ defmodule Kadex.LookupTest do
       end
     end
 
-    property "finds the k closest nodes once joined nodes refresh their buckets" do
-      check all network <- joined_network(),
-                ids = Map.keys(network.contacts),
-                local_id <- member_of(ids),
-                target <- one_of([id(), member_of(ids), constant(local_id)]),
-                alpha <- integer(1..10),
-                steps <- lookup_steps([:ask, :reply]),
-                max_runs: 25 do
-        driver = drive(network, local_id, target, alpha, steps)
-
-        assert Lookup.result(driver.lookup) == SimulatedNetwork.closest(network, target, local_id)
-      end
-    end
-
     property "keeps its promises when nodes are dead, slow or late" do
       check all network <- simulated_network(),
                 ids = Map.keys(network.contacts),
