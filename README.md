@@ -18,6 +18,51 @@ end
 
 ## Usage
 
+Each Kadex node is a process that owns a routing table and a transport,
+answers `PING` and `FIND_NODE` from its peers, and looks up nodes for its
+callers. A node joins the network through any node it can reach:
+
+```elixir
+alias Kadex.Transport.LocalProcess
+
+{:ok, first} = Kadex.start_link(transport: LocalProcess, k: 8)
+{:ok, second} = Kadex.start_link(transport: LocalProcess, k: 8)
+{:ok, third} = Kadex.start_link(transport: LocalProcess, k: 8)
+
+:ok = Kadex.join(second, Kadex.contact(first).endpoint)
+:ok = Kadex.join(third, Kadex.contact(second).endpoint)
+
+Kadex.find_node(first, Kadex.contact(third).id)
+# => [third's contact, second's contact]
+```
+
+Each query waits up to the request timeout, 1 s by default, and each lookup
+up to its deadline, 10 s by default. In an application, run nodes under a
+supervisor and join once they have started:
+
+```elixir
+children = [
+  {Kadex, transport: LocalProcess, name: MyApp.DHT}
+]
+
+# Once the supervisor has started:
+:ok = Kadex.join(MyApp.DHT, bootstrap_endpoint)
+```
+
+A restarted node starts with an empty routing table and must join again.
+`Kadex.Transport.LocalProcess`, which connects nodes in the same VM, is the
+only transport for now.
+
+## Under the hood
+
+A node is built from the modules below. Identifiers, contacts, the routing
+table and the lookup are pure, so they also serve anyone building their own
+node.
+
+### Identifiers
+
+Identifiers are 160-bit binaries, compared by XOR distance:
+
 ```elixir
 id = Kadex.ID.new()
 Kadex.ID.valid?(id)
@@ -99,28 +144,6 @@ lookup = Kadex.Lookup.put_reply(lookup, contact, returned_contacts)
 lookup = Kadex.Lookup.put_failure(lookup, contact)
 # Ask again until Kadex.Lookup.done?(lookup), then:
 Kadex.Lookup.result(lookup)
-```
-
-### Nodes
-
-`Kadex.Node` runs a node as a process. It owns a routing table and a
-transport, answers `PING` and `FIND_NODE` from its peers, and runs lookups
-for its callers. Each query waits up to the request timeout, 1 s by
-default, and each lookup up to its deadline, 10 s by default. A node joins
-the network through any node it can reach:
-
-```elixir
-alias Kadex.Transport.LocalProcess
-
-{:ok, first} = Kadex.Node.start_link(transport: LocalProcess, k: 8)
-{:ok, second} = Kadex.Node.start_link(transport: LocalProcess, k: 8)
-{:ok, third} = Kadex.Node.start_link(transport: LocalProcess, k: 8)
-
-:ok = Kadex.Node.join(second, Kadex.Node.contact(first).endpoint)
-:ok = Kadex.Node.join(third, Kadex.Node.contact(second).endpoint)
-
-Kadex.Node.find_node(first, Kadex.Node.contact(third).id, timeout: 5_000)
-# => [third's contact, second's contact]
 ```
 
 ## Development
