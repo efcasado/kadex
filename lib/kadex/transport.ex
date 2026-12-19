@@ -19,7 +19,7 @@ defmodule Kadex.Transport do
 
   A transport that sends bytes encodes and decodes messages itself.
   """
-  @type message :: term()
+  @type message :: Kadex.Message.t()
 
   @type state :: term()
 
@@ -49,11 +49,12 @@ defmodule Kadex.Transport do
   @doc """
   Recognizes a mailbox message that the transport delivered.
 
-  Returns the sender's endpoint and the message. Anything else is
+  Returns the sender's endpoint and the message, which the node still
+  validates: any peer can send any term. Anything else is
   `{:ignore, state}`: messages that are not the transport's, data that does
   not decode, and the transport's own control messages, such as a UDP
   socket's `{:udp_passive, socket}`, which it handles itself.
   """
   @callback handle_message(info :: term(), state()) ::
-              {:ok, endpoint(), message(), state()} | {:ignore, state()}
+              {:ok, endpoint(), term(), state()} | {:ignore, state()}
 end

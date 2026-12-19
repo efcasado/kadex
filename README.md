@@ -49,12 +49,13 @@ A transport has per-node state: the node process opens it once, sends with
 alias Kadex.Transport.LocalProcess
 
 {:ok, state, endpoint} = LocalProcess.open([])
-:ok = LocalProcess.deliver(state, endpoint, {:ping, 1})
+id = Kadex.ID.new()
+:ok = LocalProcess.deliver(state, endpoint, {:ping, <<1::64>>, id})
 
 receive do
   info -> LocalProcess.handle_message(info, state)
 end
-# => {:ok, endpoint, {:ping, 1}, state}
+# => {:ok, endpoint, {:ping, <<1::64>>, id}, state}
 ```
 
 ### Routing table
@@ -98,6 +99,24 @@ lookup = Kadex.Lookup.put_reply(lookup, contact, returned_contacts)
 lookup = Kadex.Lookup.put_failure(lookup, contact)
 # Ask again until Kadex.Lookup.done?(lookup), then:
 Kadex.Lookup.result(lookup)
+```
+
+### Nodes
+
+`Kadex.Node` runs a node as a process. It owns a routing table and a
+transport, answers `PING` and `FIND_NODE` from its peers, and runs lookups
+for its callers. Each query waits up to the request timeout, 1 s by
+default, and each lookup up to its deadline, 10 s by default:
+
+```elixir
+alias Kadex.Transport.LocalProcess
+
+{:ok, first} = Kadex.Node.start_link(transport: LocalProcess, k: 8)
+{:ok, second} = Kadex.Node.start_link(transport: LocalProcess, k: 8)
+
+{:ok, contact} = Kadex.Node.ping(first, Kadex.Node.contact(second).endpoint)
+Kadex.Node.find_node(first, Kadex.ID.new(), timeout: 5_000)
+# => [contact]
 ```
 
 ## Development

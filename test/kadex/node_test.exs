@@ -1,0 +1,428 @@
+defmodule Kadex.NodeTest do
+  use ExUnit.Case, async: true
+
+  alias Kadex.{Contact, Node, RoutingTable}
+  alias Kadex.Transport.LocalProcess
+
+  # The test plays every peer. The test process is one peer: the node's
+  # messages to it arrive in order with the node's other replies, so the test
+  # can check that nothing was sent. Other peers are processes that forward
+  # what they receive to the test. LocalProcess sends as the PID in its
+  # state, so the test sends as any peer by passing that peer's PID.
+
+  defmodule UndeliverableTransport do
+    @moduledoc false
+    @behaviour Kadex.Transport
+
+    # LocalProcess, except that it cannot deliver to processes that exited.
+
+    @impl true
+    defdelegate valid_endpoint?(endpoint), to: LocalProcess
+
+    @impl true
+    defdelegate open(opts), to: LocalProcess
+
+    @impl true
+    defdelegate handle_message(info, state), to: LocalProcess
+
+    @impl true
+    def deliver(state, endpoint, message) do
+      if Process.alive?(endpoint),
+        do: LocalProcess.deliver(state, endpoint, message),
+        else: {:error, :closed}
+    end
+  end
+
+  # The node's own identifier is the target of most lookups, so id(n) is at
+  # distance n from both and falls in a bucket that holds few identifiers.
+  @target <<0::160>>
+  @request_id <<1::64>>
+
+  setup do
+    %{node: start_node(), node_id: @target}
+  end
+
+  defmacrop assert_node_sent(node, message) do
+    quote do
+      assert_receive {LocalProcess, ^unquote(node), unquote(message)}, 1_000
+    end
+  end
+
+  defmacrop assert_peer_receives(peer, node, message) do
+    quote do
+      assert_receive {^unquote(peer), {LocalProcess, ^unquote(node), unquote(message)}}, 1_000
+    end
+  end
+
+  describe "answering peers" do
+    test "answers PING with PONG and stores the peer", %{node: node, node_id: node_id} do
+      send_as(self(), node, {:ping, @request_id, id(1)})
+
+      assert_node_sent(node, {:pong, @request_id, ^node_id})
+      assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
+    end
+
+    test "answers FIND_NODE with at most k contacts, never the requester",
+         %{node: node, node_id: node_id} do
+      for n <- 1..3, do: meet(node, start_peer(), id(n))
+      meet(node, self(), id(4))
+
+      send_as(self(), node, {:find_node, @request_id, id(4), id(4)})
+      assert_node_sent(node, {:nodes, @request_id, ^node_id, pairs})
+      assert Enum.map(pairs, &elem(&1, 0)) == [id(1), id(2)]
+
+      stranger = start_peer()
+      send_as(stranger, node, {:find_node, @request_id, id(5), id(5)})
+      assert_peer_receives(stranger, node, {:nodes, @request_id, ^node_id, pairs})
+      assert Enum.map(pairs, &elem(&1, 0)) == [id(4), id(1)]
+    end
+
+    test "keeps a known identifier's endpoint when another peer claims it", %{node: node} do
+      known = start_peer()
+      meet(node, known, id(1))
+
+      send_as(self(), node, {:ping, @request_id, id(1)})
+
+      assert_node_sent(node, {:pong, @request_id, _node_id})
+      assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), known)]
+    end
+
+    test "drops malformed messages, unsolicited replies and stale timers", %{node: node} do
+      table = table(node)
+
+      for message <- [
+            :junk,
+            {:ping, "short", id(1)},
+            {:ping, @request_id, <<1>>},
+            {:find_node, @request_id, id(1), <<1>>},
+            {:pong, @request_id, id(1)},
+            {:nodes, @request_id, id(1), []}
+          ] do
+        send_as(self(), node, message)
+      end
+
+      send(node, :not_a_peer_message)
+      send(node, {:request_timeout, @request_id})
+      send(node, {:lookup_deadline, make_ref()})
+      send(node, {:DOWN, make_ref(), :process, self(), :normal})
+
+      assert table(node) == table
+      refute_received {LocalProcess, ^node, _message}
+    end
+  end
+
+  describe "ping/2" do
+    test "returns the contact of the node that answered", %{node: node, node_id: node_id} do
+      test = self()
+      task = Task.async(fn -> Node.ping(node, test) end)
+
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      send_as(self(), node, {:pong, request_id, id(1)})
+
+      assert Task.await(task) == {:ok, contact(id(1), self())}
+      assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
+    end
+
+    test "times out when the reply comes from another endpoint" do
+      node = start_node(request_timeout: 100)
+      other = start_peer()
+      test = self()
+      task = Task.async(fn -> Node.ping(node, test) end)
+
+      assert_node_sent(node, {:ping, request_id, _node_id})
+      send_as(other, node, {:pong, request_id, id(1)})
+
+      assert Task.await(task) == {:error, :timeout}
+      assert %{requests: requests, table: table} = :sys.get_state(node)
+      assert requests == %{}
+      assert RoutingTable.closest_to(table, id(1)) == []
+    end
+
+    test "fails at once when the transport cannot deliver" do
+      node = start_node(transport: UndeliverableTransport)
+
+      assert Node.ping(node, exited_process(), timeout: 1_000) == {:error, :timeout}
+    end
+
+    test "raises in the caller for an invalid endpoint or timeout", %{node: node} do
+      assert_raise ArgumentError, "invalid transport endpoint", fn ->
+        Node.ping(node, "not a pid")
+      end
+
+      assert_raise ArgumentError, fn -> Node.ping(node, self(), timeout: 0) end
+      assert Process.alive?(node)
+    end
+  end
+
+  describe "find_node/3" do
+    test "answers at once when the node knows no one", %{node: node} do
+      assert Node.find_node(node, @target) == []
+    end
+
+    test "asks the contacts it learns about until the closest have answered",
+         %{node: node, node_id: node_id} do
+      [far, near] = [start_peer(), start_peer()]
+      meet(node, far, id(2))
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+
+      assert_peer_receives(far, node, {:find_node, request_id, ^node_id, @target})
+      send_as(far, node, {:nodes, request_id, id(2), [{id(1), near}]})
+      assert_peer_receives(near, node, {:find_node, request_id, ^node_id, @target})
+
+      # The node keeps answering peers while the lookup waits.
+      send_as(self(), node, {:ping, @request_id, id(3)})
+      assert_node_sent(node, {:pong, @request_id, ^node_id})
+
+      send_as(near, node, {:nodes, request_id, id(1), []})
+      assert Task.await(task) == [contact(id(1), near), contact(id(2), far)]
+    end
+
+    test "asks the next contact after a timeout and still counts a late reply" do
+      node = start_node(request_timeout: 100)
+      [first, second] = [start_peer(), start_peer()]
+      meet(node, first, id(1))
+      meet(node, second, id(2))
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+
+      assert_peer_receives(first, node, {:find_node, first_request, _node_id, @target})
+      assert_peer_receives(second, node, {:find_node, second_request, _node_id, @target})
+
+      send_as(first, node, {:nodes, first_request, id(1), []})
+      send_as(second, node, {:nodes, second_request, id(2), []})
+
+      assert Task.await(task) == [contact(id(1), first), contact(id(2), second)]
+    end
+
+    test "drops replies from the wrong identifier or endpoint, malformed or too long",
+         %{node: node} do
+      [peer, other] = [start_peer(), start_peer()]
+      meet(node, peer, id(1))
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_peer_receives(peer, node, {:find_node, request_id, _node_id, @target})
+      table = table(node)
+
+      send_as(peer, node, {:nodes, request_id, id(9), []})
+      send_as(other, node, {:nodes, request_id, id(1), []})
+      send_as(peer, node, {:nodes, request_id, id(1), for(n <- 3..5, do: {id(n), other})})
+      send_as(peer, node, {:nodes, request_id, id(1), [{id(3), other} | :improper]})
+      send_as(peer, node, {:nodes, request_id, id(1), :not_a_list})
+
+      assert %{table: ^table, lookups: lookups} = :sys.get_state(node)
+      assert map_size(lookups) == 1
+      send_as(peer, node, {:nodes, request_id, id(1), []})
+      assert Task.await(task) == [contact(id(1), peer)]
+    end
+
+    test "skips invalid contacts in a reply", %{node: node} do
+      [peer, listed] = [start_peer(), start_peer()]
+      meet(node, peer, id(2))
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_peer_receives(peer, node, {:find_node, request_id, _node_id, @target})
+
+      send_as(peer, node, {:nodes, request_id, id(2), [{id(1), "not a pid"}, {id(3), listed}]})
+
+      assert_peer_receives(listed, node, {:find_node, request_id, _node_id, @target})
+      assert [%{lookup: lookup}] = Map.values(:sys.get_state(node).lookups)
+      refute Map.has_key?(lookup.contacts, id(1))
+
+      send_as(listed, node, {:nodes, request_id, id(3), []})
+      assert Task.await(task) == [contact(id(2), peer), contact(id(3), listed)]
+    end
+
+    test "fails a query at once when the transport cannot deliver" do
+      node = start_node(transport: UndeliverableTransport)
+      [gone, live] = [start_peer(), start_peer()]
+      meet(node, gone, id(1))
+      meet(node, live, id(2))
+      exited_process(gone)
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+
+      assert_peer_receives(live, node, {:find_node, request_id, _node_id, @target})
+      send_as(live, node, {:nodes, request_id, id(2), []})
+
+      assert Task.await(task) == [%{contact(id(2), live) | transport: UndeliverableTransport}]
+    end
+
+    test "answers with the best result so far at the deadline" do
+      node = start_node(k: 3, request_timeout: 400)
+      [responder, silent, slow] = for n <- 1..3, do: meet(node, start_peer(), id(n))
+      task = Task.async(fn -> Node.find_node(node, @target, timeout: 600) end)
+
+      assert_peer_receives(responder, node, {:find_node, request_id, _node_id, @target})
+      send_as(responder, node, {:nodes, request_id, id(1), []})
+
+      # The silent peer times out at 400 ms and the slow one is asked then.
+      # The deadline passes at 600 ms, while the slow peer could still
+      # answer until 800 ms.
+      assert_peer_receives(silent, node, {:find_node, _request_id, _node_id, @target})
+      assert_peer_receives(slow, node, {:find_node, request_id, _node_id, @target})
+      assert Task.yield(task, 300) == {:ok, [contact(id(1), responder)]}
+
+      send_as(slow, node, {:nodes, request_id, id(3), []})
+      assert %{lookups: lookups, requests: requests} = :sys.get_state(node)
+      assert lookups == %{} and requests == %{}
+    end
+
+    test "sends at most 10 * k queries, then answers with the best result" do
+      node = start_node(k: 3, alpha: 3)
+      meet(node, self(), closer_id(1))
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+
+      # Each reply from the closest contact asked lists three closer
+      # identifiers. It answers last, so the node asks three at once, until
+      # a round would take the lookup past its 30 queries.
+      assert_node_sent(node, {:find_node, request_id, _node_id, @target})
+      pairs = for n <- 2..4, do: {closer_id(n), self()}
+      send_as(self(), node, {:nodes, request_id, closer_id(1), pairs})
+
+      assert answer_rounds(node, 5, 1) == 30
+      assert Enum.map(Task.await(task), & &1.id) == Enum.map([31, 30, 28], &closer_id/1)
+    end
+
+    test "drops a lookup whose caller exits", %{node: node} do
+      peer = start_peer()
+      meet(node, peer, id(1))
+      caller = spawn(fn -> Node.find_node(node, @target) end)
+      assert_peer_receives(peer, node, {:find_node, _request_id, _node_id, @target})
+
+      exited_process(caller)
+
+      assert_dropped(node, 100)
+    end
+
+    test "raises in the caller for an invalid target or timeout", %{node: node} do
+      assert_raise ArgumentError, fn -> Node.find_node(node, <<1>>) end
+      assert_raise ArgumentError, fn -> Node.find_node(node, @target, timeout: 0) end
+      assert_raise ArgumentError, fn -> Node.find_node(node, @target, timeout: 2 ** 32) end
+
+      assert_raise ArgumentError, "expected a timeout longer than the request timeout", fn ->
+        Node.find_node(node, @target, timeout: 5_000)
+      end
+
+      assert Process.alive?(node)
+    end
+  end
+
+  test "two nodes find each other" do
+    first = start_supervised!({Node, transport: LocalProcess}, id: :first)
+    second = start_supervised!({Node, transport: LocalProcess}, id: :second)
+    second_contact = Node.contact(second)
+
+    assert Node.ping(first, second_contact.endpoint) == {:ok, second_contact}
+    assert Node.find_node(second, Node.contact(first).id) == [Node.contact(first)]
+  end
+
+  describe "start_link/1" do
+    test "rejects invalid options" do
+      for opts <- [
+            [],
+            [transport: Kadex.ID],
+            [transport: LocalProcess, transport_opts: :none],
+            [transport: LocalProcess, k: 0],
+            [transport: LocalProcess, id: <<1>>],
+            [transport: LocalProcess, port: 1]
+          ] do
+        assert_raise ArgumentError, fn -> Node.start_link(opts) end
+      end
+    end
+  end
+
+  defp start_node(opts \\ []) do
+    defaults = [transport: LocalProcess, id: @target, k: 2, alpha: 1, request_timeout: 5_000]
+    start_supervised!({Node, Keyword.merge(defaults, opts)}, id: make_ref())
+  end
+
+  defp start_peer do
+    test = self()
+    spawn_link(fn -> forward(test) end)
+  end
+
+  defp forward(test) do
+    receive do
+      message -> send(test, {self(), message})
+    end
+
+    forward(test)
+  end
+
+  defp exited_process(pid \\ spawn(fn -> :ok end)) do
+    Process.unlink(pid)
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+    pid
+  end
+
+  defp send_as(peer, node, message), do: :ok = LocalProcess.deliver(peer, node, message)
+
+  # The peer pings the node, so the node stores it.
+  defp meet(node, peer, id) when peer == self() do
+    send_as(peer, node, {:ping, request_id(id), id})
+    assert_node_sent(node, {:pong, _request_id, _node_id})
+    peer
+  end
+
+  defp meet(node, peer, id) do
+    send_as(peer, node, {:ping, request_id(id), id})
+    assert_peer_receives(peer, node, {:pong, _request_id, _node_id})
+    peer
+  end
+
+  defp answer_rounds(node, next, queries) when queries <= 40 do
+    %{requests: requests} = :sys.get_state(node)
+
+    case receive_queries(node) do
+      [] ->
+        queries
+
+      request_ids ->
+        [{lead, lead_id} | others] =
+          request_ids
+          |> Enum.map(&{&1, requests[&1].contact.id})
+          |> Enum.sort_by(&elem(&1, 1))
+
+        for {request_id, id} <- others, do: send_as(self(), node, {:nodes, request_id, id, []})
+        pairs = for n <- next..(next + 2), do: {closer_id(n), self()}
+        send_as(self(), node, {:nodes, lead, lead_id, pairs})
+        answer_rounds(node, next + 3, queries + length(request_ids))
+    end
+  end
+
+  defp receive_queries(node) do
+    receive do
+      {LocalProcess, ^node, {:find_node, request_id, _node_id, @target}} ->
+        [request_id | receive_queries(node)]
+    after
+      0 -> []
+    end
+  end
+
+  # The node handles the caller's exit signal after the test sees it, so
+  # read its state until the lookup is gone.
+  defp assert_dropped(node, tries) do
+    case :sys.get_state(node) do
+      %{lookups: lookups, requests: requests}
+      when map_size(lookups) == 0 and map_size(requests) == 0 ->
+        :ok
+
+      _state when tries > 0 ->
+        assert_dropped(node, tries - 1)
+
+      state ->
+        flunk("the node kept #{inspect(state.lookups)}")
+    end
+  end
+
+  defp table(node), do: :sys.get_state(node).table
+
+  defp contact(id, peer), do: %Contact{id: id, transport: LocalProcess, endpoint: peer}
+
+  # An identifier at distance n from the target.
+  defp id(n), do: <<n::160>>
+
+  # Shares n bits with the target, so closer_id(n + 1) is closer than
+  # closer_id(n).
+  defp closer_id(n), do: <<0::size(n), 1::1, 0::size(159 - n)>>
+
+  defp request_id(id), do: binary_part(id, 12, 8)
+end
