@@ -9,60 +9,55 @@
       <text x="84" y="305" font-family="Inter" font-size="18" font-weight="500" fill="#706B7D">Routes + contacts</text>
       <g transform="translate(240 345) scale(1.40625)">
       <rect x="0" y="0" width="128" height="128" rx="29" fill="#191625"/>
-      <path d="M38 29 V99 M42 64 L86 29 M42 64 L88 99" fill="none" stroke="#9182FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M38 28 V100 M40 64 L86 28 M40 64 L86 100" fill="none" stroke="#9182FF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
       <g fill="#F7F5FF">
-        <circle cx="38" cy="29" r="7"/>
-        <circle cx="38" cy="99" r="7"/>
-        <circle cx="86" cy="29" r="7"/>
-        <circle cx="88" cy="99" r="7"/>
-      </g>
-      <circle cx="42" cy="64" r="5" fill="#9182FF"/></g>
+        <circle cx="38" cy="28" r="6.5"/>
+        <circle cx="38" cy="100" r="6.5"/>
+        <circle cx="86" cy="28" r="6.5"/>
+        <circle cx="86" cy="100" r="6.5"/>
+      </g></g>
       <line x1="84" y1="560" x2="576" y2="560" stroke="#E7E3EF" stroke-width="2"/>
       <text x="84" y="602" font-family="Inter" font-size="15" font-weight="600" letter-spacing="1.4" fill="#706B7D">README LOCKUP</text>
       <g transform="translate(86 635) scale(0.625)">
       <rect x="0" y="0" width="128" height="128" rx="29" fill="#191625"/>
-      <path d="M38 29 V99 M42 64 L86 29 M42 64 L88 99" fill="none" stroke="#9182FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M38 28 V100 M40 64 L86 28 M40 64 L86 100" fill="none" stroke="#9182FF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
       <g fill="#F7F5FF">
-        <circle cx="38" cy="29" r="7"/>
-        <circle cx="38" cy="99" r="7"/>
-        <circle cx="86" cy="29" r="7"/>
-        <circle cx="88" cy="99" r="7"/>
-      </g>
-      <circle cx="42" cy="64" r="5" fill="#9182FF"/></g>
+        <circle cx="38" cy="28" r="6.5"/>
+        <circle cx="38" cy="100" r="6.5"/>
+        <circle cx="86" cy="28" r="6.5"/>
+        <circle cx="86" cy="100" r="6.5"/>
+      </g></g>
       <text x="180" y="705" font-family="Inter" font-size="54" font-weight="600" letter-spacing="-2.97" fill="#191625">kadex</text>
       <text x="182" y="738" font-family="Inter" font-size="15" font-weight="400" letter-spacing="0.2" fill="#706B7D">Kademlia DHT for Elixir</text>
       <line x1="84" y1="790" x2="576" y2="790" stroke="#E7E3EF" stroke-width="2"/>
       <text x="84" y="832" font-family="Inter" font-size="15" font-weight="600" letter-spacing="1.4" fill="#706B7D">SMALL-SIZE CHECK</text>
       <g transform="translate(88 865) scale(0.375)">
       <rect x="0" y="0" width="128" height="128" rx="29" fill="#191625"/>
-      <path d="M38 29 V99 M42 64 L86 29 M42 64 L88 99" fill="none" stroke="#9182FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M38 28 V100 M40 64 L86 28 M40 64 L86 100" fill="none" stroke="#9182FF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
       <g fill="#F7F5FF">
-        <circle cx="38" cy="29" r="7"/>
-        <circle cx="38" cy="99" r="7"/>
-        <circle cx="86" cy="29" r="7"/>
-        <circle cx="88" cy="99" r="7"/>
-      </g>
-      <circle cx="42" cy="64" r="5" fill="#9182FF"/></g>
+        <circle cx="38" cy="28" r="6.5"/>
+        <circle cx="38" cy="100" r="6.5"/>
+        <circle cx="86" cy="28" r="6.5"/>
+        <circle cx="86" cy="100" r="6.5"/>
+      </g></g>
       <g transform="translate(162 873) scale(0.25)">
       <rect x="0" y="0" width="128" height="128" rx="29" fill="#191625"/>
-      <path d="M38 29 V99 M42 64 L86 29 M42 64 L88 99" fill="none" stroke="#9182FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M38 28 V100 M40 64 L86 28 M40 64 L86 100" fill="none" stroke="#9182FF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
       <g fill="#F7F5FF">
-        <circle cx="38" cy="29" r="7"/>
-        <circle cx="38" cy="99" r="7"/>
-        <circle cx="86" cy="29" r="7"/>
-        <circle cx="88" cy="99" r="7"/>
-      </g>
-      <circle cx="42" cy="64" r="5" fill="#9182FF"/></g>
+        <circle cx="38" cy="28" r="6.5"/>
+        <circle cx="38" cy="100" r="6.5"/>
+        <circle cx="86" cy="28" r="6.5"/>
+        <circle cx="86" cy="100" r="6.5"/>
+      </g></g>
       <g transform="translate(216 879) scale(0.1875)">
       <rect x="0" y="0" width="128" height="128" rx="29" fill="#191625"/>
-      <path d="M38 29 V99 M42 64 L86 29 M42 64 L88 99" fill="none" stroke="#9182FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M38 28 V100 M40 64 L86 28 M40 64 L86 100" fill="none" stroke="#9182FF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
       <g fill="#F7F5FF">
-        <circle cx="38" cy="29" r="7"/>
-        <circle cx="38" cy="99" r="7"/>
-        <circle cx="86" cy="29" r="7"/>
-        <circle cx="88" cy="99" r="7"/>
-      </g>
-      <circle cx="42" cy="64" r="5" fill="#9182FF"/></g>
+        <circle cx="38" cy="28" r="6.5"/>
+        <circle cx="38" cy="100" r="6.5"/>
+        <circle cx="86" cy="28" r="6.5"/>
+        <circle cx="86" cy="100" r="6.5"/>
+      </g></g>
       <text x="88" y="928" font-family="Inter" font-size="13" fill="#706B7D">48 px</text>
       <text x="162" y="928" font-family="Inter" font-size="13" fill="#706B7D">32 px</text>
       <text x="216" y="928" font-family="Inter" font-size="13" fill="#706B7D">24 px</text>
