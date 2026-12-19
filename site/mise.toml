@@ -20,11 +20,6 @@ run = [
 
 [tasks.dev]
 description = "Build and serve the playground with Wrangler on loopback"
-run = "npm run dev:wrangler"
-depends = ["setup"]
-
-[tasks."dev:vite"]
-description = "Start Vite with hot reload on loopback"
 run = "npm run dev"
 depends = ["setup"]
 

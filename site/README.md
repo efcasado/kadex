@@ -16,7 +16,7 @@ mise run setup
 mise run dev
 ```
 
-`mise run dev` builds the app and serves it with Wrangler at `http://127.0.0.1:8787`, including the cross-origin isolation headers required by `SharedArrayBuffer`. Use `mise run dev:vite` instead when you want Vite’s hot reload.
+`mise run dev` builds the app and serves it with Wrangler at `http://127.0.0.1:8787`, including the cross-origin isolation headers required by `SharedArrayBuffer`.
 
 Run all checks and create a production build with:
 
@@ -37,4 +37,4 @@ npm run test:e2e
 npm run capture
 ```
 
-The browser test and preview server use loopback only. `npm run capture` writes `docs/playground.png` after exercising join, inspect, lookup, and removal.
+The browser test and Wrangler server use loopback only. `npm run capture` writes `docs/playground.png` after exercising join, inspect, lookup, and removal.

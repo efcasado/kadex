@@ -7,8 +7,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "dev:wrangler": "npm run build && wrangler dev --ip 127.0.0.1 --port 8787",
+    "dev": "npm run build && wrangler dev --ip 127.0.0.1 --port 8787",
     "build": "vite build",
     "deploy": "wrangler deploy",
     "test": "node --test tests/*.test.js",
