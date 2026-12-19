@@ -29,6 +29,30 @@ defmodule Kadex.ID do
   end
 
   @doc """
+  Generates an identifier in bucket `index` of `id`.
+
+  The result shares the first `index` bits with `id`, differs in the next,
+  and has cryptographically random bits after that, so
+  `bucket_index(id, result) == index`. Looking one up refreshes that bucket.
+
+  ## Examples
+
+      iex> id = <<0::160>>
+      iex> Kadex.ID.bucket_index(id, Kadex.ID.random_in_bucket(id, 3))
+      3
+  """
+  @spec random_in_bucket(t(), 0..159) :: t()
+  def random_in_bucket(id, index) do
+    unless valid?(id) and is_integer(index) and index in 0..(@bit_size - 1) do
+      raise ArgumentError, "expected a 20-byte identifier and a bucket index from 0 to 159"
+    end
+
+    <<prefix::bitstring-size(^index), bit::1, _rest::bitstring>> = id
+    <<suffix::bitstring-size(@bit_size - 1 - ^index), _rest::bitstring>> = new()
+    <<prefix::bitstring, 1 - bit::1, suffix::bitstring>>
+  end
+
+  @doc """
   Returns `true` when the value is a 20-byte identifier.
 
   ## Examples

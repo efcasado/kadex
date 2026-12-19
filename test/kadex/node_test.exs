@@ -1,7 +1,7 @@
 defmodule Kadex.NodeTest do
   use ExUnit.Case, async: true
 
-  alias Kadex.{Contact, Node, RoutingTable}
+  alias Kadex.{Contact, ID, Node, RoutingTable}
   alias Kadex.Transport.LocalProcess
 
   # The test plays every peer. The test process is one peer: the node's
@@ -303,12 +303,77 @@ defmodule Kadex.NodeTest do
     end
   end
 
+  describe "join/2" do
+    test "pings the endpoint, looks up its own identifier, then refreshes farther buckets",
+         %{node_id: node_id} do
+      # Every step needs the join's timeout, longer than the default deadline.
+      node = start_node(request_timeout: 10_000)
+      test = self()
+      task = Task.async(fn -> Node.join(node, test, timeout: 20_000) end)
+
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      send_as(self(), node, {:pong, request_id, closer_id(3)})
+
+      assert_node_sent(node, {:find_node, request_id, ^node_id, ^node_id})
+      send_as(self(), node, {:nodes, request_id, closer_id(3), [{closer_id(5), self()}]})
+      assert_node_sent(node, {:find_node, request_id, ^node_id, ^node_id})
+      send_as(self(), node, {:nodes, request_id, closer_id(5), []})
+
+      # The closest neighbor is in bucket 5, so buckets 0 to 4 are refreshed.
+      {targets, result} = answer_refreshes(node, task)
+
+      assert result == :ok
+      assert targets |> Enum.map(&ID.bucket_index(node_id, &1)) |> Enum.dedup() == [0, 1, 2, 3, 4]
+    end
+
+    test "refreshes no bucket when the closest neighbor is in bucket 0",
+         %{node: node, node_id: node_id} do
+      test = self()
+      task = Task.async(fn -> Node.join(node, test) end)
+
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      send_as(self(), node, {:pong, request_id, <<1::1, 0::159>>})
+
+      assert answer_refreshes(node, task) == {[node_id], :ok}
+    end
+
+    test "returns unreachable when the endpoint does not answer" do
+      node = start_node(request_timeout: 100)
+
+      assert Node.join(node, self(), timeout: 200) == {:error, :unreachable}
+      assert_node_sent(node, {:ping, _request_id, _node_id})
+    end
+
+    test "returns unreachable when no node answers its own lookup" do
+      node = start_node(request_timeout: 100)
+      test = self()
+      task = Task.async(fn -> Node.join(node, test) end)
+
+      assert_node_sent(node, {:ping, request_id, _node_id})
+      send_as(self(), node, {:pong, request_id, closer_id(3)})
+      assert_node_sent(node, {:find_node, _request_id, _node_id, @target})
+
+      assert Task.await(task) == {:error, :unreachable}
+      refute_received {LocalProcess, ^node, _message}
+    end
+
+    test "raises in the caller for an invalid timeout", %{node: node} do
+      assert_raise ArgumentError, fn -> Node.join(node, self(), timeout: 0) end
+      assert_raise ArgumentError, fn -> Node.join(node, self(), deadline: 1) end
+    end
+
+    test "refuses its own endpoint", %{node: node} do
+      assert Node.join(node, Node.contact(node).endpoint) == {:error, :own_endpoint}
+      assert table(node) |> RoutingTable.closest_to(@target) == []
+    end
+  end
+
   test "two nodes find each other" do
     first = start_supervised!({Node, transport: LocalProcess}, id: :first)
     second = start_supervised!({Node, transport: LocalProcess}, id: :second)
-    second_contact = Node.contact(second)
 
-    assert Node.ping(first, second_contact.endpoint) == {:ok, second_contact}
+    assert Node.join(second, Node.contact(first).endpoint) == :ok
+    assert Node.find_node(first, Node.contact(second).id) == [Node.contact(second)]
     assert Node.find_node(second, Node.contact(first).id) == [Node.contact(first)]
   end
 
@@ -394,6 +459,23 @@ defmodule Kadex.NodeTest do
         [request_id | receive_queries(node)]
     after
       0 -> []
+    end
+  end
+
+  # Answers every refresh lookup with no contacts until the join returns.
+  defp answer_refreshes(node, %Task{ref: ref} = task) do
+    receive do
+      {LocalProcess, ^node, {:find_node, request_id, _node_id, target}} ->
+        %{contact: %{id: id}} = :sys.get_state(node).requests[request_id]
+        send_as(self(), node, {:nodes, request_id, id, []})
+        {targets, result} = answer_refreshes(node, task)
+        {[target | targets], result}
+
+      {^ref, result} ->
+        Process.demonitor(ref, [:flush])
+        {[], result}
+    after
+      1_000 -> flunk("the join neither asked nor returned")
     end
   end
 
