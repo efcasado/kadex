@@ -12,7 +12,11 @@ defmodule Kadex.Node do
   @default_request_timeout 1_000
   @default_lookup_timeout 10_000
   @default_ping_timeout 5_000
+  @default_stale_after 5
+  @default_check_after 900_000
   @max_timeout 0xFFFF_FFFF - 1_000
+  # A routing table has at most 160 buckets of k contacts.
+  @buckets 160
 
   defguardp is_request_id(request_id) when is_binary(request_id) and byte_size(request_id) == 8
 
@@ -21,13 +25,14 @@ defmodule Kadex.Node do
     :k,
     :alpha,
     :request_timeout,
+    :check_after,
     :transport,
     :transport_state,
     :endpoint,
     :table,
     requests: %{},
     lookups: %{},
-    liveness: %{}
+    checks: %{}
   ]
 
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -41,7 +46,9 @@ defmodule Kadex.Node do
         transport_opts: [],
         k: @default_k,
         alpha: @default_alpha,
-        request_timeout: @default_request_timeout
+        request_timeout: @default_request_timeout,
+        stale_after: @default_stale_after,
+        check_after: @default_check_after
       ])
       |> Keyword.pop(:name)
 
@@ -62,10 +69,18 @@ defmodule Kadex.Node do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
-    for key <- [:k, :alpha, :request_timeout] do
+    validate_integers!(opts)
+  end
+
+  defp validate_integers!(opts) do
+    for key <- [:k, :alpha, :request_timeout, :stale_after] do
       unless is_integer(opts[key]) and opts[key] > 0 do
         raise ArgumentError, "expected a positive #{inspect(key)}"
       end
+    end
+
+    unless is_integer(opts[:check_after]) and opts[:check_after] >= 0 do
+      raise ArgumentError, "expected a non-negative :check_after"
     end
   end
 
@@ -141,17 +156,26 @@ defmodule Kadex.Node do
       {:ok, transport_state, endpoint} ->
         id = opts[:id] || ID.new()
         k = Keyword.fetch!(opts, :k)
+        request_timeout = Keyword.fetch!(opts, :request_timeout)
+
+        table =
+          RoutingTable.new(id,
+            k: k,
+            stale_after: Keyword.fetch!(opts, :stale_after),
+            failure_window: request_timeout
+          )
 
         {:ok,
          %__MODULE__{
            id: id,
            k: k,
            alpha: Keyword.fetch!(opts, :alpha),
-           request_timeout: Keyword.fetch!(opts, :request_timeout),
+           request_timeout: request_timeout,
+           check_after: Keyword.fetch!(opts, :check_after),
            transport: transport,
            transport_state: transport_state,
            endpoint: endpoint,
-           table: RoutingTable.new(id, k: k)
+           table: table
          }}
 
       {:error, reason} ->
@@ -187,7 +211,7 @@ defmodule Kadex.Node do
 
       true ->
         ref = make_ref()
-        closest = RoutingTable.closest_to(state.table, target)
+        closest = closest_fresh_first(state, target)
 
         entry = %{
           lookup: Lookup.new(state.id, target, closest, k: state.k, alpha: state.alpha),
@@ -211,18 +235,25 @@ defmodule Kadex.Node do
 
       %{^request_id => %{owner: {:lookup, ref}, timed_out?: false} = request} ->
         state = put_in(state.requests[request_id].timed_out?, true)
+        {_outcome, state} = count_failure(state, request.contact)
 
         {:noreply,
          state |> update_lookup(ref, &Lookup.put_failure(&1, request.contact)) |> advance(ref)}
 
-      %{^request_id => %{owner: {:liveness, index}, contact: contact}} ->
-        {:noreply,
-         %{
-           state
-           | requests: Map.delete(state.requests, request_id),
-             liveness: Map.delete(state.liveness, index),
-             table: RoutingTable.delete(state.table, contact.id)
-         }}
+      %{^request_id => %{owner: {:liveness, _index}, timed_out?: false} = request} ->
+        state = put_in(state.requests[request_id].timed_out?, true)
+
+        case count_failure(state, request.contact) do
+          {outcome, state} when outcome in [:counted, :within_window] ->
+            {:noreply, ping_checked(state, request.contact)}
+
+          {_outcome, state} ->
+            {:noreply, state}
+        end
+
+      %{^request_id => %{owner: {:confirmation, claimant}} = request} ->
+        state = %{state | requests: Map.delete(state.requests, request_id)}
+        {:noreply, confirmation_failed(state, request.contact, claimant)}
 
       _requests ->
         {:noreply, state}
@@ -259,6 +290,7 @@ defmodule Kadex.Node do
       state
       |> reply(endpoint, {:pong, request_id, state.id})
       |> heard_from(sender_id, endpoint)
+      |> recheck_stale(sender_id, endpoint)
     else
       state
     end
@@ -268,15 +300,14 @@ defmodule Kadex.Node do
        when is_request_id(request_id) do
     if ID.valid?(sender_id) and ID.valid?(target) do
       pairs =
-        state.table
-        |> RoutingTable.closest_to(target, state.k + 1)
-        |> Enum.reject(&(&1.id == sender_id))
-        |> Enum.take(state.k)
+        state
+        |> closest_fresh_first(target, sender_id)
         |> Enum.map(&{&1.id, &1.endpoint})
 
       state
       |> reply(endpoint, {:nodes, request_id, state.id, pairs})
       |> heard_from(sender_id, endpoint)
+      |> recheck_stale(sender_id, endpoint)
     else
       state
     end
@@ -300,12 +331,24 @@ defmodule Kadex.Node do
         end
 
       %{
-        ^request_id => %{
-          owner: {:liveness, _index},
-          contact: %{id: ^sender_id, endpoint: ^endpoint}
-        }
+        ^request_id =>
+          %{owner: {:liveness, _index}, contact: %{id: ^sender_id, endpoint: ^endpoint}} =
+              request
       } ->
-        heard_from(state, sender_id, endpoint)
+        state
+        |> heard_from(sender_id, endpoint)
+        |> replied(request.contact)
+
+      %{
+        ^request_id =>
+          %{owner: {:confirmation, _claimant}, contact: %{id: ^sender_id, endpoint: ^endpoint}} =
+              request
+      } ->
+        Process.cancel_timer(request.timer)
+
+        %{state | requests: Map.delete(state.requests, request_id)}
+        |> heard_from(sender_id, endpoint)
+        |> replied(request.contact)
 
       _requests ->
         state
@@ -330,6 +373,7 @@ defmodule Kadex.Node do
 
         %{state | requests: Map.delete(state.requests, request_id)}
         |> heard_from(sender_id, endpoint)
+        |> replied(request.contact)
         |> update_lookup(ref, &Lookup.put_reply(&1, request.contact, contacts))
         |> advance(ref)
 
@@ -381,6 +425,7 @@ defmodule Kadex.Node do
         {true, update_in(state.lookups[ref].request_ids, &[request_id | &1])}
 
       :error ->
+        {_outcome, state} = count_failure(state, contact)
         {false, update_lookup(state, ref, &Lookup.put_failure(&1, contact))}
     end
   end
@@ -424,14 +469,15 @@ defmodule Kadex.Node do
     request_id = new_request_id(state.requests)
 
     case state.transport.deliver(state.transport_state, endpoint, message.(request_id)) do
-      :ok ->
-        timer = Process.send_after(self(), {:request_timeout, request_id}, state.request_timeout)
-        request = Map.merge(request, %{timer: timer, timed_out?: false})
-        {:ok, request_id, %{state | requests: Map.put(state.requests, request_id, request)}}
-
-      {:error, _reason} ->
-        :error
+      :ok -> {:ok, request_id, track(state, request_id, request)}
+      {:error, _reason} -> :error
     end
+  end
+
+  defp track(state, request_id, request) do
+    timer = Process.send_after(self(), {:request_timeout, request_id}, state.request_timeout)
+    request = Map.merge(request, %{timer: timer, timed_out?: false})
+    %{state | requests: Map.put(state.requests, request_id, request)}
   end
 
   defp new_request_id(requests) do
@@ -444,55 +490,162 @@ defmodule Kadex.Node do
     state
   end
 
-  # Upserts a peer heard from directly. A new identifier waiting for a full
-  # bucket makes the node ping the bucket's least recently seen contact.
+  # The closest contacts to the target, other than `except_id`: the `k`
+  # closest that are not stale, or with stale ones too when fewer than `k`
+  # are fresh, in distance order.
+  defp closest_fresh_first(state, target, except_id \\ nil) do
+    candidates =
+      state.table
+      |> RoutingTable.closest_to(target, @buckets * state.k)
+      |> Enum.reject(&(&1.id == except_id))
+
+    fresh =
+      candidates
+      |> Stream.reject(&RoutingTable.stale?(state.table, &1))
+      |> Enum.take(state.k)
+
+    if length(fresh) == state.k do
+      fresh
+    else
+      (fresh ++ Enum.reject(candidates, &(&1 in fresh)))
+      |> Enum.take(state.k)
+      |> Enum.sort_by(&ID.distance(target, &1.id))
+    end
+  end
+
+  # Upserts a peer heard from directly. A claim on a stale identifier from
+  # another endpoint sends a confirmation ping to the old one, and a new
+  # identifier waiting for a full bucket may start a liveness check.
   defp heard_from(state, id, endpoint) do
     if state.transport.valid_endpoint?(endpoint) do
       contact = %Contact{id: id, transport: state.transport, endpoint: endpoint}
-      state = settle_liveness(state, contact)
-      bucket = RoutingTable.bucket(state.table, id)
-      known = bucket ++ RoutingTable.replacements(state.table, id)
+      known = RoutingTable.bucket(state.table, id) ++ RoutingTable.replacements(state.table, id)
+
+      state = confirm_claim(state, contact)
       state = %{state | table: RoutingTable.upsert(state.table, contact)}
 
-      if length(bucket) == state.k and not Enum.any?(known, &(&1.id == id)),
-        do: check_liveness(state, hd(bucket)),
-        else: state
+      if contact in RoutingTable.replacements(state.table, id) and
+           not Enum.any?(known, &(&1.id == id)),
+         do: check_liveness(state, hd(RoutingTable.bucket(state.table, id))),
+         else: state
     else
       state
     end
   end
 
-  # Pings a bucket contact, unless its bucket already has a ping in flight. A
-  # contact that does not answer, or cannot be reached, is deleted.
-  defp check_liveness(state, contact) do
-    index = ID.bucket_index(state.id, contact.id)
-    request = %{owner: {:liveness, index}, contact: contact}
+  defp confirm_claim(state, claimant) do
+    held = Enum.find(RoutingTable.bucket(state.table, claimant.id), &(&1.id == claimant.id))
 
-    if Map.has_key?(state.liveness, index) do
-      state
-    else
-      case send_request(state, contact.endpoint, request, &{:ping, &1, state.id}) do
-        {:ok, request_id, state} -> put_in(state.liveness[index], request_id)
-        :error -> %{state | table: RoutingTable.delete(state.table, contact.id)}
+    if held not in [nil, claimant] and RoutingTable.stale?(state.table, held) and
+         not confirming?(state, held) do
+      request = %{owner: {:confirmation, claimant}, contact: held}
+
+      case send_request(state, held.endpoint, request, &{:ping, &1, state.id}) do
+        {:ok, _request_id, state} -> state
+        :error -> confirmation_failed(state, held, claimant)
       end
+    else
+      state
     end
   end
 
-  # Hearing from a contact whose liveness ping is in flight answers that ping.
-  defp settle_liveness(state, contact) do
+  # A stale identifier whose old endpoint fails to confirm it moves to the
+  # claimant. Either way the claimant is upserted again, so it is stored if
+  # the old contact left the table meanwhile, and ignored if it was reset.
+  defp confirmation_failed(state, held, claimant) do
+    {_outcome, state} = count_failure(state, held)
+
+    state =
+      if RoutingTable.stale?(state.table, held),
+        do: %{state | table: RoutingTable.delete(state.table, held.id)},
+        else: state
+
+    heard_from(state, claimant.id, claimant.endpoint)
+  end
+
+  # Pings the head of a full bucket, unless the bucket is already being
+  # checked or the head replied within `check_after`. A check follows its
+  # contact: a message the contact sends on its own moves it to the tail but
+  # does not end the check, since only replies count.
+  defp check_liveness(state, head) do
+    replied_at = RoutingTable.replied_at(state.table, head)
+
+    cond do
+      checking?(state, head) -> state
+      replied_at && now() - replied_at < state.check_after -> state
+      true -> ping_checked(state, head)
+    end
+  end
+
+  # A stale contact that sends the node a request is pinged once, so a reply
+  # can make it fresh again.
+  defp recheck_stale(state, id, endpoint) do
+    contact = %Contact{id: id, transport: state.transport, endpoint: endpoint}
+
+    if RoutingTable.stale?(state.table, contact) and not checking?(state, contact),
+      do: ping_checked(state, contact),
+      else: state
+  end
+
+  # A ping that cannot be delivered fails when it times out, like a lost one.
+  defp ping_checked(state, contact) do
+    index = ID.bucket_index(state.id, contact.id)
+    request_id = new_request_id(state.requests)
+
+    state.transport.deliver(
+      state.transport_state,
+      contact.endpoint,
+      {:ping, request_id, state.id}
+    )
+
+    state = track(state, request_id, %{owner: {:liveness, index}, contact: contact})
+
+    update_in(state.checks[index], fn
+      %{contact: ^contact} = check -> %{check | request_ids: [request_id | check.request_ids]}
+      nil -> %{contact: contact, request_ids: [request_id]}
+    end)
+  end
+
+  # A reply to one of the node's requests resets the contact's failures and
+  # ends its liveness check.
+  defp replied(state, contact) do
+    state = %{state | table: RoutingTable.record_reply(state.table, contact, now())}
+    end_check(state, contact)
+  end
+
+  # A liveness check ends once its contact is stale or has left the table.
+  defp count_failure(state, contact) do
+    {outcome, table} = RoutingTable.record_failure(state.table, contact, now())
+    state = %{state | table: table}
+
+    if outcome in [:counted, :within_window],
+      do: {outcome, state},
+      else: {outcome, end_check(state, contact)}
+  end
+
+  # A check's timed-out pings stay until it ends, so a late pong settles it.
+  defp end_check(state, contact) do
     index = ID.bucket_index(state.id, contact.id)
 
-    with %{^index => request_id} <- state.liveness,
-         %{^request_id => %{contact: ^contact} = request} <- state.requests do
-      Process.cancel_timer(request.timer)
+    case state.checks do
+      %{^index => %{contact: ^contact, request_ids: request_ids}} ->
+        {checks, requests} = Map.split(state.requests, request_ids)
+        Enum.each(checks, fn {_id, request} -> Process.cancel_timer(request.timer) end)
+        %{state | requests: requests, checks: Map.delete(state.checks, index)}
 
-      %{
+      _checks ->
         state
-        | requests: Map.delete(state.requests, request_id),
-          liveness: Map.delete(state.liveness, index)
-      }
-    else
-      _not_checked -> state
     end
   end
+
+  # At most one confirmation ping is in flight per identifier.
+  defp confirming?(state, held) do
+    Enum.any?(state.requests, &match?({_id, %{owner: {:confirmation, _}, contact: ^held}}, &1))
+  end
+
+  # At most one liveness check runs per bucket.
+  defp checking?(state, contact),
+    do: Map.has_key?(state.checks, ID.bucket_index(state.id, contact.id))
+
+  defp now, do: System.monotonic_time(:millisecond)
 end

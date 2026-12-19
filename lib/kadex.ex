@@ -29,13 +29,28 @@ defmodule Kadex do
   while a ping takes any identifier. Contacts listed in replies only feed
   lookups. Malformed messages and unsolicited replies are dropped.
 
+  A node counts each contact's failed requests in a row: lookup queries and
+  the node's own liveness and confirmation pings that time out or can't be
+  delivered, at most once per request timeout. Only a reply to one of those
+  requests resets the count; a message the contact sends on its own does
+  not, and neither does `ping/3`, which names an endpoint rather than a
+  contact. A contact that fails `:stale_after` requests in a row is stale.
+  Lookup seeds and `FIND_NODE` replies leave stale contacts out unless fewer
+  than `k` others are known. A stale contact that sends the node a request
+  is pinged once, so a reply can make it fresh again.
+
   A node keeps long-lived contacts, as the paper does. When a new
   identifier finds its bucket full, it waits in the bucket's replacement
-  cache and the node pings the bucket's least recently seen contact. That
-  contact stays if it answers, and is deleted if it doesn't, which promotes
-  the most recently seen replacement. Each bucket has at most one such ping
-  in flight, and any message from the pinged contact counts as its answer.
-  A known identifier keeps its endpoint: the node ignores it at any other.
+  cache, and a stale contact in that bucket gives it its slot. Otherwise the
+  node checks the bucket's least recently seen contact, unless it replied
+  within `:check_after`: it pings that contact until it replies or goes
+  stale, which promotes the most recently seen replacement. Each bucket has
+  at most one check at a time.
+
+  A known identifier keeps its endpoint while its contact is fresh: the
+  node ignores it at any other. Once the contact is stale, a claim from
+  another endpoint makes the node ping the old one, and the identifier
+  moves to the claimant if that ping fails.
 
   `find_node/3` runs a `Kadex.Lookup` inside the node, so the node keeps
   answering peers while lookups wait. Each query has a timer, the request
@@ -62,6 +77,11 @@ defmodule Kadex do
       to 3.
     * `:request_timeout` - how long to wait for each reply, in
       milliseconds. Defaults to 1,000. Lookup deadlines must exceed it.
+    * `:stale_after` - the failed requests in a row that make a contact
+      stale. Defaults to 5, so a dead contact gives way after five request
+      timeouts, while a live one rarely misses five replies in a row.
+    * `:check_after` - how long, in milliseconds, a contact that replied
+      is spared from checks. Defaults to 900,000, 15 minutes.
     * `:name` - registers the node, as in `GenServer.start_link/3`.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
