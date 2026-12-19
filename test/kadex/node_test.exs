@@ -440,6 +440,148 @@ defmodule Kadex.NodeTest do
     end
   end
 
+  describe "refreshing idle buckets" do
+    test "lists the buckets in range that no lookup stamped within the interval" do
+      last_lookup = %{0 => 0, 1 => 500, 2 => 501, 3 => 0}
+
+      assert Node.due(last_lookup, 1_000, 500, 0..2) == [0, 1]
+      assert Node.due(last_lookup, 1_000, 500, 1..3) == [1, 3]
+      assert Node.due(last_lookup, 1_000, 500, 0..-1//1) == []
+      assert Node.due(last_lookup, 1_000, 1_001, 0..3) == []
+    end
+
+    test "counts every bucket from a random time within one interval before the start" do
+      started = now()
+      node = start_node(refresh_interval: 10_000)
+      %{last_lookup: last_lookup} = :sys.get_state(node)
+
+      assert Enum.sort(Map.keys(last_lookup)) == Enum.to_list(0..159)
+      assert Enum.all?(Map.values(last_lookup), &(&1 in (started - 10_000)..now()))
+      assert last_lookup |> Map.values() |> Enum.uniq() |> length() > 1
+    end
+
+    test "stamps the bucket of a lookup's target, but not of the node's own identifier" do
+      node = start_node()
+      backdate(node)
+      before = :sys.get_state(node).last_lookup
+
+      assert Node.find_node(node, @target) == []
+      assert :sys.get_state(node).last_lookup == before
+
+      assert Node.find_node(node, closer_id(3)) == []
+      after_lookup = :sys.get_state(node).last_lookup
+      assert after_lookup[3] > before[3]
+      assert Map.delete(after_lookup, 3) == Map.delete(before, 3)
+    end
+
+    test "runs due buckets one at a time, farthest first, up to the closest contact's" do
+      node = start_node()
+      meet(node, self(), closer_id(0))
+      meet(node, self(), closer_id(2))
+      backdate(node)
+
+      tick(node)
+      assert_node_sent(node, {:find_node, request_id, _node_id, target})
+      tick(node)
+      send_as(self(), node, {:nodes, request_id, query_id(node, request_id), []})
+
+      buckets = [ID.bucket_index(@target, target) | answer_refresh_queries(node)]
+      assert Enum.dedup(buckets) == [0, 1, 2]
+      assert Node.due(:sys.get_state(node).last_lookup, now(), 3_600_000, 0..2) == []
+    end
+
+    test "skips a bucket that a caller's lookup stamped meanwhile" do
+      node = start_node()
+      meet(node, self(), closer_id(0))
+      meet(node, self(), closer_id(2))
+      backdate(node)
+      tick(node)
+      assert_node_sent(node, {:find_node, request_id, _node_id, target})
+      assert ID.bucket_index(@target, target) == 0
+
+      caller_target = ID.random_in_bucket(@target, 1)
+      caller = Task.async(fn -> Node.find_node(node, caller_target) end)
+      assert_node_sent(node, {:find_node, caller_request_id, _node_id, ^caller_target})
+      send_as(self(), node, {:nodes, caller_request_id, query_id(node, caller_request_id), []})
+      send_as(self(), node, {:nodes, request_id, query_id(node, request_id), []})
+
+      assert Enum.dedup([0 | answer_refresh_queries(node, caller_target)]) == [0, 2]
+      assert length(Task.await(caller)) == 2
+    end
+
+    test "counts failures and replies like any lookup" do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      meet(node, self(), closer_id(0))
+      peer = meet(node, start_peer(), closer_id(1))
+      backdate(node)
+
+      tick(node)
+      assert_node_sent(node, {:find_node, _request_id, _node_id, _target})
+      eventually(fn -> RoutingTable.stale?(table(node), contact(closer_id(0), self())) end)
+
+      assert_peer_receives(peer, node, {:find_node, request_id, _node_id, _target})
+      send_as(peer, node, {:nodes, request_id, closer_id(1), []})
+      eventually(fn -> RoutingTable.replied_at(table(node), contact(closer_id(1), peer)) end)
+    end
+
+    test "ticks every quarter interval, ignoring stray ticks" do
+      node = start_node(request_timeout: 100, refresh_interval: 400)
+      %{refresh_timer: timer} = :sys.get_state(node)
+      assert Process.read_timer(timer) in 1..100
+
+      send(node, {:timeout, make_ref(), :refresh})
+      assert :sys.get_state(node).refresh_timer == timer
+
+      send(node, {:timeout, timer, :refresh})
+      %{refresh_timer: next} = :sys.get_state(node)
+      assert next != timer
+      assert Process.read_timer(next) in 1..100
+    end
+
+    test "gives a refresh at least 10 seconds, or twice the request timeout" do
+      for {request_timeout, deadline} <- [{100, 10_000}, {8_000, 16_000}] do
+        node = start_node(request_timeout: request_timeout)
+        meet(node, self(), closer_id(0))
+        backdate(node)
+        tick(node)
+        assert_node_sent(node, {:find_node, _request_id, _node_id, _target})
+
+        [{_ref, %{owner: :refresh} = entry}] = Map.to_list(:sys.get_state(node).lookups)
+        assert Process.read_timer(entry.deadline_timer) in (deadline - 1_000)..deadline
+      end
+    end
+
+    test "ends a refresh at its deadline without replying, then runs the next" do
+      node = start_node()
+      meet(node, self(), closer_id(0))
+      meet(node, self(), closer_id(1))
+      backdate(node)
+      tick(node)
+      assert_node_sent(node, {:find_node, _request_id, _node_id, target})
+      assert ID.bucket_index(@target, target) == 0
+
+      [{ref, _entry}] = Map.to_list(:sys.get_state(node).lookups)
+      send(node, {:lookup_deadline, ref})
+
+      assert_node_sent(node, {:find_node, _request_id, _node_id, target})
+      assert ID.bucket_index(@target, target) == 1
+      assert [{_ref, %{owner: :refresh}}] = Map.to_list(:sys.get_state(node).lookups)
+    end
+
+    test "refreshes nothing with an empty table or an infinite interval" do
+      node = start_node()
+      backdate(node)
+      tick(node)
+      assert :sys.get_state(node).lookups == %{}
+
+      node = start_node(refresh_interval: :infinity)
+      meet(node, self(), closer_id(0))
+      send(node, {:timeout, nil, :refresh})
+      assert %{refresh_timer: nil, lookups: lookups} = :sys.get_state(node)
+      assert lookups == %{}
+    end
+  end
+
   describe "ping/2" do
     test "returns the contact of the node that answered", %{node: node, node_id: node_id} do
       test = self()
@@ -715,6 +857,10 @@ defmodule Kadex.NodeTest do
             [transport: LocalProcess, k: 0],
             [transport: LocalProcess, stale_after: 0],
             [transport: LocalProcess, check_after: -1],
+            [transport: LocalProcess, refresh_interval: :never],
+            [transport: LocalProcess, request_timeout: 100, refresh_interval: 100],
+            [transport: LocalProcess, refresh_interval: 0xFFFF_FFFF],
+            [transport: LocalProcess, request_timeout: 0xFFFF_FFFF, refresh_interval: :infinity],
             [transport: LocalProcess, id: <<1>>],
             [transport: LocalProcess, port: 1]
           ] do
@@ -885,6 +1031,43 @@ defmodule Kadex.NodeTest do
         eventually(fun, tries - 1)
     end
   end
+
+  # Makes every bucket look idle for an hour.
+  defp backdate(node) do
+    :sys.replace_state(node, fn state ->
+      %{
+        state
+        | last_lookup: Map.new(state.last_lookup, fn {index, at} -> {index, at - 3_600_000} end)
+      }
+    end)
+  end
+
+  defp tick(node), do: send(node, {:timeout, :sys.get_state(node).refresh_timer, :refresh})
+
+  # Answers queries with no contacts until the node runs no lookup, and
+  # returns the bucket of each refresh query's target, leaving out the
+  # caller's. At most one refresh runs at a time.
+  defp answer_refresh_queries(node, caller_target \\ nil) do
+    receive do
+      {LocalProcess, ^node, {:find_node, request_id, _node_id, target}} ->
+        %{lookups: lookups} = :sys.get_state(node)
+        assert Enum.count(lookups, &match?({_ref, %{owner: :refresh}}, &1)) == 1
+        send_as(self(), node, {:nodes, request_id, query_id(node, request_id), []})
+        buckets = answer_refresh_queries(node, caller_target)
+
+        if target == caller_target,
+          do: buckets,
+          else: [ID.bucket_index(@target, target) | buckets]
+    after
+      0 ->
+        # The node sends a lookup's queries before it replies to this call.
+        if :sys.get_state(node).lookups == %{},
+          do: [],
+          else: answer_refresh_queries(node, caller_target)
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   defp ids(contacts), do: Enum.map(contacts, & &1.id)
 

@@ -14,6 +14,7 @@ defmodule Kadex.Node do
   @default_ping_timeout 5_000
   @default_stale_after 5
   @default_check_after 900_000
+  @default_refresh_interval 3_600_000
   @max_timeout 0xFFFF_FFFF - 1_000
   # A routing table has at most 160 buckets of k contacts.
   @buckets 160
@@ -26,13 +27,16 @@ defmodule Kadex.Node do
     :alpha,
     :request_timeout,
     :check_after,
+    :refresh_interval,
+    :refresh_timer,
     :transport,
     :transport_state,
     :endpoint,
     :table,
     requests: %{},
     lookups: %{},
-    checks: %{}
+    checks: %{},
+    last_lookup: %{}
   ]
 
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -48,7 +52,8 @@ defmodule Kadex.Node do
         alpha: @default_alpha,
         request_timeout: @default_request_timeout,
         stale_after: @default_stale_after,
-        check_after: @default_check_after
+        check_after: @default_check_after,
+        refresh_interval: @default_refresh_interval
       ])
       |> Keyword.pop(:name)
 
@@ -70,6 +75,14 @@ defmodule Kadex.Node do
     end
 
     validate_integers!(opts)
+
+    unless opts[:refresh_interval] == :infinity or
+             (is_integer(opts[:refresh_interval]) and
+                opts[:refresh_interval] in (opts[:request_timeout] + 1)..@max_timeout//1) do
+      raise ArgumentError,
+            "expected :refresh_interval to be :infinity or above the request timeout, " <>
+              "up to #{@max_timeout} milliseconds"
+    end
   end
 
   defp validate_integers!(opts) do
@@ -77,6 +90,10 @@ defmodule Kadex.Node do
       unless is_integer(opts[key]) and opts[key] > 0 do
         raise ArgumentError, "expected a positive #{inspect(key)}"
       end
+    end
+
+    unless opts[:request_timeout] <= @max_timeout do
+      raise ArgumentError, "expected a :request_timeout up to #{@max_timeout} milliseconds"
     end
 
     unless is_integer(opts[:check_after]) and opts[:check_after] >= 0 do
@@ -172,11 +189,14 @@ defmodule Kadex.Node do
            alpha: Keyword.fetch!(opts, :alpha),
            request_timeout: request_timeout,
            check_after: Keyword.fetch!(opts, :check_after),
+           refresh_interval: Keyword.fetch!(opts, :refresh_interval),
            transport: transport,
            transport_state: transport_state,
            endpoint: endpoint,
            table: table
-         }}
+         }
+         |> stamp_start()
+         |> schedule_refresh()}
 
       {:error, reason} ->
         {:stop, reason}
@@ -210,19 +230,7 @@ defmodule Kadex.Node do
         {:reply, {:argument_error, "expected a timeout longer than the request timeout"}, state}
 
       true ->
-        ref = make_ref()
-        closest = closest_fresh_first(state, target)
-
-        entry = %{
-          lookup: Lookup.new(state.id, target, closest, k: state.k, alpha: state.alpha),
-          from: from,
-          monitor: Process.monitor(caller),
-          deadline_timer: Process.send_after(self(), {:lookup_deadline, ref}, timeout),
-          request_ids: [],
-          queries: 0
-        }
-
-        {:noreply, state |> put_lookup(ref, entry) |> advance(ref)}
+        {:noreply, start_lookup(state, target, {:caller, from, Process.monitor(caller)}, timeout)}
     end
   end
 
@@ -264,8 +272,15 @@ defmodule Kadex.Node do
     {:noreply, if(Map.has_key?(state.lookups, ref), do: finish(state, ref), else: state)}
   end
 
+  def handle_info({:timeout, timer, :refresh}, %{refresh_timer: timer} = state)
+      when is_reference(timer) do
+    {:noreply, state |> schedule_refresh() |> refresh_next()}
+  end
+
+  def handle_info({:timeout, _timer, :refresh}, state), do: {:noreply, state}
+
   def handle_info({:DOWN, monitor, :process, _pid, _reason} = info, state) do
-    case Enum.find(state.lookups, fn {_ref, entry} -> entry.monitor == monitor end) do
+    case Enum.find(state.lookups, &match?({_ref, %{owner: {:caller, _from, ^monitor}}}, &1)) do
       {ref, _entry} -> {:noreply, drop_lookup(state, ref)}
       nil -> handle_transport_message(info, state)
     end
@@ -434,16 +449,43 @@ defmodule Kadex.Node do
     match?(%{^request_id => %{timed_out?: false}}, state.requests)
   end
 
+  defp start_lookup(state, target, owner, timeout) do
+    ref = make_ref()
+    closest = closest_fresh_first(state, target)
+
+    entry = %{
+      lookup: Lookup.new(state.id, target, closest, k: state.k, alpha: state.alpha),
+      owner: owner,
+      deadline_timer: Process.send_after(self(), {:lookup_deadline, ref}, timeout),
+      request_ids: [],
+      queries: 0
+    }
+
+    state =
+      if target == state.id,
+        do: state,
+        else: put_in(state.last_lookup[ID.bucket_index(state.id, target)], now())
+
+    state |> put_lookup(ref, entry) |> advance(ref)
+  end
+
   defp finish(state, ref) do
     entry = Map.fetch!(state.lookups, ref)
-    GenServer.reply(entry.from, Lookup.result(entry.lookup))
+
+    with {:caller, from, _monitor} <- entry.owner,
+         do: GenServer.reply(from, Lookup.result(entry.lookup))
+
     drop_lookup(state, ref)
   end
 
+  # Ending a lookup cancels its request timers without counting failures.
+  # The end of a refresh starts the next.
   defp drop_lookup(state, ref) do
     {entry, lookups} = Map.pop!(state.lookups, ref)
     Process.cancel_timer(entry.deadline_timer)
-    Process.demonitor(entry.monitor, [:flush])
+
+    with {:caller, _from, monitor} <- entry.owner,
+         do: Process.demonitor(monitor, [:flush])
 
     requests =
       Enum.reduce(entry.request_ids, state.requests, fn request_id, requests ->
@@ -457,7 +499,8 @@ defmodule Kadex.Node do
         end
       end)
 
-    %{state | lookups: lookups, requests: requests}
+    state = %{state | lookups: lookups, requests: requests}
+    if entry.owner == :refresh, do: refresh_next(state), else: state
   end
 
   defp put_lookup(state, ref, entry), do: %{state | lookups: Map.put(state.lookups, ref, entry)}
@@ -561,6 +604,56 @@ defmodule Kadex.Node do
         else: state
 
     heard_from(state, claimant.id, claimant.endpoint)
+  end
+
+  # The buckets in `range` that no lookup has stamped within `interval`,
+  # farthest first.
+  @spec due(%{non_neg_integer() => integer()}, integer(), pos_integer(), Range.t()) ::
+          [non_neg_integer()]
+  def due(last_lookup, now, interval, range) do
+    for index <- range, now - Map.fetch!(last_lookup, index) >= interval, do: index
+  end
+
+  # The buckets from the farthest to the one holding the closest contact.
+  # Closer buckets are empty, and an empty table refreshes nothing.
+  defp refresh_range(state) do
+    case RoutingTable.closest_to(state.table, state.id, 1) do
+      [closest] -> 0..ID.bucket_index(state.id, closest.id)
+      [] -> 0..-1//1
+    end
+  end
+
+  # Buckets no lookup has stamped count from a random time within one
+  # interval before the start, so they don't all come due at once.
+  defp stamp_start(%{refresh_interval: :infinity} = state), do: state
+
+  defp stamp_start(state) do
+    start = now()
+
+    last_lookup =
+      Map.new(0..(@buckets - 1), &{&1, start - :rand.uniform(state.refresh_interval) + 1})
+
+    %{state | last_lookup: last_lookup}
+  end
+
+  defp schedule_refresh(%{refresh_interval: :infinity} = state), do: state
+
+  defp schedule_refresh(state) do
+    timer = :erlang.start_timer(max(div(state.refresh_interval, 4), 1), self(), :refresh)
+    %{state | refresh_timer: timer}
+  end
+
+  # Refreshes the farthest due bucket, unless a refresh is running.
+  defp refresh_next(state) do
+    with false <- Enum.any?(state.lookups, &match?({_ref, %{owner: :refresh}}, &1)),
+         [index | _later] <-
+           due(state.last_lookup, now(), state.refresh_interval, refresh_range(state)) do
+      target = ID.random_in_bucket(state.id, index)
+      timeout = min(max(@default_lookup_timeout, 2 * state.request_timeout), @max_timeout)
+      start_lookup(state, target, :refresh, timeout)
+    else
+      _running_or_none_due -> state
+    end
   end
 
   # Pings the head of a full bucket, unless the bucket is already being
