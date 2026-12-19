@@ -65,6 +65,26 @@ Kadex.RoutingTable.closest_to(table, id)
 # => [other]
 ```
 
+### Node lookup
+
+`Kadex.Lookup` finds the `k` nodes closest to a target, asking at most
+`alpha` nodes at a time. It is a pure state machine: it says whom to ask
+next and when the answer is complete, and its caller sends the messages and
+keeps the timers:
+
+```elixir
+target = Kadex.ID.new()
+seeds = Kadex.RoutingTable.closest_to(table, target)
+lookup = Kadex.Lookup.new(id, target, seeds, k: table.k)
+{contacts, lookup} = Kadex.Lookup.next_contacts(lookup)
+# Send FIND_NODE to each contact. When one replies:
+lookup = Kadex.Lookup.put_reply(lookup, contact, returned_contacts)
+# When one times out instead:
+lookup = Kadex.Lookup.put_failure(lookup, contact)
+# Ask again until Kadex.Lookup.done?(lookup), then:
+Kadex.Lookup.result(lookup)
+```
+
 ## Development
 
 Install [mise](https://mise.jdx.dev/). Tool versions are defined in [mise.toml](mise.toml).

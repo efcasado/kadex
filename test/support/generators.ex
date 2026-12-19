@@ -4,6 +4,8 @@ defmodule Kadex.Generators do
   import ExUnitProperties, only: [gen: 2]
   import StreamData
 
+  alias Kadex.SimulatedNetwork
+
   def id, do: binary(length: 20)
 
   def related_id(origin), do: bind(shared_bits(), &id_sharing_prefix(origin, &1))
@@ -58,4 +60,29 @@ defmodule Kadex.Generators do
   end
 
   defp non_bitstring, do: filter(term(), &(not is_bitstring(&1)))
+
+  # Small buckets make lookups take several hops even in small networks. The
+  # node count ignores the generation size, so large networks appear from the
+  # first run.
+  def simulated_network do
+    gen all k <- integer(2..8),
+            ids <- scale(uniq_list_of(id(), min_length: 20, max_length: 150), fn _ -> 150 end),
+            seed <- integer() do
+      SimulatedNetwork.new(ids, k, seed)
+    end
+  end
+
+  # Each step names the query it acts on by position, so a shrunk schedule
+  # still acts on whatever is in flight. Like the node count, the length
+  # ignores the generation size, so whole lookups follow the schedule.
+  def lookup_steps(kinds) do
+    kinds
+    |> Enum.map(&lookup_step/1)
+    |> one_of()
+    |> list_of(max_length: 400)
+    |> scale(fn _ -> 400 end)
+  end
+
+  defp lookup_step(:ask), do: constant(:ask)
+  defp lookup_step(kind), do: tuple({constant(kind), non_negative_integer()})
 end
