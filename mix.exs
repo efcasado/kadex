@@ -60,7 +60,12 @@ defmodule Kadex.MixProject do
           Kadex.RoutingTable,
           Kadex.Lookup
         ],
-        Transports: [Kadex.Transport, Kadex.Transport.LocalProcess, Kadex.Message],
+        Transports: [
+          Kadex.Transport,
+          Kadex.Transport.LocalProcess,
+          Kadex.Transport.UDP,
+          Kadex.Message
+        ],
         Storage: [Kadex.Store, Kadex.Store.Map]
       ]
     ]

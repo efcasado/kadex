@@ -101,8 +101,8 @@ defmodule Kadex do
 
   A restarted node starts with an empty routing table and an empty store, so
   it must join again. It also gets a new random identifier unless `:id` is
-  set, and a `Kadex.Transport.LocalProcess` node gets a new endpoint, its new
-  PID.
+  set. A `Kadex.Transport.LocalProcess` node gets a new PID, and a
+  `Kadex.Transport.UDP` node a new ephemeral port unless `:port` is set.
   """
   @spec child_spec(keyword()) :: Supervisor.child_spec()
   def child_spec(opts) do

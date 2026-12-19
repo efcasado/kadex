@@ -43,7 +43,8 @@ key = :crypto.hash(:sha, "users/42/avatar")
 ```
 
 The bootstrap endpoint is transport-specific. `Kadex.Transport.LocalProcess`
-uses PIDs to connect nodes in the same VM and is currently the only transport.
+uses PIDs to connect nodes in the same VM, and `Kadex.Transport.UDP` uses
+`{ip_address, port}` endpoints to connect nodes over IPv4 or IPv6.
 A restarted node starts with an empty routing table and must join again.
 [A value's life](guides/how-kadex-works.md#values) explains how puts, gets
 and deletes travel, and what a delete can and cannot reach.
@@ -77,6 +78,25 @@ contacts = Kadex.find_node(requester, target)
 
 Every node joins through a random peer, and the final lookup returns the
 closest contacts found for an arbitrary identifier.
+
+### Over UDP
+
+`Kadex.Transport.UDP` binds to loopback and an ephemeral port by default.
+Bind to an address your peers can reach when running across machines:
+
+```elixir
+{:ok, node} =
+  Kadex.start_link(
+    transport: Kadex.Transport.UDP,
+    transport_opts: [host: {192, 168, 1, 10}, port: 4040]
+  )
+
+Kadex.contact(node).endpoint
+# => {{192, 168, 1, 10}, 4040}
+```
+
+See `Kadex.Transport.UDP` for the wire format. Malformed datagrams are
+ignored.
 
 ## How it works
 
