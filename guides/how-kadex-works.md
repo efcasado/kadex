@@ -1,0 +1,297 @@
+# How Kadex works
+
+A Kademlia network has no directory. Each node knows only a few hundred of
+its peers, yet any node can find the nodes closest to any identifier in a
+handful of hops, and the network keeps working while nodes come and go.
+
+Kadex is an Elixir implementation of
+[Kademlia](https://pdos.csail.mit.edu/~petar/papers/maymounkov-kademlia-lncs.pdf),
+the protocol Petar Maymounkov and David Mazières described in 2002. This
+guide follows one node through its life: how it measures distance, whom it
+remembers, how it finds other nodes, and how it decides whom to forget.
+Kadex stays close to the paper, and the few places where it doesn't are
+pointed out along the way, each with its reason.
+
+## Distance
+
+Every node has a 160-bit identifier, a `Kadex.ID`, random unless you give it
+one. Kademlia measures the distance between two identifiers by XOR-ing them
+and reading the result as an integer:
+
+```elixir
+iex> a = <<0::152, 0b101::8>>
+iex> b = <<0::152, 0b011::8>>
+iex> Kadex.ID.distance(a, b)
+6
+```
+
+XOR has a property that makes it a good distance for a network: for any
+identifier and any distance, exactly one identifier lies at that distance.
+So two lookups for the same target, started anywhere, are drawn toward the
+same nodes and travel the last steps along the same paths (§2.1).
+
+## The routing table
+
+A node can't know every peer, so it keeps the ones it knows in buckets,
+sorted by how many leading bits their identifier shares with its own. Half
+of all identifiers share no leading bit with it: they go in bucket 0. A
+quarter share exactly one: bucket 1. Each bucket covers half the space of
+the one before, down to bucket 159, which covers a single identifier.
+
+```mermaid
+flowchart TD
+    root(("all identifiers")) -- "1…" --> b0["bucket 0<br>half of the space"]
+    root -- "0…" --> s1((" "))
+    s1 -- "00…" --> b1["bucket 1<br>a quarter"]
+    s1 -- "01…" --> s2((" "))
+    s2 -- "010…" --> b2["bucket 2<br>an eighth"]
+    s2 -- "011…" --> rest["buckets 3 to 159,<br>closer and closer to 0110…"]
+```
+
+*The buckets of a node whose identifier starts with `0110`.*
+
+`Kadex.ID.bucket_index/2` gives the bucket an identifier falls in. The paper
+counts buckets the other way, by distance, so its bucket `i` is Kadex's
+bucket `159 - i`.
+
+Each bucket, a **k-bucket** in the paper, holds up to `k` contacts, 20
+unless you set the `:k` option of `Kadex.start_link/1`. A **contact**, a
+`Kadex.Contact`, pairs an identifier with the endpoint its transport uses to
+reach it. The result, a `Kadex.RoutingTable`, knows most of the node's close
+neighbors and only a sample of the far ones. That is enough: whatever the
+target, the node usually knows a peer whose identifier shares at least one
+more leading bit with the target than its own does, and that peer knows one
+that shares more still.
+
+The table learns only from peers the node hears from directly: a peer that
+sends it a request, or answers one of its own. Contacts listed in someone
+else's reply don't enter the table; the node hasn't spoken to them yet.
+
+Within a bucket, contacts are kept from least to most recently seen, and the
+table favors contacts it has known for a long time. The paper's measurements
+of Gnutella showed that a node that has been up for a long time is likely to
+stay up, and a table that keeps old contacts can't be flushed by an attacker
+who floods the network with new nodes (§2.2). So a newcomer to a full bucket
+doesn't simply take a slot. [When a bucket is full](#when-a-bucket-is-full)
+explains what it does instead.
+
+> #### A flat table {: .info}
+>
+> The paper grows the table as a tree of buckets that split as they fill,
+> and lets the part around the node's own identifier split further, so the
+> node knows every peer in its closest neighborhood (§2.4). Kadex keeps a
+> flat array of 160 buckets, which is simpler to read and to test. It
+> behaves like a tree that only ever splits the bucket covering the node's
+> own identifier, as in BitTorrent's DHT. The cost is in the closest bucket
+> that more than `k` nodes fall in: the table keeps `k` of them by age
+> rather than by closeness, so the node can miss a few of its own nearest
+> neighbors. Lookups still find them through other nodes.
+
+## Messages
+
+Nodes speak four messages, defined in `Kadex.Message`: `PING` and its answer
+`PONG`, and `FIND_NODE` and its answer `NODES`, which lists up to `k`
+contacts the answering node knows closest to the target.
+
+```mermaid
+sequenceDiagram
+    participant A as Node A
+    participant B as Node B
+    A->>B: FIND_NODE target, request ID r
+    Note over B: B adds A to its table
+    B->>A: NODES up to k contacts closest to target, request ID r
+    Note over A: A adds B to its table. The listed<br>contacts feed the search, not the table.
+```
+
+Every request carries a random request ID, and its reply echoes it. A node
+takes a reply only while its request ID is pending and only from the
+endpoint the request went to, so forging one means guessing an ID that is in
+flight. A `NODES` reply must also come from the identifier the node asked,
+so one peer can't answer for another. Anything else, a malformed message or
+a reply nobody asked for, is dropped. The paper uses 160-bit request IDs;
+Kadex uses 64 bits, plenty for an ID that lives no longer than one lookup or
+probe.
+
+How messages travel is up to a `Kadex.Transport`, which also tells the node
+each message's sender endpoint, so the endpoint never comes from the message
+itself. `Kadex.Transport.LocalProcess` connects nodes running in one VM.
+
+## Finding nodes
+
+To find the `k` nodes closest to a target, `Kadex.find_node/3` seeds a
+`Kadex.Lookup` with the closest contacts the node knows and asks them. Each
+answer points to contacts closer to the target, which it asks in turn, until
+no one can point any closer (§2.3).
+
+```mermaid
+flowchart TD
+    seed["Seed with the closest contacts it knows"] --> ask["Ask the closest contacts not yet asked"]
+    ask --> learn["Learn closer contacts from their replies"]
+    learn --> check{"Done?"}
+    check -- no --> ask
+    check -- yes --> done["Return the k closest, nearest first"]
+```
+
+The node keeps `α` queries in flight, 3 unless you set `:alpha`, so one slow
+peer doesn't stall the search. A query that times out frees its slot for the
+next contact, but its reply still counts if it arrives later. The lookup is
+done once the `k` closest contacts it knows of, leaving out those that
+failed, have all replied. That is the paper's stopping rule. Kadex adds two
+safety nets: a lookup sends at most `10 * k` queries, and at its deadline it
+answers with the best it has found.
+
+`Kadex.Lookup` itself sends nothing and keeps no timers. It is a pure state
+machine: given replies and timeouts, it decides whom to ask next and when
+the answer is complete. The node process does the rest. It sends the
+queries, times them, and feeds the results back in. That split lets the
+lookup's logic be tested on its own, with property tests that run it over
+simulated networks.
+
+## Joining and staying current
+
+A new node knows nobody. `Kadex.join/3` gives it one endpoint to start from,
+and follows the paper (§2.3):
+
+1. Ping the bootstrap endpoint, which puts its node in the table.
+2. Look up the node's own identifier. This fills the buckets near it and
+   introduces the node to its future neighbors.
+3. Look up a random identifier in every bucket farther away than its closest
+   neighbor. This fills the far buckets and makes the node known across the
+   network: about `log2(n)` lookups in a network of `n` nodes.
+
+From then on, lookups keep the table up to date as a side effect: each one
+marks the bucket its target falls in as used. A bucket no lookup has used
+for `:refresh_interval`, an hour by default as in the paper, is refreshed
+with a lookup of a random identifier in it. Kadex checks for such buckets
+every quarter of the interval and refreshes them one at a time, farthest
+first, so refreshing never floods the network. It skips the buckets closer
+than its closest neighbor, which are empty. And each bucket's clock starts
+at a random moment, so a fleet of nodes started together doesn't refresh in
+step.
+
+## When a bucket is full
+
+The paper's first answer to a full bucket is simple (§2.2). Ping the contact
+the bucket has heard from least recently. If it answers, it keeps its slot
+and the newcomer is dropped; if not, the newcomer takes its place. Later, in
+describing its own implementation, the paper refines this (§4.1). A ping per
+newcomer costs too much traffic, and over UDP a single lost packet would be
+enough to evict a live contact. Kadex follows that refined version:
+
+- **Newcomers wait.** A newcomer to a full bucket waits in the bucket's
+  **replacement cache**, the most recently seen first in line.
+- **Contacts go stale after 5 failures.** A contact that fails
+  `:stale_after` requests in a row, 5 by default as in the paper, is
+  **stale**. A contact that isn't is **fresh**. A stale contact gives its slot
+  to the first replacement waiting, or to a newcomer at once.
+- **Stale contacts are flagged, not removed.** With no replacement waiting,
+  a stale contact keeps its slot. A node whose own network drops for a
+  while doesn't wake up to an empty table.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Fresh: enters a bucket
+    Fresh --> Stale: fails stale_after requests in a row
+    Stale --> Fresh: answers a lookup or probe
+    Stale --> [*]: a newcomer takes the slot
+```
+
+A request fails when it times out, and a lookup query also fails at once
+when it can't be delivered. Two counting rules, which the paper leaves open,
+keep the count honest. Requests that time out together count as one failure,
+so a single network hiccup doesn't use up five. And only a reply to one of
+the node's lookups or probes resets the count: a peer that sends requests of
+its own proves it can talk, not that it answers. A reply to `Kadex.ping/3`
+doesn't reset it either, since that call asks an endpoint, not a contact.
+
+> #### Stale contacts step back {: .info}
+>
+> The paper stops sending requests to an unresponsive contact for an
+> exponentially growing time. Kadex has no backoff timers. Instead, when it
+> seeds a lookup or answers `FIND_NODE`, it picks the `k` closest fresh
+> contacts and falls back on stale ones only when it doesn't know `k` fresh
+> ones. Dead contacts therefore stay out of lookups and out of the answers
+> it gives its peers, though a stale contact can still be asked when
+> another peer lists it.
+
+How much do these rules help? Under 20% packet loss a ping fails 36% of the
+time (1 − 0.8², losing either the ping or the pong), so the paper's first
+rule would evict a live contact on more than a third of its checks. A model
+of Kadex's table ([#23](https://github.com/efcasado/kadex/pull/23)), which
+overstates evictions on purpose, puts the chance at about 2.5%.
+
+## Probes
+
+A dead contact can only be replaced once something notices it has stopped
+answering. Lookups notice the contacts they ask, but a newcomer could wait a
+long time behind a contact no lookup happens to ask. That's what probes are
+for. To **probe** a contact, the node pings it until it replies, turns
+stale, or leaves the table, and never runs two probes for one identifier at
+once.
+
+The node probes for three reasons. The first is a **liveness check**: when a
+newcomer waits for a full bucket, the node probes the contact the bucket has
+heard from least recently.
+
+```mermaid
+sequenceDiagram
+    participant N as Newcomer
+    participant A as Node
+    participant H as Least recently seen contact
+    N->>A: a message
+    Note over A: The bucket is full, so the<br>newcomer waits in the replacement cache
+    loop until the contact replies, turns stale or leaves
+        A->>H: PING
+    end
+    alt it replies
+        H->>A: PONG
+        Note over A: It keeps its slot
+    else it turns stale
+        Note over A: The first waiting replacement<br>takes the slot
+    end
+```
+
+The paper waits to probe a contact until the node has something useful to
+send it. Kadex probes when a newcomer is waiting, because that's when a slot
+is at stake, and keeps it cheap with two limits. A contact that has replied
+within `:check_after`, 15 minutes by default, the time BitTorrent's DHT
+considers a node good for, is left alone. And no check starts while a
+contact in the bucket is already being probed. Without these limits, a peer
+could invent identifiers to trigger checks at will and wear down a live
+contact of its choosing.
+
+The second is a **recheck**. Stale contacts step back from lookups, so the
+node might never hear again from one that has recovered. When a stale
+contact sends the node a request, the node probes it, and a reply makes it
+fresh again.
+
+The third is a **claim**, which the next section explains.
+
+## When an identifier moves
+
+Nodes change addresses. When a message arrives from an endpoint the table
+doesn't have, claiming an identifier the table already knows, the node must
+decide whether to believe it.
+
+While the known contact is fresh, it doesn't. It answers the message but
+leaves the contact as it is. Otherwise any peer could redirect a contact by
+sending a single packet, which is how routing-table poisoning, and the
+eclipse attacks built on it, begin.
+
+Once the known contact is stale, the claim makes the node probe the old
+endpoint. This is the paper's rule for a full bucket applied to a single
+identifier: the old contact keeps its place if it answers. The first
+claimant waits on the probe, and takes the identifier over only if a ping of
+that probe fails or the old contact leaves the table; if the old contact
+answers, the claim is dropped. A lookup query that times out doesn't settle
+a claim, so a live old endpoint always gets a full request timeout to answer
+a probe's ping. A claimant can take an identifier over only once its old
+endpoint has stopped answering.
+
+## Where to go from here
+
+The pure modules are the easiest way into the code: `Kadex.ID`,
+`Kadex.RoutingTable` and `Kadex.Lookup`, each tested on its own, with
+property tests. The node process in
+[`lib/kadex/node.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/node.ex)
+ties them to a transport and timers, and `Kadex` is its public API.

@@ -40,7 +40,7 @@ defmodule Kadex.MixProject do
 
   defp package do
     [
-      files: ~w(lib .formatter.exs mix.exs README.md CONTRIBUTING.md LICENSE),
+      files: ~w(lib guides .formatter.exs mix.exs README.md CONTRIBUTING.md LICENSE),
       licenses: ["MIT"],
       links: %{
         "GitHub" => "https://github.com/efcasado/kadex"
@@ -51,7 +51,8 @@ defmodule Kadex.MixProject do
   defp docs do
     [
       main: "Kadex",
-      extras: ["README.md", "CONTRIBUTING.md"],
+      extras: ["README.md", "guides/how-kadex-works.md", "CONTRIBUTING.md"],
+      before_closing_body_tag: &before_closing_body_tag/1,
       groups_for_modules: [
         "Building blocks": [
           Kadex.ID,
@@ -63,4 +64,41 @@ defmodule Kadex.MixProject do
       ]
     ]
   end
+
+  defp before_closing_body_tag(:html) do
+    """
+    <script defer src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+    <script>
+      let mermaidInitialized = false;
+
+      window.addEventListener("exdoc:loaded", () => {
+        if (!window.mermaid) return;
+
+        if (!mermaidInitialized) {
+          mermaid.initialize({
+            startOnLoad: false,
+            theme: document.body.className.includes("dark") ? "dark" : "neutral",
+            sequence: {mirrorActors: false}
+          });
+          mermaidInitialized = true;
+        }
+
+        let id = 0;
+        for (const codeEl of document.querySelectorAll("pre code.mermaid")) {
+          const preEl = codeEl.parentElement;
+          const graphEl = document.createElement("div");
+          graphEl.className = "mermaid-graph";
+          mermaid.render("mermaid-graph-" + id++, codeEl.textContent).then(({svg, bindFunctions}) => {
+            graphEl.innerHTML = svg;
+            bindFunctions?.(graphEl);
+            preEl.insertAdjacentElement("afterend", graphEl);
+            preEl.remove();
+          }).catch(() => {});
+        }
+      });
+    </script>
+    """
+  end
+
+  defp before_closing_body_tag(_format), do: ""
 end

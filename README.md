@@ -69,6 +69,12 @@ contacts = Kadex.find_node(requester, target)
 Every node joins through a random peer, and the final lookup returns the
 closest contacts found for an arbitrary identifier.
 
+## How it works
+
+[How Kadex works](guides/how-kadex-works.md) follows a node through its life,
+from measuring distance to finding nodes and keeping its routing table
+healthy, and explains where Kadex departs from the Kademlia paper.
+
 ## Development
 
 Install [mise](https://mise.jdx.dev/). Tool versions are defined in [mise.toml](mise.toml).
