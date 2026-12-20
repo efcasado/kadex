@@ -1,0 +1,73 @@
+defmodule Kadex.Telemetry do
+  @moduledoc """
+  The [`:telemetry`](https://hexdocs.pm/telemetry) events a node emits.
+
+  Every event is emitted by `Kadex.Node`, in the node's own process, after
+  the change it describes. Its measurements always include
+  `:monotonic_time` and its metadata always includes `:node_id`, the
+  identifier of the node that emitted it. Durations are in native time
+  units; convert them with `System.convert_time_unit/3`.
+
+  Handlers run in the node, so a slow handler slows the node and one that
+  raises is detached by `:telemetry`. Forward events to another process for
+  heavy work.
+
+  ## Messages
+
+    * `[:kadex, :message, :sent]` - the node handed a request or a reply to
+      its transport.
+      * Metadata: `:endpoint`, `:type`, `:request_id`, `:message` and
+        `:result`, the transport's `:ok` or `{:error, reason}`.
+
+    * `[:kadex, :message, :received]` - the transport decoded a message from
+      a peer. Malformed messages are reported too, and dropped afterwards.
+      * Metadata: `:endpoint`, `:type`, `:request_id` and `:message`.
+        `:type` and `:request_id` are `nil` when the message is not a tagged
+        tuple.
+
+  `:type` is the message's tag, such as `:find_node` or `:nodes`, and
+  `:message` is the message itself, as described in `Kadex.Message`.
+
+  ## Requests
+
+    * `[:kadex, :request, :timeout]` - a request got no answer within the
+      node's `:request_timeout`.
+      * Measurements: `:duration`, from the request being sent.
+      * Metadata: `:contact` (`nil` for a ping to a bare endpoint), `:type`
+        and `:request_id`.
+
+  ## Routing table
+
+    * `[:kadex, :routing_table, :changed]` - a contact entered, left or
+      moved within the table, or its health changed. One event per contact.
+      * Metadata: `:contact`, `:bucket` (its index), `:failures` (its
+        failed requests in a row) and `:change`, one of:
+        * `:added` - it took a bucket slot.
+        * `:waiting` - it entered the bucket's replacement cache.
+        * `:promoted` - it moved from the cache into a freed slot.
+        * `:removed` - it left its bucket.
+        * `:dropped` - it left the replacement cache.
+        * `:failed` - a failed request to it was counted.
+        * `:stale` - it reached `:stale_after` failures. It keeps its slot
+          until a newcomer needs it.
+        * `:recovered` - a contact with failures answered again.
+
+  `Kadex.routing_table/1` reads the whole table once, for a subscriber that
+  starts late.
+
+  ## Lookups
+
+    * `[:kadex, :lookup, :start]` - an iterative lookup started.
+      * Measurements: `:system_time`.
+      * Metadata: `:ref`, `:kind`, `:reason` and `:target`.
+
+    * `[:kadex, :lookup, :stop]` - it ended with a result or at its deadline.
+      * Measurements: `:duration` and `:queries`, the requests it sent.
+      * Metadata: `:ref`, `:kind`, `:reason`, `:target` and `:result`.
+
+  `:ref` ties a start to its stop. `:kind` is `:find_node`, `:find_value`,
+  `:put` or `:delete`, and `:reason` is `:caller`, including the lookups of
+  `Kadex.join/3`, or `:refresh` for a bucket refresh. `:result` is what the
+  caller gets back, or `{:error, :cancelled}` when the caller exited first.
+  """
+end
