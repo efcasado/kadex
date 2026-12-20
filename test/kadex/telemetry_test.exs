@@ -13,25 +13,26 @@ defmodule Kadex.TelemetryTest do
   ]
 
   # Other test modules run at the same time, so each test gets identifiers
-  # of its own: the second and third share bucket 0 of the first.
+  # of its own. All peers share bucket 0 of the first node.
   setup context do
     test = self()
     handler = "#{inspect(__MODULE__)}.#{context.test}"
-    <<rest::158, _bits::2>> = :crypto.strong_rand_bytes(20)
-    ids = [<<0::2, rest::158>>, <<2::2, rest::158>>, <<3::2, rest::158>>]
+    <<rest::157, _bits::3>> = :crypto.strong_rand_bytes(20)
+    ids = for prefix <- [0, 4, 5, 6], do: <<prefix::3, rest::157>>
 
-    :telemetry.attach_many(
-      handler,
-      @events,
-      fn event, measurements, metadata, ids ->
-        if metadata.node_id in ids, do: send(test, {event, measurements, metadata})
-      end,
-      ids
-    )
+    :ok =
+      :telemetry.attach_many(
+        handler,
+        @events,
+        fn event, measurements, metadata, ids ->
+          if metadata.node_id in ids, do: send(test, {event, measurements, metadata})
+        end,
+        ids
+      )
 
     on_exit(fn -> :telemetry.detach(handler) end)
-    [first, second, third] = ids
-    %{first: first, second: second, third: third}
+    [first, second, third, fourth] = ids
+    %{first: first, second: second, third: third, fourth: fourth}
   end
 
   defp start_node(id, opts \\ []) do
@@ -60,8 +61,8 @@ defmodule Kadex.TelemetryTest do
     assert_received {[:kadex, :lookup, :start], %{system_time: _},
                      %{node_id: ^second_id, ref: ref, kind: :find_node, reason: :caller}}
 
-    assert_received {[:kadex, :lookup, :stop], %{duration: _, queries: queries},
-                     %{ref: ^ref, kind: :find_node, result: [^first_contact]}}
+    assert_receive {[:kadex, :lookup, :stop], %{duration: _, queries: queries},
+                    %{ref: ^ref, kind: :find_node, result: [^first_contact]}}
 
     assert queries > 0
 
@@ -106,8 +107,52 @@ defmodule Kadex.TelemetryTest do
                     %{contact: ^second_contact, change: :removed}},
                    1_000
 
+    assert_receive {[:kadex, :routing_table, :changed], _measurements,
+                    %{contact: ^third_contact, change: :promoted}}
+  end
+
+  test "a full replacement cache drops the oldest waiting contact", %{first: id} = ids do
+    first = start_node(id, k: 1)
+
+    [held, oldest, newest] =
+      for peer <- [ids.second, ids.third, ids.fourth] do
+        contact = Kadex.contact(start_node(peer))
+        assert {:ok, ^contact} = Kadex.ping(first, contact.endpoint)
+        contact
+      end
+
+    assert [{0, [^held], [^newest]}] = RoutingTable.buckets(Kadex.routing_table(first))
+
     assert_received {[:kadex, :routing_table, :changed], _measurements,
-                     %{contact: ^third_contact, change: :promoted}}
+                     %{node_id: ^id, bucket: 0, contact: ^oldest, change: :dropped, failures: 0}}
+  end
+
+  test "a contact can fail and recover before it goes stale", %{first: id} = ids do
+    first = start_node(id, stale_after: 2)
+    second = start_node(ids.second)
+    contact = Kadex.contact(second)
+    assert {:ok, ^contact} = Kadex.ping(first, contact.endpoint)
+
+    :sys.suspend(second)
+
+    try do
+      assert Kadex.find_node(first, id) == []
+    after
+      :sys.resume(second)
+    end
+
+    assert_received {[:kadex, :routing_table, :changed], _measurements,
+                     %{node_id: ^id, contact: ^contact, change: :failed, failures: 1}}
+
+    table = Kadex.routing_table(first)
+    assert RoutingTable.failures(table, contact) == 1
+    refute RoutingTable.stale?(table, contact)
+
+    assert Kadex.find_node(first, id) == [contact]
+    assert RoutingTable.failures(Kadex.routing_table(first), contact) == 0
+
+    assert_received {[:kadex, :routing_table, :changed], _measurements,
+                     %{node_id: ^id, contact: ^contact, change: :recovered, failures: 0}}
   end
 
   test "a write is a lookup of its own kind", ids do
