@@ -1,7 +1,7 @@
 defmodule Kadex.NodeTest do
   use ExUnit.Case, async: true
 
-  alias Kadex.{Contact, ID, Node, RoutingTable}
+  alias Kadex.{Contact, ID, Node, RoutingTable, Store}
   alias Kadex.Transport.LocalProcess
 
   # The test plays every peer. The test process is one peer: the node's
@@ -31,6 +31,26 @@ defmodule Kadex.NodeTest do
         do: LocalProcess.deliver(state, endpoint, message),
         else: {:error, :closed}
     end
+  end
+
+  defmodule FailingStore do
+    @moduledoc false
+    @behaviour Kadex.Store
+
+    @impl true
+    def init(_opts), do: {:error, :no_space}
+
+    @impl true
+    def get(_state, _key), do: :error
+
+    @impl true
+    def put(state, _key, _entry), do: state
+
+    @impl true
+    def delete(state, _key), do: state
+
+    @impl true
+    def fold(_state, acc, _fun), do: acc
   end
 
   # The node's own identifier is the target of most lookups, so id(n) is at
@@ -98,6 +118,384 @@ defmodule Kadex.NodeTest do
 
       assert table(node) == table
       refute_received {LocalProcess, ^node, _message}
+    end
+  end
+
+  describe "answering STORE and DELETE" do
+    test "stores a value and answers accepted, upserting the writer", %{
+      node: node,
+      node_id: node_id
+    } do
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
+
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      assert Store.get(store(node), id(10), now()) == {:ok, "value"}
+      assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
+    end
+
+    test "answers exists when the key holds another value", %{node: node, node_id: node_id} do
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "first"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "second"})
+      assert_node_sent(node, {:exists, @request_id, ^node_id})
+      assert Store.get(store(node), id(10), now()) == {:ok, "first"}
+    end
+
+    test "answers deleted under a tombstone", %{node: node, node_id: node_id} do
+      send_as(self(), node, {:delete, @request_id, id(1), id(10), 60_000})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
+      assert_node_sent(node, {:deleted, @request_id, ^node_id})
+      assert Store.get(store(node), id(10), now()) == :deleted
+    end
+
+    test "refuses a value over max_value_size", %{node_id: node_id} do
+      node = start_node(max_value_size: 10)
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "too long value"})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      assert store(node).size == 0
+    end
+
+    test "refuses an oversized value even for a held key", %{node_id: node_id} do
+      node = start_node(max_value_size: 10)
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "short"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "too long value"})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      assert Store.get(store(node), id(10), now()) == {:ok, "short"}
+    end
+
+    test "upserts the writer even when the write is refused", %{node_id: node_id} do
+      node = start_node(max_value_size: 10)
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "too long value"})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
+    end
+
+    test "refuses a new key when the store is full and nothing can make room", %{
+      node_id: node_id
+    } do
+      node = start_node(max_values: 1)
+
+      send_as(self(), node, {:store, @request_id, id(1), id(1), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:store, @request_id, id(1), id(2), 60_000, "value"})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      assert Store.get(store(node), id(1), now()) == {:ok, "value"}
+      assert Store.get(store(node), id(2), now()) == :error
+    end
+
+    test "evicts the farthest value for a nearer key when full", %{node_id: node_id} do
+      node = start_node(max_values: 1)
+
+      send_as(self(), node, {:store, @request_id, id(1), id(5), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:store, @request_id, id(1), id(3), 60_000, "nearer"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      assert Store.get(store(node), id(5), now()) == :error
+      assert Store.get(store(node), id(3), now()) == {:ok, "nearer"}
+      assert store(node).size == 1
+    end
+
+    test "writes a tombstone and answers accepted", %{node: node, node_id: node_id} do
+      send_as(self(), node, {:delete, @request_id, id(1), id(10), 60_000})
+
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      assert Store.get(store(node), id(10), now()) == :deleted
+      assert {:tombstone, _expires_at} = entry(node, id(10))
+    end
+
+    test "refuses deletes when accept_deletes is off", %{node_id: node_id} do
+      node = start_node(accept_deletes: false)
+
+      send_as(self(), node, {:delete, @request_id, id(1), id(10), 60_000})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      assert store(node).size == 0
+    end
+
+    test "refuses a delete for a new key when full, but tombstones a held key", %{
+      node_id: node_id
+    } do
+      node = start_node(max_values: 1)
+
+      send_as(self(), node, {:store, @request_id, id(1), id(1), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:delete, @request_id, id(1), id(2), 60_000})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+
+      send_as(self(), node, {:delete, @request_id, id(1), id(1), 60_000})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      assert Store.get(store(node), id(1), now()) == :deleted
+      assert store(node).size == 1
+    end
+
+    test "evicts a value for a nearer delete when full", %{node_id: node_id} do
+      node = start_node(max_values: 1)
+
+      send_as(self(), node, {:store, @request_id, id(1), id(5), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:delete, @request_id, id(1), id(3), 60_000})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      assert Store.get(store(node), id(5), now()) == :error
+      assert Store.get(store(node), id(3), now()) == :deleted
+    end
+
+    test "refuses an unheld key when k fresh contacts are closer than the node", %{
+      node: node,
+      node_id: node_id
+    } do
+      meet(node, self(), id(1))
+      meet(node, self(), id(2))
+
+      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      assert store(node).size == 0
+    end
+
+    test "takes a write when fewer than k fresh contacts are closer", %{
+      node: node,
+      node_id: node_id
+    } do
+      meet(node, self(), id(1))
+
+      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      assert Store.get(store(node), id(3), now()) == {:ok, "value"}
+    end
+
+    test "counts only fresh contacts for the responsibility check", %{node_id: node_id} do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      meet(node, self(), id(1))
+      make_stale(node, id(1))
+      meet(node, self(), id(2))
+
+      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+    end
+
+    test "skips the responsibility check for held keys", %{node: node, node_id: node_id} do
+      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      meet(node, self(), id(1))
+      meet(node, self(), id(2))
+
+      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "other"})
+      assert_node_sent(node, {:exists, @request_id, ^node_id})
+
+      send_as(self(), node, {:delete, @request_id, id(9), id(3), 60_000})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      assert Store.get(store(node), id(3), now()) == :deleted
+
+      send_as(self(), node, {:store, @request_id, id(9), id(7), 60_000, "value"})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+    end
+
+    test "pings a stale writer back when it sends a write", %{node_id: node_id} do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+    end
+
+    test "drops malformed writes without a reply", %{node: node} do
+      table = table(node)
+      store = store(node)
+
+      for message <- [
+            {:store, @request_id, id(1), <<1>>, 100, "value"},
+            {:store, @request_id, id(1), id(10), 0, "value"},
+            {:store, @request_id, id(1), id(10), -1, "value"},
+            {:store, @request_id, id(1), id(10), 1.5, "value"},
+            {:store, @request_id, id(1), id(10), "100", "value"},
+            {:store, @request_id, id(1), id(10), 100, :not_a_binary},
+            {:store, @request_id, <<1>>, id(10), 100, "value"},
+            {:store, "short", id(1), id(10), 100, "value"},
+            {:delete, @request_id, id(1), <<1>>, 100},
+            {:delete, @request_id, id(1), id(10), 0},
+            {:delete, @request_id, id(1), id(10), 1.5},
+            {:delete, @request_id, <<1>>, id(10), 100},
+            {:delete, "short", id(1), id(10), 100},
+            {:find_value, @request_id, id(1), <<1>>},
+            {:find_value, @request_id, <<1>>, id(10)}
+          ] do
+        send_as(self(), node, message)
+      end
+
+      assert table(node) == table
+      assert store(node) == store
+      refute_received {LocalProcess, ^node, _message}
+    end
+  end
+
+  describe "answering FIND_VALUE" do
+    test "answers value when it holds the key", %{node: node, node_id: node_id} do
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:find_value, @request_id, id(2), id(10)})
+      assert_node_sent(node, {:value, @request_id, ^node_id, "value"})
+    end
+
+    test "answers deleted under a tombstone", %{node: node, node_id: node_id} do
+      send_as(self(), node, {:delete, @request_id, id(1), id(10), 60_000})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:find_value, @request_id, id(2), id(10)})
+      assert_node_sent(node, {:deleted, @request_id, ^node_id})
+    end
+
+    test "answers nodes like FIND_NODE when it holds no entry", %{
+      node: node,
+      node_id: node_id
+    } do
+      for n <- 1..3, do: meet(node, start_peer(), id(n))
+      meet(node, self(), id(4))
+
+      send_as(self(), node, {:find_value, @request_id, id(4), id(10)})
+      assert_node_sent(node, {:nodes, @request_id, ^node_id, pairs})
+      assert Enum.map(pairs, &elem(&1, 0)) == [id(2), id(3)]
+    end
+
+    test "answers nodes for an expired entry", %{node_id: node_id} do
+      node = start_node()
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 30, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      eventually(fn -> Store.get(store(node), id(10), now()) == :error end)
+
+      send_as(self(), node, {:find_value, @request_id, id(2), id(10)})
+      assert_node_sent(node, {:nodes, @request_id, ^node_id, _pairs})
+    end
+
+    test "ignores value and deleted replies to FIND_NODE" do
+      node = start_node(request_timeout: 100)
+      meet(node, self(), id(1))
+
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_node_sent(node, {:find_node, request_id, _node_id, @target})
+
+      send_as(self(), node, {:value, request_id, id(1), "value"})
+      send_as(self(), node, {:deleted, request_id, id(1)})
+      send_as(self(), node, {:nodes, request_id, id(2), []})
+
+      assert Map.has_key?(:sys.get_state(node).requests, request_id)
+
+      send_as(self(), node, {:nodes, request_id, id(1), []})
+      assert Task.await(task) == [contact(id(1), self())]
+    end
+  end
+
+  describe "expiring entries" do
+    test "caps a write's ttl at expire_after", %{node_id: node_id} do
+      node = start_node(expire_after: 100)
+      before = now()
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      assert {:value, "value", expires_at} = entry(node, id(10))
+      assert expires_at >= before + 100
+      assert expires_at <= now() + 100
+    end
+
+    test "keeps a ttl below expire_after", %{node: node} do
+      before = now()
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, _node_id})
+
+      assert {:value, "value", expires_at} = entry(node, id(10))
+      assert expires_at >= before + 60_000
+      assert expires_at <= now() + 60_000
+    end
+
+    test "sweeps expired entries on the expiry timer", %{node_id: node_id} do
+      node = start_node(expire_interval: 20)
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 1_000, "short"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(11), 60_000, "long"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      assert Store.get(store(node), id(10), now()) == {:ok, "short"}
+
+      eventually(fn -> Store.get(store(node), id(10), now()) == :error end, 300)
+      assert Store.get(store(node), id(11), now()) == {:ok, "long"}
+      eventually(fn -> store(node).size == 1 end, 300)
+    end
+  end
+
+  describe "responsible?/3" do
+    test "takes a write when fewer than k fresh contacts are closer than the node" do
+      table = RoutingTable.new(@target, k: 2)
+      assert Node.responsible?(table, id(3), id(9))
+
+      table = RoutingTable.upsert(table, contact(id(1), self()))
+      assert Node.responsible?(table, id(3), id(9))
+
+      table = RoutingTable.upsert(table, contact(id(2), self()))
+      refute Node.responsible?(table, id(3), id(9))
+    end
+
+    test "excludes the writer" do
+      table =
+        @target
+        |> RoutingTable.new(k: 2)
+        |> RoutingTable.upsert(contact(id(1), self()))
+        |> RoutingTable.upsert(contact(id(2), self()))
+
+      assert Node.responsible?(table, id(3), id(1))
+      refute Node.responsible?(table, id(3), id(9))
+    end
+
+    test "ignores contacts farther from the key than the node" do
+      table =
+        @target
+        |> RoutingTable.new(k: 2)
+        |> RoutingTable.upsert(contact(id(4), self()))
+        |> RoutingTable.upsert(contact(id(5), self()))
+
+      assert Node.responsible?(table, id(3), id(9))
+    end
+
+    test "counts only fresh contacts" do
+      table =
+        @target
+        |> RoutingTable.new(k: 2, stale_after: 1)
+        |> RoutingTable.upsert(contact(id(1), self()))
+        |> RoutingTable.upsert(contact(id(2), self()))
+
+      refute Node.responsible?(table, id(3), id(9))
+
+      {_outcome, table} = RoutingTable.record_failure(table, contact(id(1), self()), now())
+      assert Node.responsible?(table, id(3), id(9))
+    end
+
+    test "takes a write for the node's own identifier" do
+      table =
+        @target
+        |> RoutingTable.new(k: 2)
+        |> RoutingTable.upsert(contact(id(1), self()))
+        |> RoutingTable.upsert(contact(id(2), self()))
+
+      assert Node.responsible?(table, @target, id(9))
     end
   end
 
@@ -917,10 +1315,29 @@ defmodule Kadex.NodeTest do
             [transport: LocalProcess, refresh_interval: 0xFFFF_FFFF],
             [transport: LocalProcess, request_timeout: 0xFFFF_FFFF, refresh_interval: :infinity],
             [transport: LocalProcess, id: <<1>>],
-            [transport: LocalProcess, port: 1]
+            [transport: LocalProcess, port: 1],
+            [transport: LocalProcess, store: Kadex.ID],
+            [transport: LocalProcess, store: {Kadex.Store.Map, :none}],
+            [transport: LocalProcess, store: {LocalProcess, []}],
+            [transport: LocalProcess, max_value_size: 0],
+            [transport: LocalProcess, max_values: 0],
+            [transport: LocalProcess, expire_after: 0],
+            [transport: LocalProcess, expire_interval: 0],
+            [transport: LocalProcess, expire_interval: 0xFFFF_FFFF],
+            [transport: LocalProcess, accept_deletes: :yes]
           ] do
         assert_raise ArgumentError, fn -> Node.start_link(opts) end
       end
+    end
+
+    test "accepts a store backend with options" do
+      node = start_node(store: {Store.Map, []})
+      assert %Store{backend: Store.Map} = :sys.get_state(node).store
+    end
+
+    test "fails to start when the store backend fails" do
+      Process.flag(:trap_exit, true)
+      assert {:error, :no_space} = Node.start_link(transport: LocalProcess, store: FailingStore)
     end
   end
 
@@ -1127,6 +1544,16 @@ defmodule Kadex.NodeTest do
   defp ids(contacts), do: Enum.map(contacts, & &1.id)
 
   defp table(node), do: :sys.get_state(node).table
+
+  defp store(node), do: :sys.get_state(node).store
+
+  defp entry(node, key) do
+    store = store(node)
+
+    store.backend.fold(store.backend_state, nil, fn {k, entry}, acc ->
+      if k == key, do: entry, else: acc
+    end)
+  end
 
   defp contact(id, peer), do: %Contact{id: id, transport: LocalProcess, endpoint: peer}
 

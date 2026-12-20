@@ -21,13 +21,15 @@ defmodule Kadex do
 
   ## How a node works
 
-  A node answers `PING` and `FIND_NODE`, upserts the peers it hears from
-  directly, and finds nodes for its callers with a `Kadex.Lookup`. It
-  counts each contact's failed requests, gives the slot of a contact that
-  stops answering to a newcomer waiting in the bucket's replacement cache,
-  and refreshes the buckets no lookup has touched for `:refresh_interval`.
-  [How Kadex works](how-kadex-works.md) explains each of these, maps them
-  to the Kademlia paper, and says where Kadex departs from it.
+  A node answers `PING`, `FIND_NODE` and `FIND_VALUE`, takes `STORE` and
+  `DELETE` writes from peers into a small store whose entries expire, upserts
+  the peers it hears from directly, and finds nodes for its callers with a
+  `Kadex.Lookup`. It counts each contact's failed requests, gives the slot of
+  a contact that stops answering to a newcomer waiting in the bucket's
+  replacement cache, and refreshes the buckets no lookup has touched for
+  `:refresh_interval`. [How Kadex works](how-kadex-works.md) explains each of
+  these, maps them to the Kademlia paper, and says where Kadex departs from
+  it.
   """
 
   alias Kadex.{Contact, ID, Transport}
@@ -62,6 +64,19 @@ defmodule Kadex do
       can answer before the next is due. The node looks for due buckets
       every quarter of the interval and refreshes them one at a time, so a
       bucket can wait a little longer. Defaults to 3,600,000, one hour.
+    * `:store` - the `Kadex.Store` backend module, or `{module, opts}` to
+      pass `opts` to its `init/1`. Defaults to `Kadex.Store.Map`.
+    * `:max_value_size` - the largest value, in bytes, the node stores,
+      sends or accepts in a reply. Defaults to 1,000.
+    * `:max_values` - the most entries the node holds, tombstones included.
+      Defaults to 10,000.
+    * `:expire_after` - the longest, in milliseconds, a value or tombstone
+      lives at this node. A write's `ttl` is capped by it, so it is the
+      longest a value lives, not a promise. Defaults to 86,400,000, 24 hours.
+    * `:expire_interval` - how often, in milliseconds, the node drops expired
+      entries. Defaults to 60,000, one minute.
+    * `:accept_deletes` - whether the node takes `DELETE` writes from peers.
+      Nodes in an open network may turn it off. Defaults to `true`.
     * `:name` - registers the node, as in `GenServer.start_link/3`.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -75,9 +90,10 @@ defmodule Kadex do
   several unnamed nodes under one supervisor, set their ids with
   `Supervisor.child_spec/2`.
 
-  A restarted node starts with an empty routing table, so it must join
-  again. It also gets a new random identifier unless `:id` is set, and a
-  `Kadex.Transport.LocalProcess` node gets a new endpoint, its new PID.
+  A restarted node starts with an empty routing table and an empty store, so
+  it must join again. It also gets a new random identifier unless `:id` is
+  set, and a `Kadex.Transport.LocalProcess` node gets a new endpoint, its new
+  PID.
   """
   @spec child_spec(keyword()) :: Supervisor.child_spec()
   def child_spec(opts) do
