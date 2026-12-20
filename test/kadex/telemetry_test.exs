@@ -59,14 +59,25 @@ defmodule Kadex.TelemetryTest do
                      %{node_id: ^first_id, contact: ^second_contact, bucket: 0, change: :added}}
 
     assert_received {[:kadex, :lookup, :start], %{system_time: _},
-                     %{node_id: ^second_id, ref: ref, kind: :find_node, reason: :caller}}
+                     %{node_id: ^second_id, ref: ref, kind: :find_node, reason: :join}}
 
     assert_receive {[:kadex, :lookup, :stop], %{duration: _, queries: queries},
-                    %{ref: ^ref, kind: :find_node, result: [^first_contact]}}
+                    %{ref: ^ref, kind: :find_node, reason: :join, result: [^first_contact]}}
 
     assert queries > 0
 
     assert [{0, [^second_contact], []}] = RoutingTable.buckets(Kadex.routing_table(first))
+  end
+
+  test "a caller looking up its own identifier is not joining", %{first: id} do
+    first = start_node(id)
+    assert Kadex.find_node(first, id) == []
+
+    assert_received {[:kadex, :lookup, :start], _measurements,
+                     %{ref: ref, kind: :find_node, reason: :caller, target: ^id}}
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 0},
+                    %{ref: ^ref, reason: :caller, result: []}}
   end
 
   test "an unanswered request times out and turns its contact stale", ids do

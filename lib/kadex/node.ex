@@ -191,8 +191,12 @@ defmodule Kadex.Node do
     [timeout: timeout] = Keyword.validate!(opts, timeout: @default_lookup_timeout)
     validate_timeout!(timeout)
 
+    find_node(node, target, timeout, :caller)
+  end
+
+  defp find_node(node, target, timeout, reason) do
     node
-    |> GenServer.call({:find_node, target, timeout}, timeout + 1_000)
+    |> GenServer.call({:find_node, target, timeout, reason}, timeout + 1_000)
     |> raise_argument_error()
   end
 
@@ -274,9 +278,9 @@ defmodule Kadex.Node do
 
     with {:ok, %Contact{id: bootstrap_id}} when bootstrap_id != id <-
            ping(node, endpoint, timeout: timeout),
-         [neighbor | _contacts] <- find_node(node, id, timeout: timeout) do
+         [neighbor | _contacts] <- find_node(node, id, timeout, :join) do
       Enum.each(0..(ID.bucket_index(id, neighbor.id) - 1)//1, fn index ->
-        find_node(node, ID.random_in_bucket(id, index), timeout: timeout)
+        find_node(node, ID.random_in_bucket(id, index), timeout, :join)
       end)
     else
       {:ok, %Contact{}} -> {:error, :own_endpoint}
@@ -371,9 +375,10 @@ defmodule Kadex.Node do
     end
   end
 
-  def handle_call({:find_node, target, timeout}, {caller, _tag} = from, state) do
+  def handle_call({:find_node, target, timeout, reason}, {caller, _tag} = from, state) do
     if is_integer(timeout) and timeout > state.request_timeout do
-      {:noreply, start_lookup(state, target, {:caller, from, Process.monitor(caller)}, timeout)}
+      owner = {:caller, from, Process.monitor(caller)}
+      {:noreply, start_lookup(state, target, owner, timeout, :node, %{reason: reason})}
     else
       {:reply, {:argument_error, "expected a timeout longer than the request timeout"}, state}
     end
@@ -872,7 +877,7 @@ defmodule Kadex.Node do
     match?(%{^request_id => %{timed_out?: false}}, state.requests)
   end
 
-  defp start_lookup(state, target, owner, timeout, kind \\ :node, extra \\ %{}) do
+  defp start_lookup(state, target, owner, timeout, kind, extra) do
     ref = make_ref()
     closest = closest_fresh_first(state, target)
 
@@ -882,6 +887,7 @@ defmodule Kadex.Node do
           lookup: Lookup.new(state.id, target, closest, k: state.k, alpha: state.alpha),
           owner: owner,
           kind: kind,
+          reason: :caller,
           deadline_timer: Process.send_after(self(), {:lookup_deadline, ref}, timeout),
           request_ids: [],
           queries: 0,
@@ -913,7 +919,7 @@ defmodule Kadex.Node do
           %{node: :find_node, value: :find_value, store: :put, delete: :delete},
           entry.kind
         ),
-      reason: if(entry.owner == :refresh, do: :refresh, else: :caller),
+      reason: entry.reason,
       target: entry.lookup.target
     }
   end
@@ -1313,7 +1319,7 @@ defmodule Kadex.Node do
            due(state.last_lookup, now(), state.refresh_interval, refresh_range(state)) do
       target = ID.random_in_bucket(state.id, index)
       timeout = min(max(@default_lookup_timeout, 2 * state.request_timeout), @max_timeout)
-      start_lookup(state, target, :refresh, timeout)
+      start_lookup(state, target, :refresh, timeout, :node, %{reason: :refresh})
     else
       _running_or_none_due -> state
     end

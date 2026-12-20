@@ -62,12 +62,17 @@ defmodule Kadex.Telemetry do
       * Metadata: `:ref`, `:kind`, `:reason` and `:target`.
 
     * `[:kadex, :lookup, :stop]` - it ended with a result or at its deadline.
-      * Measurements: `:duration` and `:queries`, the requests it sent.
+      * Measurements: `:duration` and `:queries`, the number of lookup
+        queries attempted, including delivery failures. For writes this
+        excludes the subsequent store or delete requests.
       * Metadata: `:ref`, `:kind`, `:reason`, `:target` and `:result`.
 
   `:ref` ties a start to its stop. `:kind` is `:find_node`, `:find_value`,
-  `:put` or `:delete`, and `:reason` is `:caller`, including the lookups of
-  `Kadex.join/3`, or `:refresh` for a bucket refresh. `:result` is what the
-  caller gets back, or `{:error, :cancelled}` when the caller exited first.
+  `:put` or `:delete`. The `:reason` is `:join` for all lookups made by
+  `Kadex.join/3`, `:refresh` for an idle bucket refresh and `:caller` for
+  direct calls. A local read that needs no lookup emits neither event.
+
+  The node replies before emitting the stop event. Its `:result` is the
+  reply, or `{:error, :cancelled}` if the caller exited first.
   """
 end
