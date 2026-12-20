@@ -304,13 +304,16 @@ defmodule Kadex.NodeTest do
       assert_node_sent(node, {:refused, @request_id, ^node_id})
     end
 
-    test "pings a stale writer back when it sends a write", %{node_id: node_id} do
+    test "pings a stale writer back when it sends a write, and the reply resets nothing", %{
+      node_id: node_id
+    } do
       node = start_node(request_timeout: 100, stale_after: 1)
       make_stale(node, id(1))
 
       send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
       assert_node_sent(node, {:accepted, @request_id, ^node_id})
       assert_node_sent(node, {:ping, _request_id, ^node_id})
+      assert RoutingTable.stale?(table(node), contact(id(1), self()))
     end
 
     test "drops malformed writes without a reply", %{node: node} do
@@ -439,6 +442,23 @@ defmodule Kadex.NodeTest do
       eventually(fn -> Store.get(store(node), id(10), now()) == :error end, 300)
       assert Store.get(store(node), id(11), now()) == {:ok, "long"}
       eventually(fn -> store(node).size == 1 end, 300)
+    end
+
+    test "sweeps on the live expiry timer and ignores stale ones", %{node_id: node_id} do
+      node = start_node(expire_interval: 60_000)
+
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 30, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      eventually(fn -> Store.get(store(node), id(10), now()) == :error end)
+
+      # Expired but not swept yet: a stale timer must leave it alone.
+      assert store(node).size == 1
+      send(node, {:timeout, make_ref(), :expire})
+      assert store(node).size == 1
+
+      send(node, {:timeout, :sys.get_state(node).expiry_timer, :expire})
+      assert store(node).size == 0
     end
   end
 
