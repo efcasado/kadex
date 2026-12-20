@@ -7,12 +7,13 @@ defmodule KadexSite.Network do
 
   alias Kadex.{Contact, ID}
   alias KadexSite.Transport
+  alias Popcorn.JS
 
   @name :kadex_network
   @node_supervisor KadexSite.NodeSupervisor
   @max_nodes 10
-  @request_timeout 100
-  @operation_timeout 1_000
+  @operation_timeout 15_000
+  @default_latency {160, 420}
   @id_space 1 <<< 160
   @id_step 0x9E3779B97F4A7C15F39CC0605CEDC8834321ABF3
 
@@ -21,6 +22,9 @@ defmodule KadexSite.Network do
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: @name)
   end
+
+  @doc false
+  def id_for_key(key), do: <<rem(key * @id_step, @id_space)::160>>
 
   @impl true
   def init(opts) do
@@ -40,10 +44,19 @@ defmodule KadexSite.Network do
     {:reply, reply, state}
   end
 
-  def handle_call(["add_node"], _from, state) do
+  def handle_call(["add_node"], from, state) do
     case start_node(state) do
-      {:ok, state, details} ->
-        {:reply, ok(Map.put(details, :snapshot, snapshot(state))), state}
+      {:ok, state, node, nil} ->
+        {:reply, ok(joined(state, node, nil)), state}
+
+      {:ok, state, node, bootstrap} ->
+        network = self()
+
+        Task.start(fn ->
+          send(network, {:joined, from, node, bootstrap, join_node(node, bootstrap)})
+        end)
+
+        {:noreply, state}
 
       {:error, message, state} ->
         {:reply, error(message), state}
@@ -51,15 +64,13 @@ defmodule KadexSite.Network do
   end
 
   def handle_call(["remove_node", key], _from, state) do
-    case Map.pop(state.nodes, key) do
-      {nil, _nodes} ->
-        {:reply, error("Choose an existing node to remove."), state}
-
-      {node, nodes} ->
-        DynamicSupervisor.terminate_child(@node_supervisor, node.pid)
-        state = %{state | nodes: nodes}
-
+    case Map.fetch(state.nodes, key) do
+      {:ok, node} ->
+        state = stop_node(state, node)
         {:reply, ok(%{node: node_summary(node), snapshot: snapshot(state)}), state}
+
+      :error ->
+        {:reply, error("Choose an existing node to remove."), state}
     end
   end
 
@@ -71,19 +82,16 @@ defmodule KadexSite.Network do
     end
   end
 
-  def handle_call(["lookup", from_key, target], _from, state) do
-    with {:ok, from} <- fetch_node(state, from_key),
+  def handle_call(["lookup", from_key, target], from, state) do
+    with {:ok, source} <- fetch_node(state, from_key),
          {:ok, target} <- parse_target(state, target) do
-      contacts = Kadex.find_node(from.pid, target, timeout: @operation_timeout)
+      network = self()
 
-      reply = %{
-        from: node_summary(from),
-        target_id: hex(target),
-        contacts: Enum.map(contacts, &contact_summary(&1, state, target)),
-        snapshot: snapshot(state)
-      }
+      Task.start(fn ->
+        send(network, {:looked_up, from, source, target, find_node(source, target)})
+      end)
 
-      {:reply, ok(reply), state}
+      {:noreply, state}
     else
       {:error, message} -> {:reply, error(message), state}
     end
@@ -93,69 +101,94 @@ defmodule KadexSite.Network do
     {:reply, error("Invalid network request."), state}
   end
 
+  @impl true
+  def handle_info({:joined, from, node, bootstrap, result}, state) do
+    current? = Map.get(state.nodes, node.key) == node
+
+    case result do
+      :ok when current? ->
+        GenServer.reply(from, ok(joined(state, node, bootstrap)))
+        {:noreply, state}
+
+      :ok ->
+        GenServer.reply(
+          from,
+          error("The network was reset before Node #{label(node.key)} joined.")
+        )
+
+        {:noreply, state}
+
+      {:error, message} ->
+        GenServer.reply(from, error(message))
+        {:noreply, if(current?, do: stop_node(state, node), else: state)}
+    end
+  end
+
+  def handle_info({:looked_up, from, source, target, contacts}, state) do
+    reply = %{
+      from: node_summary(source),
+      target_id: hex(target),
+      contacts: Enum.map(contacts, &contact_summary(&1, state, target)),
+      snapshot: snapshot(state)
+    }
+
+    GenServer.reply(from, ok(reply))
+    {:noreply, state}
+  end
+
   defp reset_nodes(state, 0), do: {state, ok(%{snapshot: snapshot(state)})}
 
   defp reset_nodes(state, remaining) do
-    case start_node(state) do
-      {:ok, state, _details} ->
-        reset_nodes(state, remaining - 1)
-
-      {:error, message, state} ->
-        state = stop_all(state)
-        {state, error(message)}
+    with {:ok, state, node, bootstrap} <- start_node(state),
+         :ok <- join_node(node, bootstrap) do
+      reset_nodes(state, remaining - 1)
+    else
+      {:error, message} -> {stop_all(state), error(message)}
+      {:error, message, state} -> {stop_all(state), error(message)}
     end
+  end
+
+  defp start_node(state) when map_size(state.nodes) >= @max_nodes do
+    {:error, "The demo supports up to #{@max_nodes} nodes. Reset to start over.", state}
   end
 
   defp start_node(state) do
-    if map_size(state.nodes) >= @max_nodes do
-      {:error, "The demo supports up to #{@max_nodes} nodes. Reset to start over.", state}
-    else
-      key = state.next_key
-      bootstrap = bootstrap_node(state)
+    key = state.next_key
+    latency = Application.get_env(:kadex_site, :latency, @default_latency)
 
-      opts = [
-        transport: Transport,
-        transport_opts: [
-          key: key,
-          listener: Application.get_env(:kadex_site, :trace_listener)
-        ],
-        id: id_for_key(key),
-        k: 4,
-        alpha: 2,
-        stale_after: 2,
-        request_timeout: @request_timeout
-      ]
+    opts = [
+      transport: Transport,
+      transport_opts: [
+        key: key,
+        latency: latency,
+        listener: Application.get_env(:kadex_site, :trace_listener)
+      ],
+      id: id_for_key(key),
+      k: 4,
+      alpha: 2,
+      stale_after: 2,
+      request_timeout: request_timeout(latency)
+    ]
 
-      case DynamicSupervisor.start_child(@node_supervisor, {Kadex, opts}) do
-        {:ok, pid} ->
-          finish_start(state, %{key: key, pid: pid, id: id_for_key(key)}, bootstrap)
+    case DynamicSupervisor.start_child(@node_supervisor, {Kadex, opts}) do
+      {:ok, pid} ->
+        node = %{key: key, pid: pid, id: id_for_key(key)}
+        bootstrap = bootstrap_node(state)
+        notify(%{type: "node", change: "started", node: node_summary(node)})
 
-        {:error, reason} ->
-          {:error, "Could not start node #{label(key)}: #{inspect(reason)}.", state}
-      end
+        state = %{state | nodes: Map.put(state.nodes, key, node), next_key: key + 1}
+        {:ok, state, node, bootstrap}
+
+      {:error, reason} ->
+        {:error, "Could not start node #{label(key)}: #{inspect(reason)}.", state}
     end
   end
 
-  defp finish_start(state, node, bootstrap) do
-    case join_node(node, bootstrap) do
-      :ok ->
-        state = %{
-          state
-          | nodes: Map.put(state.nodes, node.key, node),
-            next_key: node.key + 1
-        }
+  # A request must outlive the slowest round trip.
+  defp request_timeout({base, span}), do: 2 * (base + span) + 300
 
-        details = %{
-          node: node_summary(node),
-          bootstrap: bootstrap && bootstrap.key
-        }
-
-        {:ok, state, details}
-
-      {:error, message} ->
-        DynamicSupervisor.terminate_child(@node_supervisor, node.pid)
-        {:error, message, state}
-    end
+  defp joined(state, node, bootstrap) do
+    %{node: node_summary(node), bootstrap: bootstrap && bootstrap.key, snapshot: snapshot(state)}
   end
 
   defp join_node(_node, nil), do: :ok
@@ -164,12 +197,17 @@ defmodule KadexSite.Network do
     endpoint = Kadex.contact(bootstrap.pid).endpoint
 
     case Kadex.join(node.pid, endpoint, timeout: @operation_timeout) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        {:error, "Node #{label(node.key)} could not join: #{inspect(reason)}."}
+      :ok -> :ok
+      {:error, reason} -> {:error, "Node #{label(node.key)} could not join: #{inspect(reason)}."}
     end
+  catch
+    :exit, _reason -> {:error, "Node #{label(node.key)} stopped before it joined."}
+  end
+
+  defp find_node(source, target) do
+    Kadex.find_node(source.pid, target, timeout: @operation_timeout)
+  catch
+    :exit, _reason -> []
   end
 
   defp bootstrap_node(state) do
@@ -179,12 +217,22 @@ defmodule KadexSite.Network do
     end
   end
 
+  defp stop_node(state, node) do
+    DynamicSupervisor.terminate_child(@node_supervisor, node.pid)
+    notify(%{type: "node", change: "stopped", node: node_summary(node)})
+    %{state | nodes: Map.delete(state.nodes, node.key)}
+  end
+
   defp stop_all(state) do
     Enum.each(state.nodes, fn {_key, node} ->
       DynamicSupervisor.terminate_child(@node_supervisor, node.pid)
     end)
 
     %{state | nodes: %{}, next_key: 1}
+  end
+
+  defp notify(event) do
+    if JS.available?(), do: JS.send(event)
   end
 
   defp fetch_node(state, key) when is_integer(key) do
@@ -302,8 +350,6 @@ defmodule KadexSite.Network do
     |> Base.encode16(case: :lower)
     |> String.pad_leading(40, "0")
   end
-
-  defp id_for_key(key), do: <<rem(key * @id_step, @id_space)::160>>
 
   defp label(key) when key in 1..26, do: <<64 + key>>
   defp label(key), do: label(div(key - 1, 26)) <> <<65 + rem(key - 1, 26)>>

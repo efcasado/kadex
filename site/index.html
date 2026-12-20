@@ -38,101 +38,98 @@
         </a>
       </header>
 
-      <main>
-        <section class="playground" id="playground" aria-label="Interactive Kadex network">
-          <div class="playground-toolbar">
-            <div class="toolbar-status">
-              <div class="vm-status" id="vm-status" data-state="loading">
-                <span class="status-dot"></span>
-                <span id="vm-status-text">Starting VM</span>
-              </div>
-              <dl class="metrics">
-                <div><dt>Nodes</dt><dd id="node-count">0</dd></div>
-                <div><dt>Messages</dt><dd id="message-count">0</dd></div>
-                <div><dt>Per second</dt><dd id="message-rate">0</dd></div>
-              </dl>
+      <main class="workspace">
+        <section class="stage" id="playground" aria-label="Interactive Kadex network">
+          <div class="stage-bar">
+            <div class="vm-status" id="vm-status" data-state="loading">
+              <span class="status-dot"></span>
+              <span id="vm-status-text">Starting VM</span>
             </div>
-            <div class="toolbar-actions">
-              <button class="switch" id="ambient" type="button" role="switch" aria-checked="false" title="Random nodes look up random identifiers every few seconds">
-                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                Live traffic
-              </button>
+            <dl class="metrics">
+              <div><dt>Nodes</dt><dd id="node-count">0</dd></div>
+              <div><dt>Messages</dt><dd id="message-count">0</dd></div>
+              <div><dt>Per second</dt><dd id="message-rate">0.0</dd></div>
+            </dl>
+            <div class="stage-actions">
               <button class="button button-quiet" id="reset" type="button" disabled>Reset</button>
               <button class="button button-primary" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
             </div>
           </div>
 
-          <div class="playground-grid">
-            <div class="network-panel">
-              <p class="network-hint" id="selection-hint">Click a node to see its routing table.</p>
-              <ul class="legend" aria-label="Legend">
-                <li class="kind-lookup"><i></i>find_node <i class="is-reply"></i>nodes</li>
-                <li class="kind-liveness"><i></i>ping <i class="is-reply"></i>pong</li>
-                <li class="kind-route"><i></i>contact</li>
-              </ul>
-              <div class="ring-wrap">
-                <div id="ring" class="ring-container"></div>
-                <div class="boot-message" id="boot-message" role="status">
-                  <span class="loader" aria-hidden="true"></span>
-                  <strong>Starting Elixir in your browser</strong>
-                  <span>Booting the BEAM on WebAssembly…</span>
-                </div>
-              </div>
-              <div class="feed" aria-label="Latest messages">
-                <span class="feed-title">Messages</span>
-                <ol class="feed-list" id="feed"></ol>
-              </div>
+          <div class="stage-canvas">
+            <p class="network-hint" id="selection-hint">Click a node to see its routing table.</p>
+            <ul class="legend" aria-label="Legend">
+              <li class="kind-lookup"><i></i>find_node <i class="is-reply"></i>nodes</li>
+              <li class="kind-liveness"><i></i>ping <i class="is-reply"></i>pong</li>
+              <li class="kind-route"><i></i>contact</li>
+            </ul>
+            <div id="ring" class="ring-container"></div>
+            <div class="boot-message" id="boot-message" role="status">
+              <span class="loader" aria-hidden="true"></span>
+              <strong>Starting Elixir in your browser</strong>
+              <span>Booting the BEAM on WebAssembly…</span>
             </div>
-
-            <aside class="inspector" aria-label="Node inspector">
-              <div class="inspector-empty" id="inspector-empty">
-                <p class="panel-kicker">Routing table</p>
-                <h2>Pick a node</h2>
-                <p>
-                  Every node splits the 160-bit ring into buckets that halve in size as they
-                  get closer to it, and keeps up to <em>k</em> contacts in each. Few contacts far
-                  away, many nearby: that is what makes lookups take a logarithmic number of hops.
-                </p>
-                <div class="node-picker" id="node-picker" aria-label="Nodes"></div>
-              </div>
-
-              <div class="inspector-content" id="inspector-content" hidden>
-                <div class="inspector-header">
-                  <div>
-                    <p class="panel-kicker">Inspecting</p>
-                    <h2>Node <span id="inspector-node-label"></span></h2>
-                  </div>
-                  <button class="icon-button" id="close-inspector" type="button" aria-label="Close inspector" title="Close (Esc)">
-                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" /></svg>
-                  </button>
-                </div>
-                <code class="inspector-id" id="inspector-node-id"></code>
-                <dl class="inspector-stats" id="inspector-summary">
-                  <div><dt>Contacts</dt><dd id="stat-contacts">–</dd></div>
-                  <div><dt>Buckets</dt><dd id="stat-buckets">–</dd></div>
-                  <div><dt>Waiting</dt><dd id="stat-waiting">–</dd></div>
-                </dl>
-
-                <div class="section-head">
-                  <span>k-buckets</span>
-                  <span class="section-note" id="k-note"></span>
-                </div>
-                <div class="routing-table" id="routing-table" aria-label="Live routing table"></div>
-
-                <form class="lookup-form" id="lookup-form">
-                  <label class="section-head" for="lookup-target">Find the closest nodes to</label>
-                  <div class="lookup-controls">
-                    <select id="lookup-target" name="target"></select>
-                    <button class="button button-primary" id="lookup" type="submit" disabled>Look up</button>
-                  </div>
-                </form>
-                <div class="lookup-result" id="lookup-result" hidden></div>
-                <button class="remove-button" id="remove-node" type="button" disabled>Stop this node</button>
-              </div>
-            </aside>
           </div>
           <p class="action-status" id="action-status" aria-live="polite"></p>
         </section>
+
+        <aside class="side">
+          <section class="panel inspector" aria-label="Node inspector">
+            <div class="inspector-empty" id="inspector-empty">
+              <p class="panel-kicker">Routing table</p>
+              <h2>Pick a node</h2>
+              <p>
+                Every node splits the 160-bit ring into buckets that halve in size as they
+                get closer to it, and keeps up to <em>k</em> contacts in each: few far away,
+                many nearby. That is why a lookup needs only a logarithmic number of hops.
+              </p>
+              <div class="node-picker" id="node-picker" aria-label="Nodes"></div>
+            </div>
+
+            <div class="inspector-content" id="inspector-content" hidden>
+              <div class="inspector-header">
+                <div>
+                  <p class="panel-kicker">Inspecting</p>
+                  <h2>Node <span id="inspector-node-label"></span></h2>
+                </div>
+                <button class="icon-button" id="close-inspector" type="button" aria-label="Close inspector" title="Close (Esc)">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" /></svg>
+                </button>
+              </div>
+              <code class="inspector-id" id="inspector-node-id"></code>
+              <dl class="inspector-stats" id="inspector-summary">
+                <div><dt>Contacts</dt><dd id="stat-contacts">–</dd></div>
+                <div><dt>Buckets</dt><dd id="stat-buckets">–</dd></div>
+                <div><dt>Waiting</dt><dd id="stat-waiting">–</dd></div>
+              </dl>
+
+              <div class="section-head">
+                <span>k-buckets</span>
+                <span class="section-note" id="k-note"></span>
+              </div>
+              <div class="routing-table" id="routing-table" aria-label="Live routing table"></div>
+
+              <form class="lookup-form" id="lookup-form">
+                <label class="section-head" for="lookup-target">Find the closest nodes to</label>
+                <div class="lookup-controls">
+                  <select id="lookup-target" name="target"></select>
+                  <button class="button button-primary" id="lookup" type="submit" disabled>Look up</button>
+                </div>
+              </form>
+              <div class="lookup-result" id="lookup-result" hidden></div>
+              <button class="remove-button" id="remove-node" type="button" disabled>Stop this node</button>
+            </div>
+          </section>
+
+          <section class="panel log-panel" aria-label="Message log">
+            <div class="log-head">
+              <h2>Messages</h2>
+              <span class="log-note">latest 200</span>
+            </div>
+            <ol class="log" id="log"></ol>
+            <button class="log-jump" id="log-jump" type="button" hidden>New messages ↓</button>
+          </section>
+        </aside>
       </main>
 
       <footer class="site-footer">

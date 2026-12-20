@@ -6,7 +6,7 @@ const NODE_RADIUS = 214;
 const BAND_RADIUS = 238;
 const MAX_BANDS = 8;
 const TRAIL_LENGTH = 54;
-const FLIGHT_MS = 760;
+const MIN_FLIGHT_MS = 120;
 const GHOST_MS = 25_000;
 
 export function normalizeId(id) {
@@ -112,7 +112,7 @@ function chordPath(from, to) {
   return `M ${from.x} ${from.y} Q ${controlX} ${controlY} ${to.x} ${to.y}`;
 }
 
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 export function createRing(container, { onSelect }) {
   container.innerHTML = `
@@ -362,11 +362,11 @@ export function createRing(container, { onSelect }) {
     }
   }
 
-  function highlight({ key = null, index = null } = {}) {
-    container.classList.toggle("is-focusing", key !== null || index !== null);
+  function highlight({ key = null, keys = key === null ? [] : [key], index = null } = {}) {
+    container.classList.toggle("is-focusing", keys.length > 0 || index !== null);
 
     for (const route of routes.values()) {
-      const hot = (key !== null && Number(route.dataset.key) === key) || (index !== null && Number(route.dataset.index) === index);
+      const hot = keys.includes(Number(route.dataset.key)) || (index !== null && Number(route.dataset.index) === index);
       route.classList.toggle("is-hot", hot);
     }
 
@@ -375,7 +375,7 @@ export function createRing(container, { onSelect }) {
     }
 
     for (const entry of nodes.values()) {
-      entry.group.classList.toggle("is-hot", entry.key === key);
+      entry.group.classList.toggle("is-hot", keys.includes(entry.key));
     }
   }
 
@@ -413,8 +413,10 @@ export function createRing(container, { onSelect }) {
 
     flash(from, "is-sending");
 
+    const duration = Math.max(MIN_FLIGHT_MS, event.latency ?? 0);
+
     if (reducedMotion.matches) {
-      flash(to, "is-receiving");
+      window.setTimeout(() => flash(to, "is-receiving"), duration);
       return;
     }
 
@@ -428,7 +430,7 @@ export function createRing(container, { onSelect }) {
     messageLayer.append(group);
 
     const length = trail.getTotalLength();
-    packets.add({ group, trail, head, length, start: performance.now(), to, kind: event.kind });
+    packets.add({ group, trail, head, length, duration, start: performance.now(), to, kind: event.kind });
 
     while (packets.size > 48) {
       const oldest = packets.values().next().value;
@@ -441,7 +443,7 @@ export function createRing(container, { onSelect }) {
 
   function tick(now) {
     for (const packet of packets) {
-      const progress = Math.min(1, (now - packet.start) / FLIGHT_MS);
+      const progress = Math.min(1, (now - packet.start) / packet.duration);
       const head = ease(progress) * packet.length;
       const tail = Math.max(0, head - TRAIL_LENGTH);
       const point = packet.trail.getPointAtLength(head);

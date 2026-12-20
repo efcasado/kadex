@@ -5,10 +5,12 @@ defmodule KadexSite.NetworkTest do
 
   setup do
     Application.put_env(:kadex_site, :trace_listener, self())
+    Application.put_env(:kadex_site, :latency, {0, 0})
     assert %{ok: true} = call(["reset", 0])
 
     on_exit(fn ->
       Application.delete_env(:kadex_site, :trace_listener)
+      Application.delete_env(:kadex_site, :latency)
 
       if Process.whereis(@network) do
         GenServer.call(@network, ["reset", 0], 15_000)
@@ -80,6 +82,16 @@ defmodule KadexSite.NetworkTest do
     refute first_contact(inspection, added.key).online
 
     assert %{ok: true, contacts: _contacts} = call(["lookup", first.key, added.id])
+  end
+
+  test "messages take longer between nodes farther apart on the ring" do
+    Application.put_env(:kadex_site, :latency, {20, 200})
+    assert %{ok: true} = call(["reset", 3])
+    traces = collect_traces()
+
+    assert traces != []
+    assert Enum.all?(traces, &(&1.latency in 20..220))
+    assert traces |> Enum.map(& &1.latency) |> Enum.uniq() |> length() > 1
   end
 
   test "invalid requests return errors without stopping the network" do

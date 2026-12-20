@@ -32,11 +32,8 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#node-count")).toHaveText("5");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
-  await expect(page.locator("#feed .feed-item").first()).toBeVisible();
-  await expect(page.locator("#ambient")).toHaveAttribute("aria-checked", "true");
-  await page.locator("#ambient").click();
-  await expect(page.locator("#ambient")).toHaveAttribute("aria-checked", "false");
-  await page.locator("#ambient").click();
+  await expect(page.locator("#log .log-row.kind-lookup").first()).toBeVisible();
+  await expect(page.locator("#log .log-system").first()).toContainText("Node A started");
 
   await page.locator('.node[data-key="1"]').click();
   await expect(page.locator("#inspector-content")).toBeVisible();
@@ -47,13 +44,14 @@ test("playground runs real Kadex nodes", async ({ page }) => {
 
   await page.locator("#add-node").click();
   await expect(page.locator("#node-count")).toHaveText("6");
-  await expect(page.locator("#action-status")).toContainText("joined");
+  await expect(page.locator("#action-status")).toContainText("joined", { timeout: 20_000 });
+  await expect(page.locator("#log .log-system").last()).toContainText("Node F joined");
   await expect(page.locator("#inspector-node-label")).toHaveText("A");
 
   await page.locator("#lookup-target").selectOption("random");
   await page.locator("#lookup").click();
   await expect(page.locator("#lookup-result")).toBeVisible();
-  await expect(page.locator("#action-status")).toContainText("Lookup complete");
+  await expect(page.locator("#action-status")).toContainText("Lookup complete", { timeout: 20_000 });
 
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(1_200);

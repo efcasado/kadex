@@ -12,15 +12,19 @@ OTP/WebAssembly VM, and the page draws what they do:
   that halve in size towards the node, and draws a chord to each contact. The
   inspector shows the same buckets as `k` slots that fill, go stale and get
   replaced live.
-- **Live traffic.** While it is on, a random node looks up a random identifier
-  every few seconds, so tables keep changing and a stopped node's contacts
-  turn stale.
+- **Live traffic.** Every few seconds a random node looks up a random
+  identifier, so tables keep changing and a stopped node's contacts turn stale.
+- **Message log.** Every message, newest at the bottom, with its time, kind,
+  route and time in flight. Hovering a row lights up both nodes and pairs a
+  request with its reply.
 
-A site-local transport traces messages to the page; joins, lookups, routing
-tables, timeouts and stale contacts are all handled by the library. The demo
-uses small settings for a ten-node network (`k: 4`, `alpha: 2`, a 100 ms
-request timeout and `stale_after: 2`). IDs are deterministic only to keep the
-picture stable across resets. Values (`put`, `get`, `delete`) aren't shown yet.
+A site-local transport delays every message by 160 to 580 ms, longer the
+farther apart its nodes sit on the ring, and traces it to the page; joins,
+lookups, routing tables, timeouts and stale contacts are all handled by the
+library. The demo uses small settings for a ten-node network (`k: 4`,
+`alpha: 2`, a request timeout above the slowest round trip and
+`stale_after: 2`). IDs are deterministic only to keep the picture stable across
+resets. Values (`put`, `get`, `delete`) aren't shown yet.
 
 ## Local development
 
