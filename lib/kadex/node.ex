@@ -460,7 +460,7 @@ defmodule Kadex.Node do
 
   @impl true
   def handle_info({:request_timeout, request_id}, state) do
-    with %{^request_id => request} <- state.requests do
+    with %{^request_id => %{timed_out?: false} = request} <- state.requests do
       emit(
         state,
         [:request, :timeout],
@@ -1165,7 +1165,8 @@ defmodule Kadex.Node do
     result
   end
 
-  defp message_metadata(endpoint, message) when tuple_size(message) >= 2 do
+  defp message_metadata(endpoint, message)
+       when tuple_size(message) >= 2 and is_atom(elem(message, 0)) do
     %{endpoint: endpoint, type: elem(message, 0), request_id: elem(message, 1), message: message}
   end
 
@@ -1214,7 +1215,7 @@ defmodule Kadex.Node do
       known = bucket ++ RoutingTable.replacements(state.table, id)
 
       state = register_claim(state, contact)
-      state = put_table(state, id, RoutingTable.upsert(state.table, contact))
+      state = put_table(state, contact, RoutingTable.upsert(state.table, contact))
       deleted = bucket -- RoutingTable.bucket(state.table, id)
 
       state =
@@ -1262,7 +1263,7 @@ defmodule Kadex.Node do
   defp hand_over(state, held, claimant) do
     state =
       if RoutingTable.stale?(state.table, held),
-        do: put_table(state, held.id, RoutingTable.delete(state.table, held.id)),
+        do: put_table(state, held, RoutingTable.delete(state.table, held.id)),
         else: state
 
     heard_from(state, claimant.id, claimant.endpoint)
@@ -1369,7 +1370,7 @@ defmodule Kadex.Node do
   # A reply to one of the node's requests resets the contact's failures and
   # ends its probe.
   defp replied(state, contact) do
-    state = put_table(state, contact.id, RoutingTable.record_reply(state.table, contact, now()))
+    state = put_table(state, contact, RoutingTable.record_reply(state.table, contact, now()))
     {_probe, state} = end_probe(state, contact)
     state
   end
@@ -1379,7 +1380,7 @@ defmodule Kadex.Node do
   # request timeout to answer a probe ping.
   defp count_failure(state, %Contact{id: id} = contact) do
     {outcome, table} = RoutingTable.record_failure(state.table, contact, now())
-    state = put_table(state, id, table)
+    state = put_table(state, contact, table)
 
     cond do
       outcome in [:counted, :within_window] ->
@@ -1407,50 +1408,50 @@ defmodule Kadex.Node do
     end
   end
 
-  # Every table write touches the bucket of one identifier, so comparing that
-  # bucket and its replacement cache finds every contact it changed.
-  defp put_table(state, id, table) do
+  # A write can change membership in one bucket and its cache. Only the
+  # contact that answered or failed can change health while keeping its slot.
+  defp put_table(state, %Contact{id: id} = contact, table) do
     old = state.table
+    state = %{state | table: table}
     old_bucket = RoutingTable.bucket(old, id)
     old_waiting = RoutingTable.replacements(old, id)
     bucket = RoutingTable.bucket(table, id)
     waiting = RoutingTable.replacements(table, id)
 
-    changes =
-      for(
-        contact <- bucket,
-        contact not in old_bucket,
-        do: {contact, entered(contact, old_waiting)}
-      ) ++
-        for(
-          contact <- waiting,
-          contact not in (old_waiting ++ old_bucket),
-          do: {contact, :waiting}
-        ) ++
-        for(contact <- old_bucket, contact not in bucket, do: {contact, :removed}) ++
-        for(contact <- old_waiting, contact not in (waiting ++ bucket), do: {contact, :dropped}) ++
-        for(
-          contact <- bucket,
-          contact in old_bucket,
-          change = health_change(old, table, contact),
-          do: {contact, change}
-        )
+    if old_bucket == bucket and old_waiting == waiting do
+      emit_change(state, contact, health_change(old, table, contact))
+    else
+      emit_membership_changes(state, old_bucket, bucket, old_waiting, waiting)
+    end
 
-    index = ID.bucket_index(state.id, id)
-
-    Enum.each(changes, fn {contact, change} ->
-      emit(state, [:routing_table, :changed], %{}, %{
-        contact: contact,
-        bucket: index,
-        change: change,
-        failures: RoutingTable.failures(table, contact)
-      })
-    end)
-
-    %{state | table: table}
+    state
   end
 
-  defp entered(contact, old_waiting), do: if(contact in old_waiting, do: :promoted, else: :added)
+  # Free slots before filling them so subscribers never overfill a bucket.
+  defp emit_membership_changes(state, old_bucket, bucket, old_waiting, waiting) do
+    Enum.each(old_bucket -- bucket, &emit_change(state, &1, :removed))
+
+    for peer <- old_waiting -- waiting, peer not in bucket do
+      emit_change(state, peer, :dropped)
+    end
+
+    for peer <- bucket -- old_bucket do
+      emit_change(state, peer, if(peer in old_waiting, do: :promoted, else: :added))
+    end
+
+    Enum.each(waiting -- old_waiting, &emit_change(state, &1, :waiting))
+  end
+
+  defp emit_change(_state, _contact, nil), do: :ok
+
+  defp emit_change(state, contact, change) do
+    emit(state, [:routing_table, :changed], %{}, %{
+      contact: contact,
+      bucket: ID.bucket_index(state.id, contact.id),
+      change: change,
+      failures: RoutingTable.failures(state.table, contact)
+    })
+  end
 
   defp health_change(old, table, contact) do
     before = RoutingTable.failures(old, contact)

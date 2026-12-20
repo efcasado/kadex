@@ -69,6 +69,19 @@ defmodule Kadex.TelemetryTest do
     assert [{0, [^second_contact], []}] = RoutingTable.buckets(Kadex.routing_table(first))
   end
 
+  test "untagged messages are reported without a type or request ID", %{first: id} do
+    first = start_node(id)
+
+    for message <- [:malformed, {42, <<1::64>>}] do
+      :ok = LocalProcess.deliver(self(), first, message)
+
+      assert_receive {[:kadex, :message, :received], _measurements,
+                      %{node_id: ^id, message: ^message, type: nil, request_id: nil}}
+    end
+
+    assert RoutingTable.buckets(Kadex.routing_table(first)) == []
+  end
+
   test "a caller looking up its own identifier is not joining", %{first: id} do
     first = start_node(id)
     assert Kadex.find_node(first, id) == []
@@ -99,7 +112,7 @@ defmodule Kadex.TelemetryTest do
                      %{contact: ^second_contact, change: :stale, failures: 1}}
   end
 
-  test "a newcomer waits for a full bucket and replaces a stale contact", ids do
+  test "a newcomer waits until the stale contact has left its slot", %{first: id} = ids do
     first = start_node(ids.first, k: 1, stale_after: 1)
     second = start_node(ids.second)
     third = start_node(ids.third)
@@ -110,16 +123,16 @@ defmodule Kadex.TelemetryTest do
     stop_supervised!(ids.second)
     assert {:ok, ^third_contact} = Kadex.ping(first, third_contact.endpoint)
 
-    assert_receive {[:kadex, :routing_table, :changed], _measurements,
-                    %{contact: ^third_contact, change: :waiting}},
-                   1_000
-
-    assert_receive {[:kadex, :routing_table, :changed], _measurements,
-                    %{contact: ^second_contact, change: :removed}},
-                   1_000
-
-    assert_receive {[:kadex, :routing_table, :changed], _measurements,
-                    %{contact: ^third_contact, change: :promoted}}
+    # Match the node only, so selective receive cannot hide a change out of order.
+    for {change, contact} <- [
+          added: second_contact,
+          waiting: third_contact,
+          removed: second_contact,
+          promoted: third_contact
+        ] do
+      assert_receive {[:kadex, :routing_table, :changed], _, %{node_id: ^id} = metadata}, 1_000
+      assert %{change: ^change, contact: ^contact} = metadata
+    end
   end
 
   test "a full replacement cache drops the oldest waiting contact", %{first: id} = ids do
@@ -166,14 +179,52 @@ defmodule Kadex.TelemetryTest do
                      %{node_id: ^id, contact: ^contact, change: :recovered, failures: 0}}
   end
 
-  test "a write is a lookup of its own kind", ids do
+  test "a bucket refresh has its own reason", %{first: id} = ids do
+    first = start_node(id, refresh_interval: 150)
+    second = start_node(ids.second)
+    contact = Kadex.contact(second)
+    assert {:ok, ^contact} = Kadex.ping(first, contact.endpoint)
+
+    assert_receive {[:kadex, :lookup, :start], _measurements,
+                    %{node_id: ^id, ref: ref, kind: :find_node, reason: :refresh}},
+                   1_000
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
+                    %{ref: ^ref, reason: :refresh, result: [^contact]}}
+  end
+
+  test "a caller exiting cancels its lookup", ids do
+    first = start_node(ids.first, request_timeout: 2_000)
+    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
+    caller = Task.async(fn -> Kadex.find_node(first, ids.first) end)
+
+    assert_receive {[:kadex, :lookup, :start], _, %{ref: ref, reason: :caller}}
+    assert_receive {LocalProcess, ^first, {:find_node, _, _, _}}
+    Task.shutdown(caller, :brutal_kill)
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
+                    %{ref: ^ref, result: {:error, :cancelled}}}
+  end
+
+  test "reads and writes report the result of each lookup", ids do
     first = start_node(ids.first)
     second = start_node(ids.second)
+    key = <<1::160>>
+    assert {:ok, 1} = Kadex.put(first, key, "value")
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 0},
+                    %{kind: :put, reason: :caller, target: ^key, result: {:ok, 1}}}
+
     assert Kadex.join(second, Kadex.contact(first).endpoint) == :ok
 
-    assert {:ok, 2} = Kadex.put(first, <<1::160>>, "value")
+    assert {:ok, "value"} = Kadex.get(second, key)
 
-    assert_receive {[:kadex, :lookup, :stop], _measurements,
-                    %{kind: :put, reason: :caller, target: <<1::160>>, result: {:ok, 2}}}
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
+                    %{kind: :find_value, target: ^key, result: {:ok, "value"}}}
+
+    assert {:ok, 2} = Kadex.delete(second, key)
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
+                    %{kind: :delete, target: ^key, result: {:ok, 2}}}
   end
 end
