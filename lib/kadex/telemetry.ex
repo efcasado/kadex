@@ -2,15 +2,17 @@ defmodule Kadex.Telemetry do
   @moduledoc """
   The [`:telemetry`](https://hexdocs.pm/telemetry) events a node emits.
 
-  Every event is emitted by `Kadex.Node`, in the node's own process, after
-  the change it describes. Its measurements always include
+  The node emits each event in its own process after the change it
+  describes. Its measurements always include
   `:monotonic_time` and its metadata always includes `:node_id`, the
   identifier of the node that emitted it. Durations are in native time
   units; convert them with `System.convert_time_unit/3`.
 
   Handlers run in the node, so a slow handler slows the node and one that
   raises is detached by `:telemetry`. Forward events to another process for
-  heavy work.
+  heavy work. A handler cannot call back into the same node. Messages and
+  lookup results can contain application values, so choose which fields to
+  log.
 
   ## Messages
 
@@ -38,8 +40,8 @@ defmodule Kadex.Telemetry do
 
   ## Routing table
 
-    * `[:kadex, :routing_table, :changed]` - a contact entered, left or
-      moved within the table, or its health changed. One event per contact.
+    * `[:kadex, :routing_table, :changed]` - bucket membership, cache
+      membership or a failure count changed. One event per affected contact.
       * Metadata: `:contact`, `:bucket` (its index), `:failures` (its
         failed requests in a row) and `:change`, one of:
         * `:added` - it took a bucket slot.
@@ -52,8 +54,10 @@ defmodule Kadex.Telemetry do
           until a newcomer needs it.
         * `:recovered` - a contact with failures answered again.
 
-  `Kadex.routing_table/1` reads the whole table once, for a subscriber that
-  starts late.
+  A node reports a removal or drop before the contact that takes its place.
+  A promotion moves the contact out of the cache without a separate drop.
+  A change in last-seen order alone emits no event. Read a fresh snapshot
+  with `Kadex.routing_table/1` when you need the exact order.
 
   ## Lookups
 

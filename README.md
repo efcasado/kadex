@@ -99,6 +99,20 @@ Kadex.contact(node).endpoint
 See `Kadex.Transport.UDP` for the wire format. Malformed datagrams are
 ignored.
 
+### Observing a node
+
+Kadex emits `:telemetry` events for messages, request timeouts, routing
+table changes and lookups. `Kadex.Telemetry`
+lists the measurements and metadata for each event.
+
+To see which contacts a node knows and which are waiting for a slot, read
+its routing table from outside the telemetry handler.
+
+```elixir
+MyApp.DHT |> Kadex.routing_table() |> Kadex.RoutingTable.buckets()
+# => [{bucket_index, contacts, replacements}, ...]
+```
+
 ## How it works
 
 [How Kadex works](guides/how-kadex-works.md) follows a node through its life,
@@ -133,4 +147,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Distributed under the MIT License. See [LICENSE](LICENSE) for details.
+Distributed under the MIT License. See [LICENSE](https://github.com/efcasado/kadex/blob/main/LICENSE) for details.
