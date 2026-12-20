@@ -1,1 +1,1 @@
-ExUnit.start(exclude: [:measurement])
+ExUnit.start()

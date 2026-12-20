@@ -217,8 +217,9 @@ doesn't reset it either, since that call asks an endpoint, not a contact.
 How much do these rules help? Under 20% packet loss a ping fails 36% of the
 time (1 − 0.8², losing either the ping or the pong), so the paper's first
 rule would evict a live contact on more than a third of its checks. A model
-of Kadex's table ([#23](https://github.com/efcasado/kadex/pull/23)), which
-overstates evictions on purpose, puts the chance at about 2.5%.
+of Kadex's table, built to choose the default `:stale_after` in
+[#23](https://github.com/efcasado/kadex/pull/23), put the chance at about
+2.5%, and it overstated evictions on purpose.
 
 ## Probes
 
