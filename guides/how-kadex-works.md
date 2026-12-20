@@ -8,7 +8,8 @@ Kadex is an Elixir implementation of
 [Kademlia](https://pdos.csail.mit.edu/~petar/papers/maymounkov-kademlia-lncs.pdf),
 the protocol Petar Maymounkov and David Mazières described in 2002. This
 guide follows one node through its life: how it measures distance, whom it
-remembers, how it finds other nodes, and how it decides whom to forget.
+remembers, how it finds other nodes, how it stores and finds values, and how
+it decides whom to forget.
 Kadex stays close to the paper, and the few places where it doesn't are
 pointed out along the way, each with its reason.
 
@@ -89,9 +90,14 @@ explains what it does instead.
 
 ## Messages
 
-Nodes speak four messages, defined in `Kadex.Message`: `PING` and its answer
-`PONG`, and `FIND_NODE` and its answer `NODES`, which lists up to `k`
-contacts the answering node knows closest to the target.
+Nodes speak the messages defined in `Kadex.Message`. `PING` and its answer
+`PONG` check liveness. `FIND_NODE` and its answer `NODES`, which lists up to
+`k` contacts the answering node knows closest to the target, route lookups.
+`FIND_VALUE` asks for the value under a key instead: the answer is `VALUE`
+with the value, `DELETED` when the key holds a tombstone, or `NODES` when
+the asked node holds neither, which sends the lookup on. `STORE` and
+`DELETE` write a value or a tombstone under a key and answer `ACCEPTED`,
+`EXISTS`, `DELETED` or `REFUSED`.
 
 ```mermaid
 sequenceDiagram
@@ -146,6 +152,60 @@ the answer is complete. The node process does the rest. It sends the
 queries, times them, and feeds the results back in. That split lets the
 lookup's logic be tested on its own, with property tests that run it over
 simulated networks.
+
+## Values
+
+A node keeps a small store of values under keys, a `Kadex.Store`, split the
+way transports are: the store holds the rules, pure and taking an explicit
+`now`, and a backend holds the entries. An entry is a value or a tombstone
+with an expiry on the node's own monotonic clock, and an entry whose expiry
+has passed counts as missing everywhere.
+
+`Kadex.put/4` stores a value on the `k` nodes closest to its key, in two
+phases. It runs a lookup for the key, then sends a `STORE` to the closest
+nodes the lookup found, the local node among them when fewer than `k` of the
+result are closer to the key than it is.
+
+```mermaid
+sequenceDiagram
+    participant A as Node A, the publisher
+    participant B as A holder
+    A->>B: FIND_NODE key, request ID r (the lookup)
+    B->>A: NODES contacts closest to key, request ID r
+    Note over A: The lookup ends with the k closest<br>and the stores begin
+    A->>B: STORE key, ttl, value, request ID s
+    B->>A: ACCEPTED, or EXISTS, DELETED, REFUSED, request ID s
+```
+
+A holder that already holds another value answers `EXISTS`, one that holds
+a tombstone answers `DELETED`, and the put fails with that reason even when
+other holders took the value, so a racing writer or a squatter is never
+hidden. Putting the same value again extends its expiry, which is how a
+publisher keeps a value alive.
+
+`Kadex.get/3` answers from the node's own entry when it has one, under the
+same rules as an answer from a peer, and otherwise runs a value lookup:
+`FIND_VALUE` instead of `FIND_NODE`, ending at the first node that answers
+for the key, with a value or a tombstone. A lookup that ends without an
+answer finds nothing. With `:verify`, a function checks each value, the
+local one included, and a rejected value counts as a failed query and sends
+the lookup on, which is how a content-addressed key skips a holder that
+serves a wrong value.
+
+`Kadex.delete/3` works like a put, sending `DELETE` instead. Every node it
+reaches writes a tombstone, whether or not it held the key, lasting the
+delete's `:ttl` whatever the value's expiry, so a `STORE` and a `DELETE` end
+the same whichever arrives first. A publisher that passes its value's `:ttl`
+frees the key when the value would have expired. Delete is best effort beyond the `k` closest: a node that held
+the value earlier and has since dropped out of them keeps it until it
+expires, and a get that reaches it first finds the value.
+
+Values expire unless the application puts them again. Holders never
+republish, and nodes don't hand values to newcomers (§2.5 is left to the
+application), so a publisher keeps a value alive by putting it again before
+its `:ttl` passes, at half the `:ttl` to be safe. Each holder caps the
+`:ttl` at its own `:expire_after`, 24 hours by default as in the paper, so
+the `:ttl` is the longest a value lives, not a promise.
 
 ## Joining and staying current
 
@@ -292,7 +352,7 @@ endpoint has stopped answering.
 ## Where to go from here
 
 The pure modules are the easiest way into the code: `Kadex.ID`,
-`Kadex.RoutingTable` and `Kadex.Lookup`, each tested on its own, with
-property tests. The node process in
+`Kadex.RoutingTable`, `Kadex.Lookup` and `Kadex.Store`, each tested on its
+own, with property tests. The node process in
 [`lib/kadex/node.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/node.ex)
 ties them to a transport and timers, and `Kadex` is its public API.

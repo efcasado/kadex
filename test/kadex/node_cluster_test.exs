@@ -7,7 +7,7 @@ defmodule Kadex.NodeClusterTest do
   # Failed nodes make their supervisor log errors.
   @moduletag :capture_log
 
-  alias Kadex.{ID, LossyTransport, Node, RoutingTable}
+  alias Kadex.{ID, LossyTransport, Node, RoutingTable, Store}
   alias Kadex.Transport.LocalProcess
 
   # Kademlia promises no exact routing tables, but with no loss and nodes
@@ -84,6 +84,155 @@ defmodule Kadex.NodeClusterTest do
       assert stuck(nodes, live, failed) != []
       make_way(nodes, live, failed, 5)
     end)
+  end
+
+  property "a value put from any node is found from every other node" do
+    check all k <- integer(2..8),
+              ids <- value_cluster_ids(),
+              seed <- integer(),
+              key <- id(),
+              writer <- member_of(ids),
+              max_runs: 5 do
+      with_cluster(ids, [k: k], fn nodes ->
+        assert nodes |> join(ids, seed) |> Enum.uniq() == [:ok]
+        refresh(nodes, ids)
+
+        assert {:ok, _count} = Node.put(nodes[writer], key, "value", ttl: 60_000)
+
+        for id <- ids -- [writer] do
+          assert Node.get(nodes[id], key) == {:ok, "value"}
+        end
+      end)
+    end
+  end
+
+  property "a different value is refused, and of two racing writers at least one conflicts" do
+    check all k <- integer(2..8),
+              ids <- value_cluster_ids(),
+              seed <- integer(),
+              key <- id(),
+              race_key <- id(),
+              writer <- member_of(ids),
+              other <- member_of(ids -- [writer]),
+              max_runs: 5 do
+      with_cluster(ids, [k: k], fn nodes ->
+        join(nodes, ids, seed)
+        refresh(nodes, ids)
+
+        assert {:ok, _count} = Node.put(nodes[writer], key, "first", ttl: 60_000)
+        assert Node.put(nodes[other], key, "second", ttl: 60_000) == {:error, :exists}
+
+        first = Task.async(fn -> Node.put(nodes[writer], race_key, "a", ttl: 60_000) end)
+        second = Task.async(fn -> Node.put(nodes[other], race_key, "b", ttl: 60_000) end)
+        results = [Task.await(first, 30_000), Task.await(second, 30_000)]
+
+        assert Enum.any?(results, &match?({:error, :exists}, &1))
+      end)
+    end
+  end
+
+  property "after a delete every node gets not_found, and the key frees when the value would have expired" do
+    check all k <- integer(2..8),
+              ids <- value_cluster_ids(),
+              seed <- integer(),
+              key <- id(),
+              writer <- member_of(ids),
+              max_runs: 5 do
+      with_cluster(ids, [k: k], fn nodes ->
+        join(nodes, ids, seed)
+        refresh(nodes, ids)
+
+        assert {:ok, _count} = Node.put(nodes[writer], key, "value", ttl: 300)
+        assert {:ok, _count} = Node.delete(nodes[writer], key, ttl: 300)
+
+        # Delete is best effort beyond the k closest: a holder the delete
+        # missed keeps the value until it expires, and a get that reaches it
+        # first finds it. Every copy expires within the ttls, so every node
+        # gets not_found shortly after.
+        eventually(fn ->
+          Enum.all?(ids, fn id -> Node.get(nodes[id], key) == {:error, :not_found} end)
+        end)
+
+        # A tombstone lasts the delete's ttl (D7), so a publisher that passes
+        # its value's ttl frees the key when the value would have expired.
+        # Both ttls are 300 ms here,
+        # counted from before the delete returned; retrying the put instead of
+        # waiting would poison itself, since a retry that reaches expired
+        # tombstones stores the value and the next retry conflicts with it.
+        Process.sleep(350)
+        assert {:ok, _count} = Node.put(nodes[writer], key, "new", ttl: 60_000)
+      end)
+    end
+  end
+
+  property "a value is still found after up to a third of its holders are killed" do
+    check all k <- integer(3..8),
+              ids <- value_cluster_ids(),
+              seed <- integer(),
+              key <- id(),
+              writer <- member_of(ids),
+              max_runs: 5 do
+      with_cluster(ids, [k: k, request_timeout: 200], fn nodes ->
+        join(nodes, ids, seed)
+        refresh(nodes, ids)
+
+        assert {:ok, count} = Node.put(nodes[writer], key, "value", ttl: 60_000)
+        holders = holders(nodes, key, "value")
+        assert length(holders) == count
+
+        killed = Enum.take(holders, min(max(div(count, 3), 1), count - 1))
+        for id <- killed, do: Process.exit(nodes[id], :kill)
+
+        for id <- (ids -- holders) -- killed do
+          assert Node.get(nodes[id], key, timeout: 5_000) == {:ok, "value"}
+        end
+      end)
+    end
+  end
+
+  property "verify finds the value when a holder serves a wrong one" do
+    check all k <- integer(2..8),
+              ids <- value_cluster_ids(),
+              seed <- integer(),
+              key <- id(),
+              writer <- member_of(ids),
+              max_runs: 5 do
+      with_cluster(ids, [k: k], fn nodes ->
+        join(nodes, ids, seed)
+        refresh(nodes, ids)
+
+        assert {:ok, _count} = Node.put(nodes[writer], key, "right", ttl: 60_000)
+        holders = holders(nodes, key, "right")
+        assert holders != []
+
+        corrupted = Enum.random(holders)
+        corrupt(nodes, corrupted, key, "wrong")
+
+        for id <- ids do
+          assert Node.get(nodes[id], key, verify: &(&1 == "right")) == {:ok, "right"}
+        end
+      end)
+    end
+  end
+
+  property "with a short ttl the value is gone from every node once it passes" do
+    check all k <- integer(2..8),
+              ids <- value_cluster_ids(),
+              seed <- integer(),
+              key <- id(),
+              writer <- member_of(ids),
+              max_runs: 5 do
+      with_cluster(ids, [k: k], fn nodes ->
+        join(nodes, ids, seed)
+        refresh(nodes, ids)
+
+        assert {:ok, _count} = Node.put(nodes[writer], key, "value", ttl: 100)
+
+        eventually(fn ->
+          Enum.all?(ids, fn id -> Node.get(nodes[id], key) == {:error, :not_found} end)
+        end)
+      end)
+    end
   end
 
   # Failed contacts in buckets that have replacements waiting.
@@ -204,4 +353,42 @@ defmodule Kadex.NodeClusterTest do
   end
 
   defp contact_ids(contacts), do: Enum.map(contacts, & &1.id)
+
+  # Value properties use smaller clusters than routing ones: every get is a
+  # multi-hop lookup, and a dozen nodes already make lookups take several hops.
+  defp value_cluster_ids do
+    scale(uniq_list_of(id(), min_length: 12, max_length: 20), fn _size -> 20 end)
+  end
+
+  defp holders(nodes, key, value) do
+    for {id, node} <- nodes,
+        Store.get(:sys.get_state(node).store, key, now()) == {:ok, value},
+        do: id
+  end
+
+  # Overwrites a holder's entry behind the store's rules, to serve a wrong value.
+  defp corrupt(nodes, id, key, value) do
+    :sys.replace_state(nodes[id], fn state ->
+      store = state.store
+      entry = {:value, value, now() + 60_000}
+      backend_state = store.backend.put(store.backend_state, key, entry)
+      %{state | store: %{store | backend_state: backend_state}}
+    end)
+  end
+
+  defp eventually(fun, tries \\ 100) do
+    cond do
+      fun.() ->
+        :ok
+
+      tries == 0 ->
+        flunk("the cluster never got there")
+
+      true ->
+        Process.sleep(20)
+        eventually(fun, tries - 1)
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
 end

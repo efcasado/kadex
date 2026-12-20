@@ -193,6 +193,75 @@ defmodule Kadex.Node do
     |> raise_argument_error()
   end
 
+  @spec get(GenServer.server(), ID.t(), keyword()) :: {:ok, binary()} | {:error, :not_found}
+  def get(node, key, opts \\ []) when is_list(opts) do
+    unless ID.valid?(key) do
+      raise ArgumentError, "expected a 20-byte identifier"
+    end
+
+    opts = Keyword.validate!(opts, timeout: @default_lookup_timeout, verify: nil)
+    timeout = Keyword.fetch!(opts, :timeout)
+    verify = Keyword.fetch!(opts, :verify)
+
+    validate_timeout!(timeout)
+
+    unless is_nil(verify) or is_function(verify, 1) do
+      raise ArgumentError, "expected :verify to be nil or a one-argument function"
+    end
+
+    node
+    |> GenServer.call({:get, key, timeout, verify}, timeout + 1_000)
+    |> raise_argument_error()
+  end
+
+  @spec put(GenServer.server(), ID.t(), binary(), keyword()) ::
+          {:ok, pos_integer()} | {:error, :exists | :deleted | :not_stored}
+  def put(node, key, value, opts \\ []) when is_list(opts) do
+    unless ID.valid?(key) do
+      raise ArgumentError, "expected a 20-byte identifier"
+    end
+
+    unless is_binary(value) do
+      raise ArgumentError, "expected a binary value"
+    end
+
+    opts = Keyword.validate!(opts, ttl: nil, timeout: @default_lookup_timeout)
+    ttl = Keyword.fetch!(opts, :ttl)
+    timeout = Keyword.fetch!(opts, :timeout)
+
+    validate_write_opts!(ttl, timeout)
+
+    node
+    |> GenServer.call({:put, key, value, ttl, timeout}, timeout + 1_000)
+    |> raise_argument_error()
+  end
+
+  @spec delete(GenServer.server(), ID.t(), keyword()) ::
+          {:ok, pos_integer()} | {:error, :not_deleted}
+  def delete(node, key, opts \\ []) when is_list(opts) do
+    unless ID.valid?(key) do
+      raise ArgumentError, "expected a 20-byte identifier"
+    end
+
+    opts = Keyword.validate!(opts, ttl: nil, timeout: @default_lookup_timeout)
+    ttl = Keyword.fetch!(opts, :ttl)
+    timeout = Keyword.fetch!(opts, :timeout)
+
+    validate_write_opts!(ttl, timeout)
+
+    node
+    |> GenServer.call({:delete, key, ttl, timeout}, timeout + 1_000)
+    |> raise_argument_error()
+  end
+
+  defp validate_write_opts!(ttl, timeout) do
+    validate_timeout!(timeout)
+
+    unless is_nil(ttl) or (is_integer(ttl) and ttl > 0) do
+      raise ArgumentError, "expected a positive :ttl"
+    end
+  end
+
   @spec join(GenServer.server(), Kadex.Transport.endpoint(), timeout: pos_integer()) ::
           :ok | {:error, :unreachable | :own_endpoint}
   def join(node, endpoint, opts \\ []) when is_list(opts) do
@@ -304,6 +373,80 @@ defmodule Kadex.Node do
     end
   end
 
+  def handle_call({:get, key, timeout, verify}, {_caller, _tag} = from, state) do
+    if is_integer(timeout) and timeout > state.request_timeout do
+      get_answer(state, key, timeout, verify, from)
+    else
+      {:reply, {:argument_error, "expected a timeout longer than the request timeout"}, state}
+    end
+  end
+
+  def handle_call({:put, key, value, ttl, timeout}, {caller, _tag} = from, state) do
+    cond do
+      not is_binary(value) ->
+        {:reply, {:argument_error, "expected a binary value"}, state}
+
+      byte_size(value) > state.max_value_size ->
+        {:reply, {:argument_error, "expected a value up to #{state.max_value_size} bytes"}, state}
+
+      not is_integer(timeout) or timeout <= 2 * state.request_timeout ->
+        {:reply, {:argument_error, "expected a timeout longer than twice the request timeout"},
+         state}
+
+      true ->
+        owner = {:caller, from, Process.monitor(caller)}
+        ttl = ttl || state.expire_after
+
+        {:noreply,
+         start_lookup(state, key, owner, timeout - state.request_timeout, :store, %{
+           ttl: ttl,
+           value: value
+         })}
+    end
+  end
+
+  def handle_call({:delete, key, ttl, timeout}, {caller, _tag} = from, state) do
+    if is_integer(timeout) and timeout > 2 * state.request_timeout do
+      owner = {:caller, from, Process.monitor(caller)}
+
+      {:noreply,
+       start_lookup(state, key, owner, timeout - state.request_timeout, :delete, %{
+         ttl: ttl || state.expire_after
+       })}
+    else
+      {:reply, {:argument_error, "expected a timeout longer than twice the request timeout"},
+       state}
+    end
+  end
+
+  defp get_answer(state, key, timeout, verify, from) do
+    case Store.get(state.store, key, now()) do
+      {:ok, value} ->
+        if verify_value?(verify, value),
+          do: {:reply, {:ok, value}, state},
+          else: start_value_lookup(state, key, timeout, verify, from)
+
+      :deleted ->
+        {:reply, {:error, :not_found}, state}
+
+      :error ->
+        start_value_lookup(state, key, timeout, verify, from)
+    end
+  end
+
+  defp start_value_lookup(state, key, timeout, verify, {caller, _tag} = from) do
+    owner = {:caller, from, Process.monitor(caller)}
+    {:noreply, start_lookup(state, key, owner, timeout, :value, %{verify: verify})}
+  end
+
+  defp verify_value?(nil, _value), do: true
+
+  defp verify_value?(verify, value) do
+    !!verify.(value)
+  catch
+    _kind, _reason -> false
+  end
+
   @impl true
   def handle_info({:request_timeout, request_id}, state) do
     case state.requests do
@@ -319,6 +462,11 @@ defmodule Kadex.Node do
          state
          |> update_lookup(ref, &Lookup.put_failure(&1, request.contact))
          |> send_queries(ref)}
+
+      %{^request_id => %{owner: {:write, ref}, contact: contact}} ->
+        {_outcome, state} = count_failure(state, contact)
+        state = %{state | requests: Map.delete(state.requests, request_id)}
+        {:noreply, note_write_answer(state, ref, nil)}
 
       %{^request_id => %{owner: :probe, timed_out?: false} = request} ->
         state = put_in(state.requests[request_id].timed_out?, true)
@@ -337,7 +485,11 @@ defmodule Kadex.Node do
   end
 
   def handle_info({:lookup_deadline, ref}, state) do
-    {:noreply, if(Map.has_key?(state.lookups, ref), do: finish(state, ref), else: state)}
+    cond do
+      match?(%{^ref => %{phase: 2}}, state.lookups) -> {:noreply, state}
+      Map.has_key?(state.lookups, ref) -> {:noreply, finish(state, ref)}
+      true -> {:noreply, state}
+    end
   end
 
   def handle_info({:timeout, timer, :refresh}, %{refresh_timer: timer} = state)
@@ -497,7 +649,109 @@ defmodule Kadex.Node do
     end
   end
 
+  defp handle_peer_message(state, endpoint, {:value, request_id, sender_id, value})
+       when is_binary(value) do
+    case state.requests do
+      %{
+        ^request_id =>
+          %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
+      } ->
+        answer_value(state, ref, request_id, request, sender_id, endpoint, value)
+
+      _requests ->
+        state
+    end
+  end
+
+  defp handle_peer_message(state, endpoint, {:deleted, request_id, sender_id}) do
+    case state.requests do
+      %{
+        ^request_id =>
+          %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
+      } ->
+        answer_deleted(state, ref, request_id, request, sender_id, endpoint)
+
+      %{
+        ^request_id =>
+          %{owner: {:write, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
+      } ->
+        write_reply(state, ref, request_id, request, sender_id, endpoint, :deleted)
+
+      _requests ->
+        state
+    end
+  end
+
+  defp handle_peer_message(state, endpoint, {:accepted, request_id, sender_id}) do
+    match_write_reply(state, endpoint, request_id, sender_id, :accepted)
+  end
+
+  defp handle_peer_message(state, endpoint, {:exists, request_id, sender_id}) do
+    match_write_reply(state, endpoint, request_id, sender_id, :exists)
+  end
+
+  defp handle_peer_message(state, endpoint, {:refused, request_id, sender_id}) do
+    match_write_reply(state, endpoint, request_id, sender_id, :refused)
+  end
+
   defp handle_peer_message(state, _endpoint, _message), do: state
+
+  defp answer_value(state, ref, request_id, request, sender_id, endpoint, value) do
+    entry = Map.fetch!(state.lookups, ref)
+
+    if entry.kind != :value do
+      state
+    else
+      state = cancel_request(state, request_id, request)
+      state = state |> heard_from(sender_id, endpoint) |> replied(request.contact)
+
+      if accepted_value?(state, Map.get(entry, :verify), value) do
+        finish_value(state, ref, {:ok, value})
+      else
+        state
+        |> update_lookup(ref, &Lookup.put_failure(&1, request.contact))
+        |> send_queries(ref)
+      end
+    end
+  end
+
+  defp answer_deleted(state, ref, request_id, request, sender_id, endpoint) do
+    if Map.fetch!(state.lookups, ref).kind != :value do
+      state
+    else
+      state = cancel_request(state, request_id, request)
+      state = state |> heard_from(sender_id, endpoint) |> replied(request.contact)
+      finish_value(state, ref, {:error, :not_found})
+    end
+  end
+
+  defp accepted_value?(state, verify, value) do
+    byte_size(value) <= state.max_value_size and verify_value?(verify, value)
+  end
+
+  defp match_write_reply(state, endpoint, request_id, sender_id, outcome) do
+    case state.requests do
+      %{
+        ^request_id =>
+          %{owner: {:write, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
+      } ->
+        write_reply(state, ref, request_id, request, sender_id, endpoint, outcome)
+
+      _requests ->
+        state
+    end
+  end
+
+  defp write_reply(state, ref, request_id, request, sender_id, endpoint, outcome) do
+    state = cancel_request(state, request_id, request)
+    state = state |> heard_from(sender_id, endpoint) |> replied(request.contact)
+    note_write_answer(state, ref, outcome)
+  end
+
+  defp cancel_request(state, request_id, request) do
+    Process.cancel_timer(request.timer)
+    %{state | requests: Map.delete(state.requests, request_id)}
+  end
 
   defp find_value_reply(state, request_id, key, sender_id) do
     case Store.get(state.store, key, now()) do
@@ -599,11 +853,17 @@ defmodule Kadex.Node do
 
   # A query that cannot be delivered fails at once.
   defp query(state, ref, contact) do
-    %{lookup: %{target: target}} = Map.fetch!(state.lookups, ref)
+    %{lookup: %{target: target}, kind: kind} = Map.fetch!(state.lookups, ref)
     request = %{owner: {:lookup, ref}, contact: contact}
     state = update_in(state.lookups[ref].queries, &(&1 + 1))
 
-    case send_request(state, contact.endpoint, request, &{:find_node, &1, state.id, target}) do
+    message =
+      case kind do
+        :value -> &{:find_value, &1, state.id, target}
+        _kind -> &{:find_node, &1, state.id, target}
+      end
+
+    case send_request(state, contact.endpoint, request, message) do
       {:ok, request_id, state} ->
         {true, update_in(state.lookups[ref].request_ids, &[request_id | &1])}
 
@@ -617,17 +877,22 @@ defmodule Kadex.Node do
     match?(%{^request_id => %{timed_out?: false}}, state.requests)
   end
 
-  defp start_lookup(state, target, owner, timeout) do
+  defp start_lookup(state, target, owner, timeout, kind \\ :node, extra \\ %{}) do
     ref = make_ref()
     closest = closest_fresh_first(state, target)
 
-    entry = %{
-      lookup: Lookup.new(state.id, target, closest, k: state.k, alpha: state.alpha),
-      owner: owner,
-      deadline_timer: Process.send_after(self(), {:lookup_deadline, ref}, timeout),
-      request_ids: [],
-      queries: 0
-    }
+    entry =
+      Map.merge(
+        %{
+          lookup: Lookup.new(state.id, target, closest, k: state.k, alpha: state.alpha),
+          owner: owner,
+          kind: kind,
+          deadline_timer: Process.send_after(self(), {:lookup_deadline, ref}, timeout),
+          request_ids: [],
+          queries: 0
+        },
+        extra
+      )
 
     state =
       if target == state.id,
@@ -640,10 +905,156 @@ defmodule Kadex.Node do
   defp finish(state, ref) do
     entry = Map.fetch!(state.lookups, ref)
 
-    with {:caller, from, _monitor} <- entry.owner,
-         do: GenServer.reply(from, Lookup.result(entry.lookup))
+    case entry.kind do
+      :node ->
+        with {:caller, from, _monitor} <- entry.owner,
+             do: GenServer.reply(from, Lookup.result(entry.lookup))
+
+        drop_lookup(state, ref)
+
+      :value ->
+        finish_value(state, ref, {:error, :not_found})
+
+      _write ->
+        start_writes(state, ref, entry)
+    end
+  end
+
+  defp finish_value(state, ref, result) do
+    entry = Map.fetch!(state.lookups, ref)
+
+    with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)
 
     drop_lookup(state, ref)
+  end
+
+  defp finish_write(state, ref) do
+    entry = Map.fetch!(state.lookups, ref)
+
+    result =
+      cond do
+        entry.conflict -> {:error, entry.conflict}
+        entry.accepted == 0 and entry.kind == :store -> {:error, :not_stored}
+        entry.accepted == 0 -> {:error, :not_deleted}
+        true -> {:ok, entry.accepted}
+      end
+
+    with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)
+
+    drop_lookup(state, ref)
+  end
+
+  defp start_writes(state, ref, entry) do
+    Process.cancel_timer(entry.deadline_timer)
+    state = %{state | requests: cancel_requests(state.requests, entry.request_ids)}
+    {local?, targets} = write_targets(state, entry)
+
+    entry =
+      Map.merge(entry, %{
+        phase: 2,
+        pending: length(targets),
+        accepted: 0,
+        conflict: nil,
+        request_ids: []
+      })
+
+    state = put_lookup(state, ref, entry)
+    state = if local?, do: apply_local_write(state, ref), else: state
+
+    state =
+      Enum.reduce(targets, state, fn contact, state ->
+        send_write(state, ref, contact)
+      end)
+
+    case Map.fetch(state.lookups, ref) do
+      {:ok, %{pending: 0}} -> finish_write(state, ref)
+      _pending -> state
+    end
+  end
+
+  defp write_targets(state, entry) do
+    key = entry.lookup.target
+    result = Lookup.result(entry.lookup)
+
+    local? =
+      Enum.count(result, &(ID.distance(key, &1.id) < ID.distance(key, state.id))) < state.k
+
+    {local?, if(local?, do: Enum.take(result, state.k - 1), else: result)}
+  end
+
+  defp apply_local_write(state, ref) do
+    entry = Map.fetch!(state.lookups, ref)
+    key = entry.lookup.target
+    now = now()
+    expires_at = now + min(entry.ttl, state.expire_after)
+
+    {outcome, state} =
+      case entry.kind do
+        :store -> local_put(state, key, entry.value, expires_at, now)
+        :delete -> local_delete(state, key, expires_at, now)
+      end
+
+    note_answer(state, ref, outcome)
+  end
+
+  defp local_put(state, key, value, expires_at, now) do
+    case Store.put(state.store, key, value, expires_at, now) do
+      {:ok, store} -> {:accepted, %{state | store: store}}
+      {:error, :exists} -> {:exists, state}
+      {:error, :deleted} -> {:deleted, state}
+      {:error, :full} -> {:refused, state}
+    end
+  end
+
+  defp local_delete(state, key, expires_at, now) do
+    case Store.delete(state.store, key, expires_at, now) do
+      {:ok, store} -> {:accepted, %{state | store: store}}
+      {:error, :full} -> {:refused, state}
+    end
+  end
+
+  defp send_write(state, ref, contact) do
+    entry = Map.fetch!(state.lookups, ref)
+    key = entry.lookup.target
+    request = %{owner: {:write, ref}, contact: contact}
+
+    message =
+      case entry.kind do
+        :store -> &{:store, &1, state.id, key, entry.ttl, entry.value}
+        :delete -> &{:delete, &1, state.id, key, entry.ttl}
+      end
+
+    case send_request(state, contact.endpoint, request, message) do
+      {:ok, request_id, state} ->
+        update_in(state.lookups[ref].request_ids, &[request_id | &1])
+
+      :error ->
+        {_outcome, state} = count_failure(state, contact)
+        note_write_answer(state, ref, nil)
+    end
+  end
+
+  defp note_answer(state, ref, outcome) do
+    entry = Map.fetch!(state.lookups, ref)
+    accepted = if outcome == :accepted, do: entry.accepted + 1, else: entry.accepted
+
+    conflict =
+      case {outcome, entry.conflict} do
+        {:deleted, _conflict} -> :deleted
+        {:exists, nil} -> :exists
+        {_outcome, conflict} -> conflict
+      end
+
+    put_lookup(state, ref, %{entry | accepted: accepted, conflict: conflict})
+  end
+
+  defp note_write_answer(state, ref, outcome) do
+    state = note_answer(state, ref, outcome)
+    entry = Map.fetch!(state.lookups, ref)
+    pending = entry.pending - 1
+    state = put_lookup(state, ref, %{entry | pending: pending})
+
+    if pending == 0, do: finish_write(state, ref), else: state
   end
 
   # Ending a lookup cancels its request timers without counting failures.
@@ -655,20 +1066,22 @@ defmodule Kadex.Node do
     with {:caller, _from, monitor} <- entry.owner,
          do: Process.demonitor(monitor, [:flush])
 
-    requests =
-      Enum.reduce(entry.request_ids, state.requests, fn request_id, requests ->
-        case Map.pop(requests, request_id) do
-          {nil, requests} ->
-            requests
-
-          {request, requests} ->
-            Process.cancel_timer(request.timer)
-            requests
-        end
-      end)
-
+    requests = cancel_requests(state.requests, entry.request_ids)
     state = %{state | lookups: lookups, requests: requests}
     if entry.owner == :refresh, do: refresh_next(state), else: state
+  end
+
+  defp cancel_requests(requests, request_ids) do
+    Enum.reduce(request_ids, requests, fn request_id, requests ->
+      case Map.pop(requests, request_id) do
+        {nil, requests} ->
+          requests
+
+        {request, requests} ->
+          Process.cancel_timer(request.timer)
+          requests
+      end
+    end)
   end
 
   defp put_lookup(state, ref, entry), do: %{state | lookups: Map.put(state.lookups, ref, entry)}

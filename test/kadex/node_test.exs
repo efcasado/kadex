@@ -59,7 +59,7 @@ defmodule Kadex.NodeTest do
   @request_id <<1::64>>
 
   setup do
-    %{node: start_node(), node_id: @target}
+    %{node: start_node(), node_id: @target, invalid: :not_a_binary}
   end
 
   defmacrop assert_node_sent(node, message) do
@@ -516,6 +516,456 @@ defmodule Kadex.NodeTest do
         |> RoutingTable.upsert(contact(id(2), self()))
 
       assert Node.responsible?(table, @target, id(9))
+    end
+  end
+
+  describe "getting values" do
+    test "answers from the local entry without a lookup", %{node: node} do
+      key = id(10)
+      assert Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) == {:ok, 1}
+      assert Node.get(node, key) == {:ok, "value"}
+      refute_received {LocalProcess, ^node, {:find_value, _request_id, _node_id, _key}}
+      assert Process.info(node, :monitors) == {:monitors, []}
+    end
+
+    test "answers not_found under a local tombstone", %{node: node} do
+      key = id(10)
+      assert Node.delete(node, key, ttl: 60_000, timeout: 60_000) == {:ok, 1}
+      assert Node.get(node, key) == {:error, :not_found}
+      refute_received {LocalProcess, ^node, {:find_value, _request_id, _node_id, _key}}
+      assert Process.info(node, :monitors) == {:monitors, []}
+    end
+
+    test "runs a value lookup and ends at the first value reply", %{
+      node: node,
+      node_id: node_id
+    } do
+      meet(node, self(), id(1))
+      key = id(10)
+      task = Task.async(fn -> Node.get(node, key) end)
+
+      assert_node_sent(node, {:find_value, request_id, ^node_id, ^key})
+      send_as(self(), node, {:value, request_id, id(1), "value"})
+
+      assert Task.await(task) == {:ok, "value"}
+      assert :sys.get_state(node).lookups == %{}
+      assert :sys.get_state(node).requests == %{}
+    end
+
+    test "ends the value lookup at a deleted reply", %{node: node, node_id: node_id} do
+      meet(node, self(), id(1))
+      key = id(10)
+      task = Task.async(fn -> Node.get(node, key) end)
+
+      assert_node_sent(node, {:find_value, request_id, ^node_id, ^key})
+      send_as(self(), node, {:deleted, request_id, id(1)})
+
+      assert Task.await(task) == {:error, :not_found}
+    end
+
+    test "answers not_found when the lookup ends without an answer", %{node_id: node_id} do
+      node = start_node(request_timeout: 100)
+      meet(node, self(), id(1))
+      key = id(10)
+      task = Task.async(fn -> Node.get(node, key, timeout: 300) end)
+
+      assert_node_sent(node, {:find_value, request_id, ^node_id, ^key})
+      send_as(self(), node, {:nodes, request_id, id(1), []})
+
+      assert Task.await(task) == {:error, :not_found}
+    end
+
+    test "skips an oversized value reply and goes on", %{node_id: node_id} do
+      node = start_node(request_timeout: 500, max_value_size: 10)
+      meet(node, self(), id(1))
+      meet(node, self(), id(2))
+      key = id(10)
+      task = Task.async(fn -> Node.get(node, key, timeout: 5_000) end)
+
+      assert_node_sent(node, {:find_value, first, ^node_id, ^key})
+      assert query_id(node, first) == id(2)
+      send_as(self(), node, {:value, first, id(2), "this value is too long"})
+
+      assert_node_sent(node, {:find_value, second, ^node_id, ^key})
+      assert query_id(node, second) == id(1)
+      send_as(self(), node, {:value, second, id(1), "ok"})
+
+      assert Task.await(task) == {:ok, "ok"}
+    end
+
+    test "skips a value the verify function rejects and goes on", %{node_id: node_id} do
+      node = start_node(request_timeout: 500)
+      meet(node, self(), id(1))
+      meet(node, self(), id(2))
+      key = id(10)
+      task = Task.async(fn -> Node.get(node, key, timeout: 5_000, verify: &(&1 == "right")) end)
+
+      assert_node_sent(node, {:find_value, first, ^node_id, ^key})
+      assert query_id(node, first) == id(2)
+      send_as(self(), node, {:value, first, id(2), "wrong"})
+
+      assert_node_sent(node, {:find_value, second, ^node_id, ^key})
+      assert query_id(node, second) == id(1)
+      send_as(self(), node, {:value, second, id(1), "right"})
+
+      assert Task.await(task) == {:ok, "right"}
+    end
+
+    test "runs the lookup when verify rejects the local value", %{
+      node: node,
+      node_id: node_id
+    } do
+      key = id(10)
+      assert Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) == {:ok, 1}
+      meet(node, self(), id(1))
+
+      task = Task.async(fn -> Node.get(node, key, verify: &(&1 == "other")) end)
+      assert_node_sent(node, {:find_value, request_id, ^node_id, ^key})
+      send_as(self(), node, {:value, request_id, id(1), "other"})
+
+      assert Task.await(task) == {:ok, "other"}
+    end
+
+    test "counts a raising verify as a rejection", %{node: node} do
+      key = id(10)
+      assert Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) == {:ok, 1}
+
+      assert Node.get(node, key, verify: fn _value -> raise "boom" end) ==
+               {:error, :not_found}
+    end
+
+    test "counts a verify that throws or exits as a rejection", %{node: node} do
+      key = id(10)
+      assert Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) == {:ok, 1}
+
+      assert Node.get(node, key, verify: fn _value -> throw(:boom) end) == {:error, :not_found}
+      assert Node.get(node, key, verify: fn _value -> exit(:boom) end) == {:error, :not_found}
+      assert Process.alive?(node)
+    end
+
+    test "ignores in-flight queries after the first answer", %{node_id: node_id} do
+      node = start_node(alpha: 2)
+      meet(node, self(), id(1))
+      meet(node, self(), id(2))
+      key = id(10)
+      task = Task.async(fn -> Node.get(node, key) end)
+
+      assert_node_sent(node, {:find_value, first, ^node_id, ^key})
+      assert_node_sent(node, {:find_value, second, ^node_id, ^key})
+      first_id = query_id(node, first)
+      second_id = query_id(node, second)
+
+      send_as(self(), node, {:value, first, first_id, "value"})
+      assert Task.await(task) == {:ok, "value"}
+
+      send_as(self(), node, {:value, second, second_id, "late"})
+      assert :sys.get_state(node).lookups == %{}
+      assert :sys.get_state(node).requests == %{}
+      refute_received {LocalProcess, ^node, _message}
+    end
+  end
+
+  describe "putting values" do
+    test "looks up the key, then stores to the result and locally", %{
+      node: node,
+      node_id: node_id
+    } do
+      meet(node, self(), id(1))
+      key = id(10)
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) end)
+
+      assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
+      send_as(self(), node, {:nodes, request_id, id(1), []})
+
+      assert_node_sent(node, {:store, write_id, ^node_id, ^key, 60_000, "value"})
+      assert Store.get(store(node), key, now()) == {:ok, "value"}
+      send_as(self(), node, {:accepted, write_id, id(1)})
+
+      assert Task.await(task) == {:ok, 2}
+    end
+
+    test "stores locally when the lookup finds no one", %{node: node} do
+      key = id(10)
+      assert Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) == {:ok, 1}
+      assert Store.get(store(node), key, now()) == {:ok, "value"}
+    end
+
+    test "reports exists when any holder holds another value", %{
+      node: node,
+      node_id: node_id
+    } do
+      meet(node, self(), id(1))
+      key = id(10)
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) end)
+
+      assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
+      send_as(self(), node, {:nodes, request_id, id(1), []})
+      assert_node_sent(node, {:store, write_id, ^node_id, ^key, 60_000, "value"})
+      send_as(self(), node, {:exists, write_id, id(1)})
+
+      assert Task.await(task) == {:error, :exists}
+    end
+
+    test "reports deleted when any holder holds a tombstone, even if others took it", %{
+      node: node,
+      node_id: node_id
+    } do
+      key = id(10)
+      assert Node.delete(node, key, ttl: 60_000, timeout: 60_000) == {:ok, 1}
+      meet(node, self(), id(1))
+
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) end)
+      assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
+      send_as(self(), node, {:nodes, request_id, id(1), []})
+      assert_node_sent(node, {:store, write_id, ^node_id, ^key, 60_000, "value"})
+      send_as(self(), node, {:accepted, write_id, id(1)})
+
+      assert Task.await(task) == {:error, :deleted}
+    end
+
+    test "reports not_stored when no holder takes the value" do
+      node = start_node(max_values: 1)
+      assert Node.put(node, id(1), "first", ttl: 60_000, timeout: 60_000) == {:ok, 1}
+
+      assert Node.put(node, id(10), "value", ttl: 60_000, timeout: 60_000) ==
+               {:error, :not_stored}
+    end
+
+    test "answers with the count so far when the write phase times out", %{
+      node_id: node_id
+    } do
+      node = start_node(request_timeout: 100)
+      meet(node, self(), id(1))
+      key = id(10)
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 1_000) end)
+
+      assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
+      send_as(self(), node, {:nodes, request_id, id(1), []})
+      assert_node_sent(node, {:store, _write_id, ^node_id, ^key, 60_000, "value"})
+
+      assert Task.await(task, 3_000) == {:ok, 1}
+    end
+
+    test "drops the write when the caller exits", %{node_id: node_id} do
+      node = start_node()
+      peer = start_peer()
+      meet(node, peer, id(1))
+      key = id(10)
+      caller = spawn(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) end)
+
+      assert_peer_receives(peer, node, {:find_node, request_id, ^node_id, ^key})
+      send_as(peer, node, {:nodes, request_id, id(1), []})
+      assert_peer_receives(peer, node, {:store, _write_id, ^node_id, ^key, 60_000, "value"})
+
+      exited_process(caller)
+      assert_dropped(node, 100)
+    end
+
+    test "stores to the nearest of the result and locally when fewer than k are closer" do
+      node = start_node()
+      peer_a = start_peer()
+      peer_b = start_peer()
+      meet(node, peer_a, id(11))
+      meet(node, peer_b, id(1))
+      key = id(10)
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) end)
+
+      assert_peer_receives(peer_a, node, {:find_node, request_id, _node_id, ^key})
+      send_as(peer_a, node, {:nodes, request_id, id(11), []})
+      assert_peer_receives(peer_b, node, {:find_node, request_id, _node_id, ^key})
+      send_as(peer_b, node, {:nodes, request_id, id(1), []})
+
+      # id(11) is at distance 1 from the key and id(1) at 11, against the
+      # node's own 10, so one of the two is closer than the node: it stores
+      # locally and sends the store to the nearer of the two only.
+      assert_peer_receives(peer_a, node, {:store, write_id, _node_id, ^key, 60_000, "value"})
+      refute_receive {^peer_b, {LocalProcess, ^node, {:store, _, _, _, _, _}}}, 150
+      assert Store.get(store(node), key, now()) == {:ok, "value"}
+
+      send_as(peer_a, node, {:accepted, write_id, id(11)})
+      assert Task.await(task) == {:ok, 2}
+    end
+
+    test "does not store locally when k of the result are closer than the node" do
+      node = start_node()
+      peer_a = start_peer()
+      peer_b = start_peer()
+      meet(node, peer_a, id(11))
+      meet(node, peer_b, id(2))
+      key = id(10)
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) end)
+
+      assert_peer_receives(peer_a, node, {:find_node, request_id, _node_id, ^key})
+      send_as(peer_a, node, {:nodes, request_id, id(11), []})
+      assert_peer_receives(peer_b, node, {:find_node, request_id, _node_id, ^key})
+      send_as(peer_b, node, {:nodes, request_id, id(2), []})
+
+      # Both are closer to the key than the node, at distances 1 and 8
+      # against its 10, so it stores nowhere itself and sends the store to
+      # both.
+      assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, 60_000, "value"})
+      assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, 60_000, "value"})
+      assert Store.get(store(node), key, now()) == :error
+
+      send_as(peer_a, node, {:accepted, write_id_a, id(11)})
+      send_as(peer_b, node, {:accepted, write_id_b, id(2)})
+      assert Task.await(task) == {:ok, 2}
+    end
+
+    test "reports deleted over exists when holders disagree, in either order" do
+      for {first, second} <- [{:exists, :deleted}, {:deleted, :exists}] do
+        node = start_node()
+        peer_a = start_peer()
+        peer_b = start_peer()
+        meet(node, peer_a, id(11))
+        meet(node, peer_b, id(2))
+        key = id(10)
+        task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) end)
+
+        assert_peer_receives(peer_a, node, {:find_node, request_id, _node_id, ^key})
+        send_as(peer_a, node, {:nodes, request_id, id(11), []})
+        assert_peer_receives(peer_b, node, {:find_node, request_id, _node_id, ^key})
+        send_as(peer_b, node, {:nodes, request_id, id(2), []})
+        assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, 60_000, "value"})
+        assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, 60_000, "value"})
+
+        send_as(peer_a, node, {first, write_id_a, id(11)})
+        send_as(peer_b, node, {second, write_id_b, id(2)})
+
+        assert Task.await(task) == {:error, :deleted}
+      end
+    end
+
+    test "ignores a write reply that arrives after the write ended" do
+      node = start_node(request_timeout: 100)
+      peer = start_peer()
+      meet(node, peer, id(1))
+      key = id(10)
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 1_000) end)
+
+      assert_peer_receives(peer, node, {:find_node, request_id, _node_id, ^key})
+      send_as(peer, node, {:nodes, request_id, id(1), []})
+      assert_peer_receives(peer, node, {:store, write_id, _node_id, ^key, 60_000, "value"})
+
+      assert Task.await(task, 3_000) == {:ok, 1}
+      send_as(peer, node, {:accepted, write_id, id(1)})
+      Process.sleep(50)
+
+      assert Process.alive?(node)
+      assert :sys.get_state(node).lookups == %{}
+      assert :sys.get_state(node).requests == %{}
+    end
+
+    test "ignores a lookup reply that arrives after the stores began" do
+      node = start_node(request_timeout: 100)
+      peer = start_peer()
+      meet(node, peer, id(1))
+      key = id(10)
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 300) end)
+
+      assert_peer_receives(peer, node, {:find_node, request_id, _node_id, ^key})
+
+      # The query times out, the lookup deadline ends it with no result, and
+      # the write stores locally alone.
+      assert Task.await(task, 3_000) == {:ok, 1}
+      send_as(peer, node, {:nodes, request_id, id(1), []})
+      Process.sleep(50)
+
+      assert Process.alive?(node)
+      assert :sys.get_state(node).lookups == %{}
+      assert :sys.get_state(node).requests == %{}
+    end
+
+    test "caps a local write's ttl at expire_after" do
+      node = start_node(expire_after: 100)
+      key = id(10)
+
+      assert Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) == {:ok, 1}
+      assert {:value, "value", put_expiry} = entry(node, key)
+      assert put_expiry <= now() + 100
+
+      assert Node.delete(node, key, ttl: 60_000, timeout: 60_000) == {:ok, 1}
+      assert {:tombstone, delete_expiry} = entry(node, key)
+      assert delete_expiry <= now() + 100
+    end
+  end
+
+  describe "deleting values" do
+    test "looks up the key, then deletes to the result and locally", %{
+      node: node,
+      node_id: node_id
+    } do
+      meet(node, self(), id(1))
+      key = id(10)
+      task = Task.async(fn -> Node.delete(node, key, ttl: 60_000, timeout: 60_000) end)
+
+      assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
+      send_as(self(), node, {:nodes, request_id, id(1), []})
+
+      assert_node_sent(node, {:delete, write_id, ^node_id, ^key, 60_000})
+      assert Store.get(store(node), key, now()) == :deleted
+      send_as(self(), node, {:accepted, write_id, id(1)})
+
+      assert Task.await(task) == {:ok, 2}
+    end
+
+    test "deletes locally when the lookup finds no one", %{node: node} do
+      key = id(10)
+      assert Node.delete(node, key, ttl: 60_000, timeout: 60_000) == {:ok, 1}
+      assert Store.get(store(node), key, now()) == :deleted
+    end
+
+    test "reports not_deleted when no holder takes the delete" do
+      node = start_node(max_values: 1)
+      assert Node.put(node, id(1), "first", ttl: 60_000, timeout: 60_000) == {:ok, 1}
+
+      assert Node.delete(node, id(10), ttl: 60_000, timeout: 60_000) == {:error, :not_deleted}
+    end
+  end
+
+  describe "value API arguments" do
+    test "raises in the caller for invalid arguments", context do
+      node = context.node
+      key = id(10)
+
+      for fun <- [
+            fn -> Node.get(node, <<1>>) end,
+            fn -> Node.get(node, key, timeout: 0) end,
+            fn -> Node.get(node, key, verify: :not_a_fun) end,
+            fn -> Node.put(node, <<1>>, "value") end,
+            fn -> Node.put(node, key, context.invalid) end,
+            fn -> Node.put(node, key, "value", ttl: 0) end,
+            fn -> Node.put(node, key, "value", timeout: 100) end,
+            fn -> Node.delete(node, <<1>>) end,
+            fn -> Node.delete(node, key, ttl: -1) end,
+            fn -> Node.delete(node, key, timeout: 100) end
+          ] do
+        assert_raise ArgumentError, fun
+      end
+
+      assert Process.alive?(node)
+    end
+
+    test "raises for a value over max_value_size" do
+      node = start_node(max_value_size: 10)
+
+      assert_raise ArgumentError, "expected a value up to 10 bytes", fn ->
+        Node.put(node, id(10), "too long value")
+      end
+    end
+
+    test "raises when a write's timeout is not more than twice the request timeout" do
+      node = start_node(request_timeout: 100)
+
+      for fun <- [
+            fn -> Node.put(node, id(10), "value", timeout: 200) end,
+            fn -> Node.delete(node, id(10), timeout: 200) end
+          ] do
+        assert_raise ArgumentError, fun
+      end
+
+      assert Node.put(node, id(10), "value", timeout: 201) == {:ok, 1}
+      assert Process.alive?(node)
     end
   end
 
@@ -1355,6 +1805,7 @@ defmodule Kadex.NodeTest do
       assert %Store{backend: Store.Map} = :sys.get_state(node).store
     end
 
+    @tag capture_log: true
     test "fails to start when the store backend fails" do
       Process.flag(:trap_exit, true)
       assert {:error, :no_space} = Node.start_link(transport: LocalProcess, store: FailingStore)
