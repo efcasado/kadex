@@ -33,7 +33,8 @@ defmodule Kadex.Message do
   not.
 
   A message's sender endpoint comes from the transport, not from the
-  message. Transports that send bytes encode and decode these terms.
+  message. `Kadex.Transport.UDP` encodes and decodes these terms as versioned
+  binary datagrams.
   """
 
   alias Kadex.{ID, Transport}

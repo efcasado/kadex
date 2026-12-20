@@ -5,8 +5,91 @@ defmodule Kadex.Generators do
   import StreamData
 
   alias Kadex.SimulatedNetwork
+  alias Kadex.Transport.UDP.Codec
 
   def id, do: binary(length: 20)
+
+  def request_id, do: binary(length: 8)
+
+  def udp_endpoint do
+    bind(one_of([ipv4_address(), ipv6_address()]), fn address ->
+      tuple({constant(address), integer(1..65_535)})
+    end)
+  end
+
+  def udp_message do
+    header = tuple({request_id(), id()})
+    ttl = integer(1..0xFFFFFFFFFFFFFFFF)
+
+    one_of([
+      bind(header, fn {request_id, from} ->
+        map(member_of([:ping, :pong, :accepted, :exists, :deleted, :refused]), fn type ->
+          {type, request_id, from}
+        end)
+      end),
+      map(tuple({member_of([:find_node, :find_value]), header, id()}), fn
+        {type, {request_id, from}, target} -> {type, request_id, from, target}
+      end),
+      map(tuple({header, binary()}), fn {{request_id, from}, value} ->
+        {:value, request_id, from, value}
+      end),
+      map(tuple({header, udp_contacts()}), fn {{request_id, from}, contacts} ->
+        {:nodes, request_id, from, contacts}
+      end),
+      map(tuple({header, id(), ttl, binary()}), fn {{request_id, from}, key, ttl, value} ->
+        {:store, request_id, from, key, ttl, value}
+      end),
+      map(tuple({header, id(), ttl}), fn {{request_id, from}, key, ttl} ->
+        {:delete, request_id, from, key, ttl}
+      end)
+    ])
+  end
+
+  def udp_wire_input do
+    frequency([
+      {3, binary()},
+      {2, map(binary(), &<<1, &1::binary>>)},
+      {1, map(binary(), &<<2, &1::binary>>)},
+      {3,
+       map(tuple({integer(0..13), request_id(), id(), binary()}), fn
+         {type, request_id, from, rest} ->
+           <<1, type, request_id::binary, from::binary, rest::binary>>
+       end)},
+      {6,
+       bind(udp_message(), fn message ->
+         {:ok, packet} = Codec.encode(message)
+
+         map(
+           tuple({integer(0..byte_size(packet)), byte(), member_of([:cut, :flip, :append])}),
+           &mutate(packet, &1)
+         )
+       end)}
+    ])
+  end
+
+  defp ipv4_address do
+    tuple({integer(1..223), integer(0..255), integer(0..255), integer(0..255)})
+  end
+
+  defp ipv6_address do
+    map(tuple({integer(1..0xFEFF), list_of(integer(0..65_535), length: 7)}), fn
+      {first, rest} -> List.to_tuple([first | rest])
+    end)
+  end
+
+  defp mutate(packet, {at, _byte, :cut}), do: binary_part(packet, 0, at)
+  defp mutate(packet, {_at, byte, :append}), do: <<packet::binary, byte>>
+
+  defp mutate(packet, {at, byte, :flip}) when at < byte_size(packet) do
+    <<before::binary-size(^at), _old, rest::binary>> = packet
+    <<before::binary, byte, rest::binary>>
+  end
+
+  defp mutate(packet, {_at, _byte, :flip}), do: packet
+
+  defp udp_contacts do
+    list_of(tuple({id(), udp_endpoint()}), length: 0..8)
+  end
 
   def related_id(origin), do: bind(shared_bits(), &id_sharing_prefix(origin, &1))
 

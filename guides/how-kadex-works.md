@@ -120,7 +120,9 @@ probe.
 
 How messages travel is up to a `Kadex.Transport`, which also tells the node
 each message's sender endpoint, so the endpoint never comes from the message
-itself. `Kadex.Transport.LocalProcess` connects nodes running in one VM.
+itself. `Kadex.Transport.LocalProcess` connects nodes running in one VM, and
+`Kadex.Transport.UDP` connects nodes over IPv4 or IPv6, one versioned
+datagram per message.
 
 ## Finding nodes
 
