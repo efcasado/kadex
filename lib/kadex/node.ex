@@ -215,7 +215,8 @@ defmodule Kadex.Node do
   end
 
   @spec put(GenServer.server(), ID.t(), binary(), keyword()) ::
-          {:ok, pos_integer()} | {:error, :exists | :deleted | :not_stored}
+          {:ok, pos_integer()}
+          | {:error, {:exists | :deleted, non_neg_integer()} | :not_stored}
   def put(node, key, value, opts \\ []) when is_list(opts) do
     unless ID.valid?(key) do
       raise ArgumentError, "expected a 20-byte identifier"
@@ -933,10 +934,17 @@ defmodule Kadex.Node do
 
     result =
       cond do
-        entry.conflict -> {:error, entry.conflict}
-        entry.accepted == 0 and entry.kind == :store -> {:error, :not_stored}
-        entry.accepted == 0 -> {:error, :not_deleted}
-        true -> {:ok, entry.accepted}
+        entry.kind == :store and entry.conflict != nil ->
+          {:error, {entry.conflict, entry.accepted}}
+
+        entry.accepted == 0 and entry.kind == :store ->
+          {:error, :not_stored}
+
+        entry.accepted == 0 ->
+          {:error, :not_deleted}
+
+        true ->
+          {:ok, entry.accepted}
       end
 
     with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)

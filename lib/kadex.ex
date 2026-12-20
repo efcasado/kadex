@@ -161,9 +161,15 @@ defmodule Kadex do
 
     * `{:ok, count}` when every holder that answered took the value, `count`
       being how many did, the local node included, at most `k`;
-    * `{:error, :exists}` when any holder holds another value under `key`, or
-      `{:error, :deleted}` when any holds a tombstone, even if others took
-      the value, so a racing writer or a squatter is never hidden;
+    * `{:error, {:exists, count}}` when any holder holds another value under
+      `key`, or `{:error, {:deleted, count}}` when any holds a tombstone, which
+      wins when holders disagree, so a racing writer or a squatter is never
+      hidden. `count` is how many holders answered that they took the value
+      anyway, the local node included, so a lost answer makes it a lower
+      bound. It says where the value is stored, not what a `get` returns:
+      a get that reaches the conflicting holder first gets its value, or
+      `:not_found` for a tombstone. After `:deleted`, a publisher should stop
+      putting;
     * `{:error, :not_stored}` when none took it.
 
   Values are immutable. Putting the same value again extends its expiry,
@@ -182,7 +188,8 @@ defmodule Kadex do
       to 10,000.
   """
   @spec put(GenServer.server(), ID.t(), binary(), keyword()) ::
-          {:ok, pos_integer()} | {:error, :exists | :deleted | :not_stored}
+          {:ok, pos_integer()}
+          | {:error, {:exists | :deleted, non_neg_integer()} | :not_stored}
   defdelegate put(node, key, value, opts \\ []), to: Kadex.Node
 
   @doc """
