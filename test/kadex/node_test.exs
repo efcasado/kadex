@@ -126,8 +126,8 @@ defmodule Kadex.NodeTest do
       assert first != second
 
       eventually(fn -> ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)] end)
-      assert %{requests: requests, checks: checks} = :sys.get_state(node)
-      assert requests == %{} and checks == %{}
+      assert %{requests: requests, probes: probes} = :sys.get_state(node)
+      assert requests == %{} and probes == %{}
       refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
     end
 
@@ -173,7 +173,7 @@ defmodule Kadex.NodeTest do
 
       assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(4)]
 
-      assert [%{owner: {:liveness, _index}, contact: head}] =
+      assert [%{owner: :probe, contact: head}] =
                Map.values(:sys.get_state(node).requests)
 
       assert head == contact(id(4), self())
@@ -286,8 +286,8 @@ defmodule Kadex.NodeTest do
       send_as(self(), node, {:pong, request_id, id(1)})
 
       refute RoutingTable.stale?(table(node), contact(id(1), self()))
-      assert %{requests: requests, checks: checks} = :sys.get_state(node)
-      assert requests == %{} and checks == %{}
+      assert %{requests: requests, probes: probes} = :sys.get_state(node)
+      assert requests == %{} and probes == %{}
     end
 
     test "pings a stale contact back once when it does not answer", %{node_id: node_id} do
@@ -298,10 +298,25 @@ defmodule Kadex.NodeTest do
       assert_node_sent(node, {:pong, @request_id, ^node_id})
       assert_node_sent(node, {:ping, _request_id, ^node_id})
 
-      eventually(fn -> :sys.get_state(node).checks == %{} end)
+      eventually(fn -> :sys.get_state(node).probes == %{} end)
       assert RoutingTable.stale?(table(node), contact(id(1), self()))
       assert :sys.get_state(node).requests == %{}
       refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+    end
+
+    test "pings back every stale contact that sends a request, even in one bucket",
+         %{node_id: node_id} do
+      node = start_node(request_timeout: 200, stale_after: 1)
+      peer = meet(node, start_peer(), id(5))
+      make_stale(node, id(4))
+      assert RoutingTable.stale?(table(node), contact(id(5), peer))
+
+      send_as(peer, node, {:ping, @request_id, id(5)})
+      assert_peer_receives(peer, node, {:ping, _request_id, ^node_id})
+      send_as(self(), node, {:ping, @request_id, id(4)})
+
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+      assert map_size(:sys.get_state(node).probes) == 2
     end
 
     test "resets on a reply to the node's request, not on an unsolicited message" do
@@ -314,7 +329,7 @@ defmodule Kadex.NodeTest do
       assert_node_sent(node, {:nodes, @request_id, _node_id, _pairs})
       assert RoutingTable.stale?(table(node), contact(id(1), self()))
       assert_node_sent(node, {:ping, _request_id, _node_id})
-      eventually(fn -> :sys.get_state(node).checks == %{} end)
+      eventually(fn -> :sys.get_state(node).probes == %{} end)
 
       answer_lookup(node)
 
@@ -333,7 +348,7 @@ defmodule Kadex.NodeTest do
       refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
     end
 
-    test "moves a stale identifier whose old endpoint fails one confirmation ping",
+    test "moves a stale identifier whose old endpoint fails its probe",
          %{node_id: node_id} do
       node = start_node(request_timeout: 100, stale_after: 1)
       make_stale(node, id(1))
@@ -347,7 +362,7 @@ defmodule Kadex.NodeTest do
       refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
     end
 
-    test "keeps an identifier that replies to the node while it is being confirmed",
+    test "keeps an identifier that replies to the node while it is being probed",
          %{node_id: node_id} do
       node = start_node(request_timeout: 200, stale_after: 2)
       make_stale(node, id(1))
@@ -360,7 +375,7 @@ defmodule Kadex.NodeTest do
       assert RoutingTable.bucket(table(node), id(1)) == [contact(id(1), self())]
     end
 
-    test "stores the claimant when the stale contact left the table meanwhile",
+    test "hands the identifier over as soon as an upsert deletes its stale contact",
          %{node_id: node_id} do
       node = start_node(request_timeout: 200, stale_after: 1)
       [_self, peer] = fill_bucket(node)
@@ -372,9 +387,31 @@ defmodule Kadex.NodeTest do
       meet(node, claimant, id(4))
       assert_node_sent(node, {:ping, _request_id, ^node_id})
       meet(node, start_peer(), id(6))
-      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)]
 
-      eventually(fn -> contact(id(4), claimant) in RoutingTable.bucket(table(node), id(4)) end)
+      # id(6) takes the slot of id(4)'s old contact, and the claimant that of
+      # id(5), stale too.
+      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(6), id(4)]
+      assert contact(id(4), claimant) in RoutingTable.bucket(table(node), id(4))
+      assert %{requests: requests, probes: probes} = :sys.get_state(node)
+      assert requests == %{} and probes == %{}
+    end
+
+    test "settles a claim only on its probe's own pings", %{node_id: node_id} do
+      node = start_node(request_timeout: 500, stale_after: 1)
+      make_stale(node, id(1))
+      lookup = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_node_sent(node, {:find_node, _request_id, _node_id, @target})
+      Process.sleep(200)
+
+      # The lookup's query times out, and counts, before the probe's ping does.
+      meet(node, start_peer(), id(1))
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      assert Task.await(lookup) == []
+
+      send_as(self(), node, {:pong, request_id, id(1)})
+
+      assert RoutingTable.bucket(table(node), id(1)) == [contact(id(1), self())]
+      refute RoutingTable.stale?(table(node), contact(id(1), self()))
     end
 
     test "keeps a stale identifier whose old endpoint answers", %{node_id: node_id} do
@@ -388,6 +425,24 @@ defmodule Kadex.NodeTest do
       assert RoutingTable.bucket(table(node), id(1)) == [contact(id(1), self())]
       refute RoutingTable.stale?(table(node), contact(id(1), self()))
       assert :sys.get_state(node).requests == %{}
+    end
+
+    test "lets the first claimant wait on a probe already running", %{node_id: node_id} do
+      node = start_node(request_timeout: 200, stale_after: 1)
+      make_stale(node, id(1))
+      send_as(self(), node, {:ping, @request_id, id(1)})
+      assert_node_sent(node, {:pong, @request_id, ^node_id})
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+      [first, second] = [start_peer(), start_peer()]
+
+      meet(node, first, id(1))
+      meet(node, second, id(1))
+
+      assert [%{claimant: %Contact{endpoint: ^first}}] =
+               Map.values(:sys.get_state(node).probes)
+
+      refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+      eventually(fn -> RoutingTable.bucket(table(node), id(1)) == [contact(id(1), first)] end)
     end
   end
 
