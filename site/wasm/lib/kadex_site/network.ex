@@ -5,12 +5,13 @@ defmodule KadexSite.Network do
 
   import Bitwise, only: [<<<: 2]
 
-  alias Kadex.{Contact, ID}
-  alias KadexSite.Transport
+  alias Kadex.{Contact, ID, RoutingTable}
+  alias KadexSite.{Events, Transport}
   alias Popcorn.JS
 
   @name :kadex_network
   @node_supervisor KadexSite.NodeSupervisor
+  @k 4
   @max_nodes 10
   @operation_timeout 15_000
   @default_latency {160, 420}
@@ -30,6 +31,22 @@ defmodule KadexSite.Network do
   def init(opts) do
     Keyword.validate!(opts, [])
     {:ok, %__MODULE__{}}
+  end
+
+  # Telemetry handlers run in the emitting node. Keep formatting and JS calls
+  # here in the network process, and ignore nodes from other or past networks.
+  def handle_event(event, measurements, metadata, _config) do
+    GenServer.cast(@name, {:event, self(), event, measurements, metadata})
+  end
+
+  @impl true
+  def handle_cast({:event, pid, event, measurements, metadata}, state) do
+    with {_, node} <- Enum.find(state.nodes, fn {_, node} -> node.pid == pid end),
+         %{} = payload <- Events.format(node, event, measurements, metadata) do
+      notify(payload)
+    end
+
+    {:noreply, state}
   end
 
   @impl true
@@ -158,13 +175,9 @@ defmodule KadexSite.Network do
 
     opts = [
       transport: Transport,
-      transport_opts: [
-        key: key,
-        latency: latency,
-        listener: Application.get_env(:kadex_site, :trace_listener)
-      ],
+      transport_opts: [key: key, latency: latency],
       id: id_for_key(key),
-      k: 4,
+      k: @k,
       alpha: 2,
       stale_after: 2,
       request_timeout: request_timeout(latency)
@@ -172,7 +185,7 @@ defmodule KadexSite.Network do
 
     case DynamicSupervisor.start_child(@node_supervisor, {Kadex, opts}) do
       {:ok, pid} ->
-        node = %{key: key, pid: pid, id: id_for_key(key)}
+        node = %{key: key, pid: pid, id: id_for_key(key), latency: latency}
         bootstrap = bootstrap_node(state)
         notify(%{type: "node", change: "started", node: node_summary(node)})
 
@@ -232,6 +245,10 @@ defmodule KadexSite.Network do
   end
 
   defp notify(event) do
+    if listener = Application.get_env(:kadex_site, :trace_listener) do
+      send(listener, {:kadex_trace, event})
+    end
+
     if JS.available?(), do: JS.send(event)
   end
 
@@ -265,35 +282,28 @@ defmodule KadexSite.Network do
     do: {:error, "Target IDs must contain exactly 40 hexadecimal characters."}
 
   defp inspect_node(node, state) do
-    %{table: table} = :sys.get_state(node.pid)
-
-    indices =
-      (Map.keys(table.buckets) ++ Map.keys(table.replacements))
-      |> Enum.uniq()
-      |> Enum.sort()
+    table = Kadex.routing_table(node.pid)
 
     buckets =
-      Enum.map(indices, fn index ->
+      Enum.map(RoutingTable.buckets(table), fn {index, contacts, replacements} ->
         %{
           index: index,
-          contacts: Enum.map(Map.get(table.buckets, index, []), &route_contact(&1, state, table)),
-          replacements:
-            Enum.map(Map.get(table.replacements, index, []), &route_contact(&1, state, table))
+          contacts: Enum.map(contacts, &route_contact(&1, state, table)),
+          replacements: Enum.map(replacements, &route_contact(&1, state, table))
         }
       end)
 
     %{
       node: node_summary(node),
-      k: table.k,
-      contact_count: count_contacts(table.buckets),
-      replacement_count: count_contacts(table.replacements),
+      k: @k,
+      contact_count: Enum.sum_by(buckets, &length(&1.contacts)),
+      replacement_count: Enum.sum_by(buckets, &length(&1.replacements)),
       buckets: buckets
     }
   end
 
   defp route_contact(contact, state, table) do
     summary = contact_summary(contact, state)
-    failures = get_in(table.health, [contact.id, :failures]) || 0
 
     %{
       key: summary.key,
@@ -301,14 +311,9 @@ defmodule KadexSite.Network do
       id: summary.id,
       short_id: summary.short_id,
       online: summary.online,
-      last_seen: Map.get(table.last_seen, contact.id),
-      failures: failures,
-      stale: failures >= table.stale_after
+      failures: RoutingTable.failures(table, contact),
+      stale: RoutingTable.stale?(table, contact)
     }
-  end
-
-  defp count_contacts(buckets) do
-    Enum.reduce(buckets, 0, fn {_index, contacts}, count -> count + length(contacts) end)
   end
 
   defp snapshot(state) do

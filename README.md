@@ -109,11 +109,11 @@ ignored.
 
 ## Interactive playground
 
-The `site/` directory holds a live playground that runs real Kadex nodes in
-the browser on Popcorn VM. Add and stop nodes, run lookups, and watch
-messages travel the identifier ring while each node's routing table updates.
-See [the playground guide](site/README.md) for local development and
-deployment.
+The playground runs real Kadex nodes in the browser on Popcorn VM. Add and
+stop nodes, run lookups and watch telemetry events animate the messages
+between nodes. Select a node to inspect its routing table.
+See the [playground guide](https://github.com/efcasado/kadex/tree/main/site#local-development)
+for local development and deployment.
 
 ## Development
 

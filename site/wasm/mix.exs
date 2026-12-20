@@ -21,6 +21,7 @@ defmodule KadexSite.MixProject do
   defp deps do
     [
       {:kadex, path: "../.."},
+      {:telemetry, "~> 1.4.3"},
       {:popcorn, "~> 1.0.2"}
     ]
   end

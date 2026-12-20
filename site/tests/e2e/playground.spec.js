@@ -44,14 +44,15 @@ test("playground runs real Kadex nodes", async ({ page }) => {
 
   await page.locator("#add-node").click();
   await expect(page.locator("#node-count")).toHaveText("6");
-  await expect(page.locator("#action-status")).toContainText("joined", { timeout: 20_000 });
-  await expect(page.locator("#log .log-system").last()).toContainText("Node F joined");
+  await expect(page.locator("#routing-table .contact-chip").getByText("F", { exact: true })).toBeVisible();
+  await expect(page.locator("#log").getByText("Node F joined through Node A")).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("#inspector-node-label")).toHaveText("A");
 
   await page.locator("#lookup-target").selectOption("random");
   await page.locator("#lookup").click();
   await expect(page.locator("#lookup-result")).toBeVisible();
   await expect(page.locator("#action-status")).toContainText("Lookup complete", { timeout: 20_000 });
+  await expect(page.getByText(/Node A looked up .* · \d+ quer(y|ies) · \d+ ms/).last()).toBeVisible();
 
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(1_200);
@@ -61,5 +62,17 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.locator("#remove-node").click();
   await expect(page.locator("#node-count")).toHaveText("5");
   await expect(page.locator("#inspector-empty")).toBeVisible();
+
+  // Leave fewer than k live peers so a lookup must try a stopped contact.
+  await page.locator('.node[data-key="6"]').click();
+  await page.locator("#remove-node").click();
+  await expect(page.locator("#node-count")).toHaveText("4");
+  await page.locator('.node[data-key="2"]').click();
+  await page.locator("#lookup").click();
+  const timeout = page.locator("#log .is-lost").filter({ hasText: "B →" }).first();
+  await expect(timeout).toContainText("timed out", { timeout: 15_000 });
+  await expect(timeout).toHaveAttribute("title", /timed out after \d+ ms/);
+  const failed = page.locator("#routing-table .contact-chip.is-offline[title*='failed'], #routing-table .is-stale");
+  await expect(failed.first()).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -53,7 +53,7 @@ const state = {
   messageCount: 0,
   recent: [],
   inspectionSequence: 0,
-  inspectionTimer: null,
+  inspectionFrame: null,
   knownContacts: null,
   bucketSignatures: new Map(),
 };
@@ -151,7 +151,6 @@ function closeInspector() {
   state.inspectionSequence += 1;
   state.knownContacts = null;
   state.bucketSignatures = new Map();
-  window.clearTimeout(state.inspectionTimer);
   clearLookup();
   ring.setRoutes(null, []);
   ring.highlight();
@@ -264,7 +263,7 @@ function renderInspection(inspection) {
   const rows = [];
 
   for (const bucket of inspection.buckets) {
-    const signature = JSON.stringify(bucket, (key, value) => (key === "last_seen" ? undefined : value));
+    const signature = JSON.stringify(bucket);
     const row = element("div", "bucket-row");
     row.dataset.index = String(bucket.index);
     row.style.setProperty("--bucket", `var(--bucket-${Math.min(bucket.index, 5)})`);
@@ -334,11 +333,13 @@ async function refreshInspection({ quiet = true } = {}) {
   }
 }
 
-function scheduleInspection(event) {
-  if (state.selected === null) return;
-  if (event.from !== state.selected && event.to !== state.selected) return;
-  window.clearTimeout(state.inspectionTimer);
-  state.inspectionTimer = window.setTimeout(() => refreshInspection(), (event.latency ?? 0) + 80);
+function scheduleInspection(key) {
+  if (key !== state.selected || state.inspectionFrame !== null) return;
+  // A single replacement can emit both a removal and a promotion.
+  state.inspectionFrame = window.requestAnimationFrame(() => {
+    state.inspectionFrame = null;
+    refreshInspection();
+  });
 }
 
 function messageDetail(event) {
@@ -390,7 +391,6 @@ function pairRows(requestId, on) {
 function logMessage(event) {
   const row = element("li", `log-row kind-${messageFamily(event.kind)}`);
   row.classList.toggle("is-reply", isReply(event.kind));
-  row.classList.toggle("is-lost", !nodeByKey(event.to));
   row.title = `${event.kind} from Node ${labelForKey(event.from)} to Node ${labelForKey(event.to)}, ${event.latency} ms in flight`;
   row.append(
     element("time", "log-time", stamp()),
@@ -416,7 +416,20 @@ function handleMessage(event) {
   state.messageCount += 1;
   state.recent.push(performance.now());
   elements.messageCount.textContent = state.messageCount.toLocaleString("en");
-  scheduleInspection(event);
+}
+
+function handleTimeout(event) {
+  const row = elements.log.querySelector(`[data-request="${event.request_id}"]:not(.is-reply)`);
+  if (!row) return;
+  row.classList.add("is-lost");
+  row.querySelector(".log-detail").textContent = "timed out";
+  row.title += ` · timed out after ${event.duration} ms`;
+}
+
+function handleLookup(event) {
+  const queries = event.queries === 1 ? "1 query" : `${event.queries} queries`;
+  logSystem(`Node ${labelForKey(event.key)} looked up ${shortId(event.target_id, 6)} · ${queries} · ${event.duration} ms`);
+  scheduleInspection(event.key);
 }
 
 function handleNodeEvent({ change, node }) {
@@ -429,6 +442,9 @@ function handleNodeEvent({ change, node }) {
 
 function handleProtocolEvent(event) {
   if (event?.type === "message") handleMessage(event);
+  if (event?.type === "timeout") handleTimeout(event);
+  if (event?.type === "lookup") handleLookup(event);
+  if (event?.type === "routing") scheduleInspection(event.key);
   if (event?.type === "node") handleNodeEvent(event);
 }
 
@@ -498,7 +514,6 @@ async function addNode() {
 
   try {
     await joinNode();
-    await refreshInspection();
   } catch (error) {
     setStatus(error.message, true);
   }
@@ -556,8 +571,6 @@ function lookup(event) {
     state.results = payload.contacts.map((contact) => contact.key).filter(Number.isInteger);
     applySnapshot(payload.snapshot);
     renderLookupResult(payload);
-    logSystem(`Node ${labelForKey(source)} found ${payload.contacts.length} closest to ${shortId(payload.target_id, 6)}`);
-    await refreshInspection();
     setStatus(`Lookup complete: Node ${labelForKey(source)} found ${payload.contacts.length} nodes closest to ${shortId(payload.target_id)}.`);
   });
 }
@@ -634,9 +647,6 @@ document.addEventListener("keydown", (event) => {
 
 window.setInterval(trafficTick, TRAFFIC_INTERVAL_MS);
 window.setInterval(updateRate, 500);
-window.setInterval(() => {
-  if (state.selected !== null && document.visibilityState === "visible") refreshInspection();
-}, 2_000);
 
 updateControls();
 boot();

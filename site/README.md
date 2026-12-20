@@ -14,14 +14,22 @@ OTP/WebAssembly VM, and the page draws what they do:
   replaced live.
 - **Live traffic.** Every few seconds a random node looks up a random
   identifier, so tables keep changing and a stopped node's contacts turn stale.
-- **Message log.** Every message, newest at the bottom, with its time, kind,
-  route and time in flight. Hovering a row lights up both nodes and pairs a
-  request with its reply.
+- **Message log.** Hover over a message to highlight both nodes and pair a
+  request with its reply. A timeout marks the original request. Each manual
+  or background lookup logs its query count and elapsed time.
 
-A site-local transport delays every message by 160 to 580 ms, longer the
-farther apart its nodes sit on the ring, and traces it to the page; joins,
-lookups, routing tables, timeouts and stale contacts are all handled by the
-library. The demo uses small settings for a ten-node network (`k: 4`,
+## How it works
+
+The playground subscribes to [Kadex telemetry](../guides/telemetry.md).
+The handler forwards events to the network process, which sends the page
+only events from the current nodes. Message sends animate packets. Routing
+changes and completed lookups on the selected node refresh the inspector
+from a `Kadex.routing_table/1` snapshot. Changes in last-seen order alone
+appear on the next snapshot.
+
+The playground transport delays each message by 160 to 580 ms. Nodes farther
+apart on the ring take longer to reach each other. The animation uses the
+same delay. The demo uses small settings for a ten-node network (`k: 4`,
 `alpha: 2`, a request timeout above the slowest round trip and
 `stale_after: 2`). IDs are deterministic only to keep the picture stable across
 resets. Values (`put`, `get`, `delete`) aren't shown yet.

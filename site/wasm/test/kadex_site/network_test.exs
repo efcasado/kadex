@@ -30,16 +30,16 @@ defmodule KadexSite.NetworkTest do
       assert String.length(node.short_id) == 8
     end
 
-    traces = collect_traces()
-    assert Enum.any?(traces, &(&1.kind == "PING"))
-    assert Enum.any?(traces, &(&1.kind == "PONG"))
-    assert Enum.any?(traces, &(&1.kind == "FIND_NODE"))
-    assert Enum.any?(traces, &(&1.kind == "NODES"))
+    assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1, request_id: ping}}
+    assert_receive {:kadex_trace, %{kind: "PONG", from: 1, to: 2, request_id: ^ping}}
+    assert_receive {:kadex_trace, %{kind: "FIND_NODE", request_id: query, target_id: _}}
+    assert_receive {:kadex_trace, %{kind: "NODES", request_id: ^query, contact_count: _}}
+    refute_received {:kadex_trace, %{type: "lookup"}}
   end
 
   test "inspector exposes live non-empty routing buckets" do
     assert %{snapshot: %{nodes: [first | _]}} = call(["reset", 2])
-    flush_traces()
+    assert_receive {:kadex_trace, %{type: "routing", key: first_key}} when first_key == first.key
     assert %{ok: true, inspection: before_join} = call(["inspect", first.key])
     assert before_join.k == 4
     assert before_join.contact_count > 0
@@ -51,19 +51,30 @@ defmodule KadexSite.NetworkTest do
 
     contact = first_contact(after_join, added.key)
     assert contact.online
-    assert is_integer(contact.last_seen)
     assert contact.failures == 0
     refute contact.stale
   end
 
   test "lookup returns responsive contacts nearest first" do
     assert %{snapshot: %{nodes: [source, target | _]}} = call(["reset", 4])
-    flush_traces()
 
     assert %{ok: true, target_id: target_id, contacts: contacts} =
              call(["lookup", source.key, target.key])
 
     assert target_id == target.id
+    key = source.key
+
+    assert_receive {:kadex_trace,
+                    %{
+                      type: "lookup",
+                      key: ^key,
+                      target_id: ^target_id,
+                      queries: queries,
+                      duration: duration
+                    }}
+
+    assert queries > 0
+    assert duration >= 0
     assert contacts != []
     assert Enum.map(contacts, & &1.distance) == contacts |> Enum.map(& &1.distance) |> Enum.sort()
 
@@ -71,6 +82,54 @@ defmodule KadexSite.NetworkTest do
       assert String.length(contact.id) == 40
       assert is_integer(contact.prefix)
     end
+  end
+
+  test "a timeout identifies the original request and updates the inspected contact" do
+    assert %{snapshot: %{nodes: [source, target]}} = call(["reset", 2])
+    assert %{ok: true} = call(["remove_node", target.key])
+    source_key = source.key
+    target_key = target.key
+    target_id = target.id
+    flush_traces()
+
+    for failures <- 1..2 do
+      assert %{ok: true, contacts: []} = call(["lookup", source_key, target_id])
+
+      assert_receive {:kadex_trace,
+                      %{
+                        kind: "FIND_NODE",
+                        from: ^source_key,
+                        to: ^target_key,
+                        request_id: request_id,
+                        target_id: ^target_id
+                      }}
+
+      assert_receive {:kadex_trace,
+                      %{
+                        type: "timeout",
+                        key: ^source_key,
+                        request_id: ^request_id,
+                        duration: duration
+                      }}
+
+      assert duration > 0
+      assert_receive {:kadex_trace, %{type: "routing", key: ^source_key}}
+      assert %{inspection: inspection} = call(["inspect", source_key])
+      contact = first_contact(inspection, target_key)
+      assert contact.failures == failures
+      assert contact.stale == (failures == 2)
+    end
+  end
+
+  test "only the current network can publish events, even when node IDs are reused" do
+    assert %{ok: true} = call(["reset", 1])
+    id = KadexSite.Network.id_for_key(1)
+    :telemetry.execute([:kadex, :routing_table, :changed], %{}, %{node_id: id})
+    assert %{ok: true} = call(["snapshot"])
+    refute_received {:kadex_trace, %{type: "routing"}}
+
+    assert %{ok: true} = call(["reset", 2])
+    assert_receive {:kadex_trace, %{type: "routing", key: 1}}
   end
 
   test "removed nodes remain as offline contacts until Kadex evicts them" do
@@ -87,11 +146,11 @@ defmodule KadexSite.NetworkTest do
   test "messages take longer between nodes farther apart on the ring" do
     Application.put_env(:kadex_site, :latency, {20, 200})
     assert %{ok: true} = call(["reset", 3])
-    traces = collect_traces()
-
-    assert traces != []
-    assert Enum.all?(traces, &(&1.latency in 20..220))
-    assert traces |> Enum.map(& &1.latency) |> Enum.uniq() |> length() > 1
+    assert_receive {:kadex_trace, %{type: "message", from: 2, to: 1, latency: first}}
+    assert_receive {:kadex_trace, %{type: "message", from: 3, to: 1, latency: second}}
+    assert first in 20..220
+    assert second in 20..220
+    assert first > second
   end
 
   test "invalid requests return errors without stopping the network" do
@@ -113,14 +172,6 @@ defmodule KadexSite.NetworkTest do
     inspection.buckets
     |> Enum.flat_map(fn bucket -> bucket.contacts ++ bucket.replacements end)
     |> Enum.find(&(&1.key == key))
-  end
-
-  defp collect_traces(acc \\ []) do
-    receive do
-      {:kadex_trace, event} -> collect_traces([event | acc])
-    after
-      60 -> Enum.reverse(acc)
-    end
   end
 
   defp flush_traces do
