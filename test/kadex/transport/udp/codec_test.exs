@@ -9,61 +9,77 @@ defmodule Kadex.Transport.UDP.CodecTest do
   @request_id <<1::64>>
   @from <<0::160>>
   @target <<0::159, 1::1>>
+  @header <<@request_id::binary, @from::binary>>
   @ipv4 {{127, 0, 0, 1}, 4000}
   @ipv6 {{0, 0, 0, 0, 0, 0, 0, 1}, 4001}
 
   describe "encode/1" do
-    test "writes the version, type, request ID, and sender identifier" do
-      assert Codec.encode({:ping, @request_id, @from}) ==
-               <<1, 1, @request_id::binary, @from::binary>>
-
-      assert Codec.encode({:pong, @request_id, @from}) ==
-               <<1, 2, @request_id::binary, @from::binary>>
+    test "writes the version, type, request ID and sender identifier" do
+      for {type, tag} <- [ping: 1, pong: 2, accepted: 9, exists: 10, deleted: 11, refused: 12] do
+        assert Codec.encode({type, @request_id, @from}) == {:ok, <<1, tag, @header::binary>>}
+      end
 
       assert Codec.encode({:find_node, @request_id, @from, @target}) ==
-               <<1, 4, @request_id::binary, @from::binary, @target::binary>>
+               {:ok, <<1, 4, @header::binary, @target::binary>>}
+
+      assert Codec.encode({:find_value, @request_id, @from, @target}) ==
+               {:ok, <<1, 3, @header::binary, @target::binary>>}
+    end
+
+    test "writes values to the end of the datagram, after the key and ttl of a store" do
+      assert Codec.encode({:value, @request_id, @from, "value"}) ==
+               {:ok, <<1, 5, @header::binary, "value">>}
+
+      assert Codec.encode({:store, @request_id, @from, @target, 60_000, "value"}) ==
+               {:ok, <<1, 7, @header::binary, @target::binary, 60_000::64, "value">>}
+
+      assert Codec.encode({:delete, @request_id, @from, @target, 60_000}) ==
+               {:ok, <<1, 8, @header::binary, @target::binary, 60_000::64>>}
     end
 
     test "writes contacts with numeric IP endpoints" do
       assert Codec.encode({:nodes, @request_id, @from, [{@target, @ipv4}]}) ==
-               <<1, 6, @request_id::binary, @from::binary, 1::16, @target::binary, 4, 127, 0, 0,
-                 1, 4000::16>>
+               {:ok, <<1, 6, @header::binary, 1::16, @target::binary, 4, 127, 0, 0, 1, 4000::16>>}
 
-      encoded = Codec.encode({:nodes, @request_id, @from, [{@target, @ipv6}]})
-
-      assert encoded ==
-               <<1, 6, @request_id::binary, @from::binary, 1::16, @target::binary, 6, 0::16,
-                 0::16, 0::16, 0::16, 0::16, 0::16, 0::16, 1::16, 4001::16>>
+      assert Codec.encode({:nodes, @request_id, @from, [{@target, @ipv6}]}) ==
+               {:ok,
+                <<1, 6, @header::binary, 1::16, @target::binary, 6, 0::16, 0::16, 0::16, 0::16,
+                  0::16, 0::16, 0::16, 1::16, 4001::16>>}
     end
 
-    test "rejects invalid identifiers, messages, and endpoints" do
-      assert_raise ArgumentError, "expected an 8-byte request identifier", fn ->
-        Codec.encode({:ping, <<1>>, @from})
-      end
-
-      assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
-        Codec.encode({:ping, @request_id, <<1>>})
-      end
-
-      assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
-        Codec.encode({:find_node, @request_id, @from, <<1>>})
-      end
-
-      assert_raise ArgumentError, "expected a valid UDP endpoint", fn ->
-        Codec.encode({:nodes, @request_id, @from, [{@target, {"localhost", 4000}}]})
-      end
-
-      assert_raise ArgumentError, "expected a valid Kadex protocol message", fn ->
-        Codec.encode(:ping)
+    test "rejects invalid messages" do
+      for message <- [
+            :ping,
+            {:ping, <<1>>, @from},
+            {:ping, @request_id, <<1>>},
+            {:find_node, @request_id, @from, <<1>>},
+            {:value, @request_id, @from, :not_a_binary},
+            {:nodes, @request_id, @from, [{@target, {"localhost", 4000}}]},
+            {:nodes, @request_id, @from, [{<<1>>, @ipv4}]},
+            {:nodes, @request_id, @from, [:not_a_contact]},
+            {:nodes, @request_id, @from, [{@target, @ipv4} | :improper]},
+            {:nodes, @request_id, @from, [{@target, {{224, 0, 0, 1}, 4000}}]},
+            {:store, @request_id, @from, @target, 0, "value"},
+            {:store, @request_id, @from, @target, 0x1_0000_0000_0000_0000, "value"},
+            {:delete, @request_id, @from, @target, -1},
+            {:unknown, @request_id, @from}
+          ] do
+        assert Codec.encode(message) == {:error, :invalid_message}
       end
     end
 
     test "rejects datagrams over the UDP payload limit" do
       contacts = List.duplicate({@target, @ipv6}, 2_000)
 
-      assert_raise ArgumentError, "expected a UDP datagram of at most 65507 bytes", fn ->
-        Codec.encode({:nodes, @request_id, @from, contacts})
-      end
+      assert Codec.encode({:nodes, @request_id, @from, contacts}) ==
+               {:error, :message_too_large}
+
+      value = :binary.copy(<<0>>, 65_507 - 58)
+      assert {:ok, packet} = Codec.encode({:store, @request_id, @from, @target, 1, value})
+      assert byte_size(packet) == 65_507
+
+      assert Codec.encode({:store, @request_id, @from, @target, 1, <<value::binary, 0>>}) ==
+               {:error, :message_too_large}
     end
   end
 
@@ -73,50 +89,83 @@ defmodule Kadex.Transport.UDP.CodecTest do
             {:ping, @request_id, @from},
             {:pong, @request_id, @from},
             {:find_node, @request_id, @from, @target},
+            {:find_value, @request_id, @from, @target},
+            {:value, @request_id, @from, ""},
             {:nodes, @request_id, @from, []},
-            {:nodes, @request_id, @from, [{@target, @ipv4}, {@from, @ipv6}]}
+            {:nodes, @request_id, @from, [{@target, @ipv4}, {@from, @ipv6}]},
+            {:store, @request_id, @from, @target, 60_000, "value"},
+            {:store, @request_id, @from, @target, 0xFFFFFFFFFFFFFFFF, ""},
+            {:delete, @request_id, @from, @target, 60_000},
+            {:accepted, @request_id, @from},
+            {:exists, @request_id, @from},
+            {:deleted, @request_id, @from},
+            {:refused, @request_id, @from}
           ] do
-        assert message |> Codec.encode() |> Codec.decode() == {:ok, message}
+        assert {:ok, packet} = Codec.encode(message)
+        assert Codec.decode(packet) == {:ok, message}
       end
     end
 
     test "rejects an unsupported version and an unknown type" do
-      assert Codec.decode(<<2, 1, @request_id::binary, @from::binary>>) ==
-               {:error, :unsupported_version}
-
+      assert Codec.decode(<<2, 1, @header::binary>>) == {:error, :unsupported_version}
       assert Codec.decode(<<1, 99>>) == {:error, :unknown_type}
+      assert Codec.decode(<<1, 13, @header::binary>>) == {:error, :unknown_type}
     end
 
-    test "rejects empty, truncated, and trailing binaries" do
+    test "rejects empty, truncated and trailing binaries" do
       assert Codec.decode(<<>>) == {:error, :malformed}
       assert Codec.decode(<<1, 1, @request_id::binary>>) == {:error, :malformed}
+      assert Codec.decode(<<1, 1, @header::binary, 0>>) == {:error, :malformed}
+      assert Codec.decode(<<1, 3, @header::binary, 0>>) == {:error, :malformed}
 
-      assert Codec.decode(<<1, 1, @request_id::binary, @from::binary, 0>>) ==
+      assert Codec.decode(<<1, 8, @header::binary, @target::binary, 1::64, 0>>) ==
+               {:error, :malformed}
+    end
+
+    test "rejects a write with a zero ttl" do
+      assert Codec.decode(<<1, 7, @header::binary, @target::binary, 0::64, "value">>) ==
+               {:error, :malformed}
+
+      assert Codec.decode(<<1, 8, @header::binary, @target::binary, 0::64>>) ==
                {:error, :malformed}
     end
 
     test "rejects malformed contact lists and endpoints" do
-      valid = Codec.encode({:nodes, @request_id, @from, [{@target, @ipv4}]})
+      {:ok, valid} = Codec.encode({:nodes, @request_id, @from, [{@target, @ipv4}]})
       truncated = binary_part(valid, 0, byte_size(valid) - 1)
 
       assert Codec.decode(truncated) == {:error, :malformed}
 
       assert Codec.decode(
-               <<1, 6, @request_id::binary, @from::binary, 1::16, @target::binary, 4, 127, 0, 0,
-                 1, 0::16>>
+               <<1, 6, @header::binary, 1::16, @target::binary, 4, 127, 0, 0, 1, 0::16>>
              ) == {:error, :malformed}
 
       assert Codec.decode(
-               <<1, 6, @request_id::binary, @from::binary, 1::16, @target::binary, 5, 127, 0, 0,
-                 1, 4000::16>>
+               <<1, 6, @header::binary, 1::16, @target::binary, 5, 127, 0, 0, 1, 4000::16>>
              ) == {:error, :malformed}
 
       assert Codec.decode(<<valid::binary, 0>>) == {:error, :malformed}
+
+      assert Codec.decode(
+               <<1, 6, @header::binary, 2::16, @target::binary, 4, 127, 0, 0, 1, 4000::16>>
+             ) == {:error, :malformed}
+
+      assert Codec.decode(
+               <<1, 6, @header::binary, 1::16, @target::binary, 4, 224, 0, 0, 1, 4000::16>>
+             ) == {:error, :malformed}
+    end
+
+    test "copies identifiers out of the datagram" do
+      {:ok, packet} = Codec.encode({:nodes, @request_id, @from, [{@target, @ipv4}]})
+      {:ok, {:nodes, request_id, from, [{id, _endpoint}]}} = Codec.decode(packet)
+
+      for binary <- [request_id, from, id] do
+        assert :binary.referenced_byte_size(binary) == byte_size(binary)
+      end
     end
 
     test "rejects datagrams over the UDP payload limit" do
-      packet =
-        <<1, 6, @request_id::binary, @from::binary, 0::16, :binary.copy(<<0>>, 65_507)::binary>>
+      packet = <<1, 5, @header::binary, :binary.copy(<<0>>, 65_507)::binary>>
 
       assert byte_size(packet) > 65_507
       assert Codec.decode(packet) == {:error, :malformed}
@@ -124,9 +173,10 @@ defmodule Kadex.Transport.UDP.CodecTest do
   end
 
   describe "properties" do
-    property "decode inverts encode for every UDP message" do
+    property "decode inverts encode for every message" do
       check all message <- udp_message() do
-        assert message |> Codec.encode() |> Codec.decode() == {:ok, message}
+        assert {:ok, packet} = Codec.encode(message)
+        assert Codec.decode(packet) == {:ok, message}
       end
     end
 
@@ -134,7 +184,7 @@ defmodule Kadex.Transport.UDP.CodecTest do
       check all bytes <- udp_wire_input() do
         case Codec.decode(bytes) do
           {:ok, message} ->
-            assert Codec.encode(message) == bytes
+            assert Codec.encode(message) == {:ok, bytes}
 
           {:error, reason} ->
             assert reason in [:unsupported_version, :unknown_type, :malformed]

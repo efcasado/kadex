@@ -44,7 +44,8 @@ key = :crypto.hash(:sha, "users/42/avatar")
 
 The bootstrap endpoint is transport-specific. `Kadex.Transport.LocalProcess`
 uses PIDs to connect nodes in the same VM, and `Kadex.Transport.UDP` uses
-`{ip_address, port}` endpoints to connect nodes over IPv4 or IPv6.
+`{ip_address, port}` endpoints to connect nodes over IPv4 or IPv6, one
+family per network.
 A restarted node starts with an empty routing table and must join again.
 [A value's life](guides/how-kadex-works.md#values) explains how puts, gets
 and deletes travel, and what a delete can and cannot reach.

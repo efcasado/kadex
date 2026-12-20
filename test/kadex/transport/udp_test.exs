@@ -21,7 +21,12 @@ defmodule Kadex.Transport.UDPTest do
             {{0, 0, 0, 0, 0, 0, 0, 65_536}, 4000},
             {{127, 0, 0, 1}, 0},
             {{127, 0, 0, 1}, 65_536},
-            {{127, 0, 0, 1}, "4000"}
+            {{127, 0, 0, 1}, "4000"},
+            {{0, 0, 0, 0}, 4000},
+            {{255, 255, 255, 255}, 4000},
+            {{224, 0, 0, 1}, 4000},
+            {{0, 0, 0, 0, 0, 0, 0, 0}, 4000},
+            {{0xFF02, 0, 0, 0, 0, 0, 0, 1}, 4000}
           ] do
         refute UDP.valid_endpoint?(endpoint)
       end
@@ -33,6 +38,12 @@ defmodule Kadex.Transport.UDPTest do
       assert {:ok, %{socket: socket}, {{127, 0, 0, 1}, port}} = UDP.open([])
       assert is_integer(port) and port > 0
       assert {:ok, [active: 100]} = :inet.getopts(socket, [:active])
+    end
+
+    test "sizes its buffers for the largest datagram" do
+      {:ok, %{socket: socket}, _endpoint} = UDP.open([])
+      {:ok, sizes} = :inet.getopts(socket, [:buffer, :sndbuf, :recbuf])
+      assert Enum.all?(sizes, fn {_name, size} -> size >= 65_536 end)
     end
 
     test "rejects invalid options" do
@@ -86,6 +97,62 @@ defmodule Kadex.Transport.UDPTest do
              ) == {:ignore, receiver_state}
 
       assert UDP.handle_message(:not_a_datagram, receiver_state) == {:ignore, receiver_state}
+    end
+
+    test "delivers the largest datagram whole" do
+      {:ok, sender_state, _sender_endpoint} = UDP.open([])
+      {:ok, %{socket: receiver_socket} = receiver_state, receiver_endpoint} = UDP.open([])
+      message = {:value, @request_id, @from, :binary.copy(<<7>>, 65_507 - 30)}
+
+      assert UDP.deliver(sender_state, receiver_endpoint, message) == :ok
+      assert_receive {:udp, ^receiver_socket, _host, _port, packet} = info, 1_000
+      assert byte_size(packet) == 65_507
+      assert {:ok, _endpoint, ^message, _state} = UDP.handle_message(info, receiver_state)
+
+      too_large = {:value, @request_id, @from, :binary.copy(<<7>>, 65_507 - 29)}
+
+      assert UDP.deliver(sender_state, receiver_endpoint, too_large) ==
+               {:error, :message_too_large}
+    end
+
+    test "drops contacts of the other address family from nodes replies" do
+      {:ok, sender_state, sender_endpoint} = UDP.open([])
+      {:ok, %{socket: receiver_socket} = receiver_state, receiver_endpoint} = UDP.open([])
+      ipv4 = {<<1::160>>, {{127, 0, 0, 1}, 4000}}
+      ipv6 = {<<2::160>>, {{0, 0, 0, 0, 0, 0, 0, 1}, 4001}}
+
+      :ok =
+        UDP.deliver(sender_state, receiver_endpoint, {:nodes, @request_id, @from, [ipv4, ipv6]})
+
+      assert_receive {:udp, ^receiver_socket, _host, _port, _packet} = info, 1_000
+
+      assert UDP.handle_message(info, receiver_state) ==
+               {:ok, sender_endpoint, {:nodes, @request_id, @from, [ipv4]}, receiver_state}
+    end
+
+    test "refuses endpoints of the other address family" do
+      {:ok, state, _endpoint} = UDP.open([])
+
+      assert UDP.deliver(state, {{0, 0, 0, 0, 0, 0, 0, 1}, 4000}, {:ping, @request_id, @from}) ==
+               {:error, :invalid_endpoint}
+    end
+
+    test "delivers over IPv6" do
+      loopback = {0, 0, 0, 0, 0, 0, 0, 1}
+      {:ok, sender_state, sender_endpoint} = UDP.open(host: loopback)
+
+      {:ok, %{socket: receiver_socket} = receiver_state, receiver_endpoint} =
+        UDP.open(host: loopback)
+
+      assert {^loopback, _port} = receiver_endpoint
+      assert {:ok, [ipv6_v6only: true]} = :inet.getopts(receiver_socket, [:ipv6_v6only])
+      message = {:ping, @request_id, @from}
+
+      assert UDP.deliver(sender_state, receiver_endpoint, message) == :ok
+      assert_receive {:udp, ^receiver_socket, _host, _port, _packet} = info, 1_000
+
+      assert UDP.handle_message(info, receiver_state) ==
+               {:ok, sender_endpoint, message, receiver_state}
     end
 
     test "re-arms a passive socket" do

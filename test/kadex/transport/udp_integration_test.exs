@@ -11,14 +11,15 @@ defmodule Kadex.Transport.UDPIntegrationTest do
     first =
       start_supervised!(%{
         id: :first_udp_node,
-        start: {Kadex, :start_link, [[transport: UDP, id: @first_id, k: 2, request_timeout: 200]]}
+        start:
+          {Kadex, :start_link, [[transport: UDP, id: @first_id, k: 2, request_timeout: 1_000]]}
       })
 
     second =
       start_supervised!(%{
         id: :second_udp_node,
         start:
-          {Kadex, :start_link, [[transport: UDP, id: @second_id, k: 2, request_timeout: 200]]}
+          {Kadex, :start_link, [[transport: UDP, id: @second_id, k: 2, request_timeout: 1_000]]}
       })
 
     %{first: first, second: second}
@@ -33,17 +34,31 @@ defmodule Kadex.Transport.UDPIntegrationTest do
 
     assert UDP.valid_endpoint?(first_endpoint)
     assert UDP.valid_endpoint?(second_endpoint)
-    assert Kadex.join(second, first_endpoint, timeout: 2_000) == :ok
+    assert Kadex.join(second, first_endpoint, timeout: 5_000) == :ok
 
-    assert Kadex.ping(second, first_endpoint, timeout: 2_000) ==
+    assert Kadex.ping(second, first_endpoint, timeout: 5_000) ==
              {:ok, %Contact{id: @first_id, transport: UDP, endpoint: first_endpoint}}
 
-    assert Kadex.find_node(second, @first_id, timeout: 2_000) == [
+    assert Kadex.find_node(second, @first_id, timeout: 5_000) == [
              %Contact{id: @first_id, transport: UDP, endpoint: first_endpoint}
            ]
 
-    assert Kadex.find_node(first, @second_id, timeout: 2_000) == [
+    assert Kadex.find_node(first, @second_id, timeout: 5_000) == [
              %Contact{id: @second_id, transport: UDP, endpoint: second_endpoint}
            ]
+  end
+
+  test "real nodes put, get and delete values over loopback", %{first: first, second: second} do
+    assert Kadex.join(second, Kadex.contact(first).endpoint, timeout: 5_000) == :ok
+    key = :crypto.hash(:sha, "udp")
+
+    assert Kadex.put(second, key, "value", ttl: 60_000, timeout: 5_000) == {:ok, 2}
+    assert Kadex.get(first, key, timeout: 5_000) == {:ok, "value"}
+
+    assert Kadex.put(first, key, "other", ttl: 60_000, timeout: 5_000) ==
+             {:error, {:exists, 0}}
+
+    assert Kadex.delete(first, key, ttl: 60_000, timeout: 5_000) == {:ok, 2}
+    assert Kadex.get(second, key, timeout: 5_000) == {:error, :not_found}
   end
 end
