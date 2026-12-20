@@ -1,7 +1,8 @@
 defmodule Kadex.Node do
   @moduledoc false
 
-  # The process behind the `Kadex` API, which documents it.
+  # The process behind the `Kadex` API. The Kadex function docs and the
+  # how-Kadex-works guide describe it.
 
   use GenServer
 
@@ -709,8 +710,8 @@ defmodule Kadex.Node do
   end
 
   # A probe ends once its contact is stale or has left the table. A claimed
-  # probe ends only on its own pings, so the old endpoint always gets one
-  # request timeout to answer a ping sent after the claim.
+  # probe ends only on its own pings, so the old endpoint always gets a full
+  # request timeout to answer a probe ping.
   defp count_failure(state, %Contact{id: id} = contact) do
     {outcome, table} = RoutingTable.record_failure(state.table, contact, now())
     state = %{state | table: table}
