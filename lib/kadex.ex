@@ -4,7 +4,9 @@ defmodule Kadex do
 
   Each Kadex node is a process that owns a routing table and a transport,
   answers its peers, and looks up nodes for its callers. A node joins the
-  network through any node it can reach:
+  network through any node it can reach, and values live on the nodes
+  closest to their key, which any node finds with a lookup that stops at
+  the first node that answers for it:
 
       iex> {:ok, first} = Kadex.start_link(transport: Kadex.Transport.LocalProcess)
       iex> {:ok, second} = Kadex.start_link(transport: Kadex.Transport.LocalProcess)
@@ -12,6 +14,13 @@ defmodule Kadex do
       :ok
       iex> Kadex.find_node(first, Kadex.contact(second).id) == [Kadex.contact(second)]
       true
+      iex> key = :crypto.hash(:sha, "users/42/avatar")
+      iex> {:ok, _count} = Kadex.put(first, key, "avatar URL")
+      iex> Kadex.get(second, key)
+      {:ok, "avatar URL"}
+      iex> {:ok, _count} = Kadex.delete(first, key)
+      iex> Kadex.get(second, key)
+      {:error, :not_found}
 
   Nodes usually run under a supervisor, and join once started:
 
@@ -140,6 +149,89 @@ defmodule Kadex do
   """
   @spec find_node(GenServer.server(), ID.t(), timeout: pos_integer()) :: [Contact.t()]
   defdelegate find_node(node, target, opts \\ []), to: Kadex.Node
+
+  @doc """
+  Stores `value` under `key` on the nodes closest to it, and returns how
+  many took it.
+
+  Runs a lookup for `key` and sends a `STORE` to the `k` closest nodes it
+  found. The local node counts as one of them, and stores the value itself,
+  when fewer than `k` of the lookup's result are closer to the key than it
+  is. Returns:
+
+    * `{:ok, count}` when every holder that answered took the value, `count`
+      being how many did, the local node included, at most `k`;
+    * `{:error, :exists}` when any holder holds another value under `key`, or
+      `{:error, :deleted}` when any holds a tombstone, even if others took
+      the value, so a racing writer or a squatter is never hidden;
+    * `{:error, :not_stored}` when none took it.
+
+  Values are immutable. Putting the same value again extends its expiry,
+  which is how a publisher keeps a value alive; a different value waits
+  until the key expires. Raises in the caller when the key, the value or an
+  option is invalid.
+
+  ## Options
+
+    * `:ttl` - how long, in milliseconds, the value lives, capped by each
+      holder's `:expire_after`, so it is the longest a value lives, not a
+      promise. Defaults to `:expire_after`.
+    * `:timeout` - covers both phases, in milliseconds: the lookup gets all
+      of it but one `:request_timeout`, and the stores get that last
+      `:request_timeout`. It must exceed twice the request timeout. Defaults
+      to 10,000.
+  """
+  @spec put(GenServer.server(), ID.t(), binary(), keyword()) ::
+          {:ok, pos_integer()} | {:error, :exists | :deleted | :not_stored}
+  defdelegate put(node, key, value, opts \\ []), to: Kadex.Node
+
+  @doc """
+  Returns the value stored under `key`, or `{:error, :not_found}`.
+
+  Answers from the node's own entry when it has one, under the same rules as
+  an answer from a peer, and otherwise runs a value lookup that ends at the
+  first node that answers for the key: a value gives `{:ok, value}`, a
+  tombstone `{:error, :not_found}`, and a lookup that ends without an answer
+  gives `{:error, :not_found}` too. Raises in the caller when the key or an
+  option is invalid.
+
+  ## Options
+
+    * `:timeout` - the lookup's deadline, in milliseconds. It must exceed
+      the request timeout. Defaults to 10,000.
+    * `:verify` - `nil` by default, or a one-argument function that checks a
+      value, for content-addressed keys. A value it rejects, the local one
+      included, counts as a failed query and the lookup goes on, and one
+      that raises counts as a rejection. Tombstones are not checked and
+      still end the lookup. It runs in the node process, so it must be fast.
+  """
+  @spec get(GenServer.server(), ID.t(), keyword()) :: {:ok, binary()} | {:error, :not_found}
+  defdelegate get(node, key, opts \\ []), to: Kadex.Node
+
+  @doc """
+  Writes a tombstone under `key` on the nodes a `put` would reach, and
+  returns how many hold one afterwards.
+
+  Works like `put/4`, sending a `DELETE` instead of a `STORE`. Every node it
+  reaches writes a tombstone, whether or not it held the key, lasting `:ttl`
+  from now whatever the value's expiry, so a `STORE` and a `DELETE` end the
+  same whichever arrives first. A publisher that passes its value's `:ttl`
+  frees the key when the value would have expired. Returns `{:ok, count}`, the nodes holding a tombstone
+  afterwards, or `{:error, :not_deleted}` when none did.
+
+  Delete is best effort beyond the `k` closest: a node that held the value
+  earlier and has since dropped out of them keeps it until it expires, and a
+  `get` that reaches it first finds the value. Raises in the caller when the
+  key or an option is invalid.
+
+  ## Options
+
+    * `:ttl` - as for `put/4`. Defaults to `:expire_after`.
+    * `:timeout` - as for `put/4`.
+  """
+  @spec delete(GenServer.server(), ID.t(), keyword()) ::
+          {:ok, pos_integer()} | {:error, :not_deleted}
+  defdelegate delete(node, key, opts \\ []), to: Kadex.Node
 
   @doc """
   Pings the node at `endpoint` and returns its contact.

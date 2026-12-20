@@ -33,11 +33,20 @@ children = [
 
 # Find the contacts closest to a target identifier, nearest first:
 contacts = Kadex.find_node(MyApp.DHT, target_id)
+
+# Values live on the nodes closest to their key, and expire unless the
+# publisher puts them again:
+key = :crypto.hash(:sha, "users/42/avatar")
+{:ok, _count} = Kadex.put(MyApp.DHT, key, avatar_url, ttl: :timer.hours(1))
+{:ok, ^avatar_url} = Kadex.get(MyApp.DHT, key)
+{:ok, _count} = Kadex.delete(MyApp.DHT, key)
 ```
 
 The bootstrap endpoint is transport-specific. `Kadex.Transport.LocalProcess`
 uses PIDs to connect nodes in the same VM and is currently the only transport.
 A restarted node starts with an empty routing table and must join again.
+[A value's life](guides/how-kadex-works.md#values) explains how puts, gets
+and deletes travel, and what a delete can and cannot reach.
 
 ### Local cluster
 
