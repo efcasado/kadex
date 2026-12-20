@@ -6,7 +6,7 @@ defmodule Kadex.Node do
 
   use GenServer
 
-  alias Kadex.{Contact, ID, Lookup, RoutingTable}
+  alias Kadex.{Contact, ID, Lookup, RoutingTable, Store}
 
   @default_k 20
   @default_alpha 3
@@ -16,6 +16,10 @@ defmodule Kadex.Node do
   @default_stale_after 5
   @default_check_after 900_000
   @default_refresh_interval 3_600_000
+  @default_max_value_size 1_000
+  @default_max_values 10_000
+  @default_expire_after 86_400_000
+  @default_expire_interval 60_000
   @max_timeout 0xFFFF_FFFF - 1_000
   # A routing table has at most 160 buckets of k contacts.
   @buckets 160
@@ -34,6 +38,12 @@ defmodule Kadex.Node do
     :transport_state,
     :endpoint,
     :table,
+    :store,
+    :max_value_size,
+    :expire_after,
+    :expire_interval,
+    :accept_deletes,
+    :expiry_timer,
     requests: %{},
     lookups: %{},
     probes: %{},
@@ -54,7 +64,13 @@ defmodule Kadex.Node do
         request_timeout: @default_request_timeout,
         stale_after: @default_stale_after,
         check_after: @default_check_after,
-        refresh_interval: @default_refresh_interval
+        refresh_interval: @default_refresh_interval,
+        store: Store.Map,
+        max_value_size: @default_max_value_size,
+        max_values: @default_max_values,
+        expire_after: @default_expire_after,
+        expire_interval: @default_expire_interval,
+        accept_deletes: true
       ])
       |> Keyword.pop(:name)
 
@@ -84,17 +100,41 @@ defmodule Kadex.Node do
             "expected :refresh_interval to be :infinity or above the request timeout, " <>
               "up to #{@max_timeout} milliseconds"
     end
+
+    validate_store!(opts)
+  end
+
+  defp validate_store!(opts) do
+    unless store_backend?(opts[:store]) do
+      raise ArgumentError,
+            "expected :store to be a Kadex.Store backend module or {module, opts}"
+    end
+
+    unless is_boolean(opts[:accept_deletes]) do
+      raise ArgumentError, "expected :accept_deletes to be a boolean"
+    end
   end
 
   defp validate_integers!(opts) do
-    for key <- [:k, :alpha, :request_timeout, :stale_after] do
+    for key <- [
+          :k,
+          :alpha,
+          :request_timeout,
+          :stale_after,
+          :max_value_size,
+          :max_values,
+          :expire_after,
+          :expire_interval
+        ] do
       unless is_integer(opts[key]) and opts[key] > 0 do
         raise ArgumentError, "expected a positive #{inspect(key)}"
       end
     end
 
-    unless opts[:request_timeout] <= @max_timeout do
-      raise ArgumentError, "expected a :request_timeout up to #{@max_timeout} milliseconds"
+    for key <- [:request_timeout, :expire_after, :expire_interval] do
+      unless opts[key] <= @max_timeout do
+        raise ArgumentError, "expected a #{inspect(key)} up to #{@max_timeout} milliseconds"
+      end
     end
 
     unless is_integer(opts[:check_after]) and opts[:check_after] >= 0 do
@@ -106,6 +146,21 @@ defmodule Kadex.Node do
     is_atom(module) and Code.ensure_loaded?(module) and
       Enum.all?(
         [valid_endpoint?: 1, open: 1, deliver: 3, handle_message: 2],
+        fn {name, arity} -> function_exported?(module, name, arity) end
+      )
+  end
+
+  defp store_backend?(store) do
+    case store do
+      {module, opts} -> is_atom(module) and Keyword.keyword?(opts) and store_module?(module)
+      module -> is_atom(module) and store_module?(module)
+    end
+  end
+
+  defp store_module?(module) do
+    Code.ensure_loaded?(module) and
+      Enum.all?(
+        [init: 1, get: 2, put: 3, delete: 2, fold: 3],
         fn {name, arity} -> function_exported?(module, name, arity) end
       )
   end
@@ -169,38 +224,57 @@ defmodule Kadex.Node do
   @impl true
   def init(opts) do
     transport = Keyword.fetch!(opts, :transport)
+    id = opts[:id] || ID.new()
 
-    case transport.open(Keyword.fetch!(opts, :transport_opts)) do
-      {:ok, transport_state, endpoint} ->
-        id = opts[:id] || ID.new()
-        k = Keyword.fetch!(opts, :k)
-        request_timeout = Keyword.fetch!(opts, :request_timeout)
+    with {:ok, transport_state, endpoint} <-
+           transport.open(Keyword.fetch!(opts, :transport_opts)),
+         {:ok, store} <- open_store(opts, id) do
+      k = Keyword.fetch!(opts, :k)
+      request_timeout = Keyword.fetch!(opts, :request_timeout)
 
-        table =
-          RoutingTable.new(id,
-            k: k,
-            stale_after: Keyword.fetch!(opts, :stale_after),
-            failure_window: request_timeout
-          )
+      table =
+        RoutingTable.new(id,
+          k: k,
+          stale_after: Keyword.fetch!(opts, :stale_after),
+          failure_window: request_timeout
+        )
 
-        {:ok,
-         %__MODULE__{
-           id: id,
-           k: k,
-           alpha: Keyword.fetch!(opts, :alpha),
-           request_timeout: request_timeout,
-           check_after: Keyword.fetch!(opts, :check_after),
-           refresh_interval: Keyword.fetch!(opts, :refresh_interval),
-           transport: transport,
-           transport_state: transport_state,
-           endpoint: endpoint,
-           table: table
-         }
-         |> stamp_start()
-         |> schedule_refresh()}
+      {:ok,
+       %__MODULE__{
+         id: id,
+         k: k,
+         alpha: Keyword.fetch!(opts, :alpha),
+         request_timeout: request_timeout,
+         check_after: Keyword.fetch!(opts, :check_after),
+         refresh_interval: Keyword.fetch!(opts, :refresh_interval),
+         transport: transport,
+         transport_state: transport_state,
+         endpoint: endpoint,
+         table: table,
+         store: store,
+         max_value_size: Keyword.fetch!(opts, :max_value_size),
+         expire_after: Keyword.fetch!(opts, :expire_after),
+         expire_interval: Keyword.fetch!(opts, :expire_interval),
+         accept_deletes: Keyword.fetch!(opts, :accept_deletes)
+       }
+       |> stamp_start()
+       |> schedule_refresh()
+       |> schedule_expiry()}
+    else
+      {:error, reason} -> {:stop, reason}
+    end
+  end
 
-      {:error, reason} ->
-        {:stop, reason}
+  defp open_store(opts, id) do
+    {backend, store_opts} =
+      case Keyword.fetch!(opts, :store) do
+        {module, store_opts} -> {module, store_opts}
+        module -> {module, []}
+      end
+
+    with {:ok, backend_state} <- backend.init(store_opts) do
+      {:ok,
+       Store.new(id, {backend, backend_state}, max_values: Keyword.fetch!(opts, :max_values))}
     end
   end
 
@@ -273,6 +347,13 @@ defmodule Kadex.Node do
 
   def handle_info({:timeout, _timer, :refresh}, state), do: {:noreply, state}
 
+  def handle_info({:timeout, timer, :expire}, %{expiry_timer: timer} = state)
+      when is_reference(timer) do
+    {:noreply, state |> sweep_expired() |> schedule_expiry()}
+  end
+
+  def handle_info({:timeout, _timer, :expire}, state), do: {:noreply, state}
+
   def handle_info({:DOWN, monitor, :process, _pid, _reason} = info, state) do
     case Enum.find(state.lookups, &match?({_ref, %{owner: {:caller, _from, ^monitor}}}, &1)) do
       {ref, _entry} -> {:noreply, drop_lookup(state, ref)}
@@ -308,13 +389,51 @@ defmodule Kadex.Node do
   defp handle_peer_message(state, endpoint, {:find_node, request_id, sender_id, target})
        when is_request_id(request_id) do
     if ID.valid?(sender_id) and ID.valid?(target) do
-      pairs =
-        state
-        |> closest_fresh_first(target, sender_id)
-        |> Enum.map(&{&1.id, &1.endpoint})
+      state
+      |> reply(endpoint, {:nodes, request_id, state.id, closest_pairs(state, target, sender_id)})
+      |> heard_from(sender_id, endpoint)
+      |> recheck_stale(sender_id, endpoint)
+    else
+      state
+    end
+  end
+
+  defp handle_peer_message(state, endpoint, {:find_value, request_id, sender_id, key})
+       when is_request_id(request_id) do
+    if ID.valid?(sender_id) and ID.valid?(key) do
+      message = find_value_reply(state, request_id, key, sender_id)
 
       state
-      |> reply(endpoint, {:nodes, request_id, state.id, pairs})
+      |> reply(endpoint, message)
+      |> heard_from(sender_id, endpoint)
+      |> recheck_stale(sender_id, endpoint)
+    else
+      state
+    end
+  end
+
+  defp handle_peer_message(state, endpoint, {:store, request_id, sender_id, key, ttl, value})
+       when is_request_id(request_id) do
+    if ID.valid?(sender_id) and ID.valid?(key) and is_binary(value) and is_integer(ttl) and
+         ttl > 0 do
+      {tag, state} = store_write(state, sender_id, key, ttl, value)
+
+      state
+      |> reply(endpoint, {tag, request_id, state.id})
+      |> heard_from(sender_id, endpoint)
+      |> recheck_stale(sender_id, endpoint)
+    else
+      state
+    end
+  end
+
+  defp handle_peer_message(state, endpoint, {:delete, request_id, sender_id, key, ttl})
+       when is_request_id(request_id) do
+    if ID.valid?(sender_id) and ID.valid?(key) and is_integer(ttl) and ttl > 0 do
+      {tag, state} = delete_write(state, sender_id, key, ttl)
+
+      state
+      |> reply(endpoint, {tag, request_id, state.id})
       |> heard_from(sender_id, endpoint)
       |> recheck_stale(sender_id, endpoint)
     else
@@ -379,6 +498,73 @@ defmodule Kadex.Node do
   end
 
   defp handle_peer_message(state, _endpoint, _message), do: state
+
+  defp find_value_reply(state, request_id, key, sender_id) do
+    case Store.get(state.store, key, now()) do
+      {:ok, value} -> {:value, request_id, state.id, value}
+      :deleted -> {:deleted, request_id, state.id}
+      :error -> {:nodes, request_id, state.id, closest_pairs(state, key, sender_id)}
+    end
+  end
+
+  defp closest_pairs(state, target, except_id) do
+    state
+    |> closest_fresh_first(target, except_id)
+    |> Enum.map(&{&1.id, &1.endpoint})
+  end
+
+  defp store_write(state, writer_id, key, ttl, value) do
+    now = now()
+
+    cond do
+      byte_size(value) > state.max_value_size ->
+        {:refused, state}
+
+      not held?(state, key, now) and not responsible?(state.table, key, writer_id) ->
+        {:refused, state}
+
+      true ->
+        case Store.put(state.store, key, value, now + min(ttl, state.expire_after), now) do
+          {:ok, store} -> {:accepted, %{state | store: store}}
+          {:error, :exists} -> {:exists, state}
+          {:error, :deleted} -> {:deleted, state}
+          {:error, :full} -> {:refused, state}
+        end
+    end
+  end
+
+  defp delete_write(state, writer_id, key, ttl) do
+    now = now()
+
+    cond do
+      not state.accept_deletes ->
+        {:refused, state}
+
+      not held?(state, key, now) and not responsible?(state.table, key, writer_id) ->
+        {:refused, state}
+
+      true ->
+        case Store.delete(state.store, key, now + min(ttl, state.expire_after), now) do
+          {:ok, store} -> {:accepted, %{state | store: store}}
+          {:error, :full} -> {:refused, state}
+        end
+    end
+  end
+
+  defp held?(state, key, now), do: Store.get(state.store, key, now) != :error
+
+  @spec responsible?(RoutingTable.t(), ID.t(), ID.t()) :: boolean()
+  def responsible?(table, key, writer_id) do
+    self_distance = ID.distance(table.local_id, key)
+
+    closer =
+      table
+      |> RoutingTable.closest_to(key, @buckets * table.k)
+      |> Enum.reject(&(&1.id == writer_id or RoutingTable.stale?(table, &1)))
+      |> Enum.take_while(&(ID.distance(key, &1.id) < self_distance))
+
+    length(closer) < table.k
+  end
 
   # Sends the lookup's next queries, replacing any that cannot be delivered.
   # A lookup that is done, or has sent its `10 * k` queries and has none left
@@ -639,6 +825,13 @@ defmodule Kadex.Node do
     timer = :erlang.start_timer(max(div(state.refresh_interval, 4), 1), self(), :refresh)
     %{state | refresh_timer: timer}
   end
+
+  defp schedule_expiry(state) do
+    timer = :erlang.start_timer(state.expire_interval, self(), :expire)
+    %{state | expiry_timer: timer}
+  end
+
+  defp sweep_expired(state), do: %{state | store: Store.expire(state.store, now())}
 
   # Refreshes the farthest due bucket, unless a refresh is running.
   defp refresh_next(state) do
