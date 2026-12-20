@@ -77,9 +77,18 @@ defmodule Kadex.Transport.UDP.Codec do
     {:ok, <<header(tag, request_id, from)::binary, target::binary>>}
   end
 
+  defp encode_message({:value, _request_id, _from, value})
+       when is_binary(value) and byte_size(value) > @max_packet_size,
+       do: {:error, :message_too_large}
+
+  defp encode_message({:store, _request_id, _from, _key, _ttl, value})
+       when is_binary(value) and byte_size(value) > @max_packet_size,
+       do: {:error, :message_too_large}
+
   defp encode_message({:value, request_id, from, value})
        when is_request_id(request_id) and is_id(from) and is_binary(value),
-       do: {:ok, <<header(@value, request_id, from)::binary, value::binary>>}
+       do:
+         {:ok, <<header(@value, request_id, from)::binary, byte_size(value)::32, value::binary>>}
 
   defp encode_message({:nodes, request_id, from, contacts})
        when is_request_id(request_id) and is_id(from) and is_list(contacts) do
@@ -96,7 +105,9 @@ defmodule Kadex.Transport.UDP.Codec do
        when is_request_id(request_id) and is_id(from) and is_id(key) and is_ttl(ttl) and
               is_binary(value),
        do:
-         {:ok, <<header(@store, request_id, from)::binary, key::binary, ttl::64, value::binary>>}
+         {:ok,
+          <<header(@store, request_id, from)::binary, key::binary, ttl::64, byte_size(value)::32,
+            value::binary>>}
 
   defp encode_message({:delete, request_id, from, key, ttl})
        when is_request_id(request_id) and is_id(from) and is_id(key) and is_ttl(ttl),
@@ -134,13 +145,18 @@ defmodule Kadex.Transport.UDP.Codec do
   defp decode_body(@find_value, request_id, from, <<key::binary-size(20)>>),
     do: {:ok, {:find_value, request_id, from, :binary.copy(key)}}
 
-  defp decode_body(@value, request_id, from, value),
+  defp decode_body(@value, request_id, from, <<size::32, value::binary-size(size)>>),
     do: {:ok, {:value, request_id, from, value}}
 
   defp decode_body(@nodes, request_id, from, <<count::16, contacts::binary>>),
     do: decode_contacts(count, contacts, [], &{:nodes, request_id, from, &1})
 
-  defp decode_body(@store, request_id, from, <<key::binary-size(20), ttl::64, value::binary>>)
+  defp decode_body(
+         @store,
+         request_id,
+         from,
+         <<key::binary-size(20), ttl::64, size::32, value::binary-size(size)>>
+       )
        when ttl > 0,
        do: {:ok, {:store, request_id, from, :binary.copy(key), ttl, value}}
 

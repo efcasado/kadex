@@ -26,12 +26,12 @@ defmodule Kadex.Transport.UDP.CodecTest do
                {:ok, <<1, 3, @header::binary, @target::binary>>}
     end
 
-    test "writes values to the end of the datagram, after the key and ttl of a store" do
+    test "writes values after their size, and after the key and ttl of a store" do
       assert Codec.encode({:value, @request_id, @from, "value"}) ==
-               {:ok, <<1, 5, @header::binary, "value">>}
+               {:ok, <<1, 5, @header::binary, 5::32, "value">>}
 
       assert Codec.encode({:store, @request_id, @from, @target, 60_000, "value"}) ==
-               {:ok, <<1, 7, @header::binary, @target::binary, 60_000::64, "value">>}
+               {:ok, <<1, 7, @header::binary, @target::binary, 60_000::64, 5::32, "value">>}
 
       assert Codec.encode({:delete, @request_id, @from, @target, 60_000}) ==
                {:ok, <<1, 8, @header::binary, @target::binary, 60_000::64>>}
@@ -74,11 +74,17 @@ defmodule Kadex.Transport.UDP.CodecTest do
       assert Codec.encode({:nodes, @request_id, @from, contacts}) ==
                {:error, :message_too_large}
 
-      value = :binary.copy(<<0>>, 65_507 - 58)
+      value = :binary.copy(<<0>>, 65_507 - 62)
       assert {:ok, packet} = Codec.encode({:store, @request_id, @from, @target, 1, value})
       assert byte_size(packet) == 65_507
 
       assert Codec.encode({:store, @request_id, @from, @target, 1, <<value::binary, 0>>}) ==
+               {:error, :message_too_large}
+
+      huge = :binary.copy(<<0>>, 65_508)
+      assert Codec.encode({:value, @request_id, @from, huge}) == {:error, :message_too_large}
+
+      assert Codec.encode({:store, @request_id, @from, @target, 1, huge}) ==
                {:error, :message_too_large}
     end
   end
@@ -122,8 +128,26 @@ defmodule Kadex.Transport.UDP.CodecTest do
                {:error, :malformed}
     end
 
+    test "rejects a value cut short or followed by more bytes" do
+      for {prefix, tag} <- [{<<>>, 5}, {<<@target::binary, 60_000::64>>, 7}] do
+        assert Codec.decode(<<1, tag, @header::binary, prefix::binary, 5::32, "valu">>) ==
+                 {:error, :malformed}
+
+        assert Codec.decode(<<1, tag, @header::binary, prefix::binary, 5::32, "values">>) ==
+                 {:error, :malformed}
+
+        assert Codec.decode(<<1, tag, @header::binary, prefix::binary>>) == {:error, :malformed}
+
+        assert Codec.decode(<<1, tag, @header::binary, prefix::binary, 0, 0>>) ==
+                 {:error, :malformed}
+
+        assert Codec.decode(<<1, tag, @header::binary, prefix::binary, 0xFFFFFFFF::32, "value">>) ==
+                 {:error, :malformed}
+      end
+    end
+
     test "rejects a write with a zero ttl" do
-      assert Codec.decode(<<1, 7, @header::binary, @target::binary, 0::64, "value">>) ==
+      assert Codec.decode(<<1, 7, @header::binary, @target::binary, 0::64, 5::32, "value">>) ==
                {:error, :malformed}
 
       assert Codec.decode(<<1, 8, @header::binary, @target::binary, 0::64>>) ==
@@ -165,7 +189,7 @@ defmodule Kadex.Transport.UDP.CodecTest do
     end
 
     test "rejects datagrams over the UDP payload limit" do
-      packet = <<1, 5, @header::binary, :binary.copy(<<0>>, 65_507)::binary>>
+      packet = <<1, 5, @header::binary, 65_507::32, :binary.copy(<<0>>, 65_507)::binary>>
 
       assert byte_size(packet) > 65_507
       assert Codec.decode(packet) == {:error, :malformed}

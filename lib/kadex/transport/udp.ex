@@ -29,9 +29,9 @@ defmodule Kadex.Transport.UDP do
   | 2 | `pong` | none |
   | 3 | `find_value` | 20-byte key |
   | 4 | `find_node` | 20-byte target identifier |
-  | 5 | `value` | the value, to the end of the datagram |
+  | 5 | `value` | 32-bit value size, then the value |
   | 6 | `nodes` | 16-bit contact count, then contacts |
-  | 7 | `store` | 20-byte key, `ttl`, then the value to the end of the datagram |
+  | 7 | `store` | 20-byte key, `ttl`, 32-bit value size, then the value |
   | 8 | `delete` | 20-byte key, `ttl` |
   | 9 | `accepted` | none |
   | 10 | `exists` | none |
@@ -41,15 +41,19 @@ defmodule Kadex.Transport.UDP do
   Each contact in `nodes` contains its 20-byte identifier, a family byte (`4`
   or `6`), the 4- or 16-byte address, and a 16-bit port.
 
-  Datagrams are limited to 65,507 bytes. A `store` carries 58 bytes besides
-  its value, so a `:max_value_size` above 65,449 bytes lets a node take
-  values it cannot send, and a `nodes` reply carries 32 bytes plus up to 39
-  for each of its `k` contacts. Datagrams larger than the path's MTU, around
-  1,400 bytes on most networks, are fragmented, and a lost fragment loses
-  the whole datagram, so keep `:max_value_size` well under that when peers
-  are not local. Decoding is total: unsupported versions, unknown types and
-  malformed packets, a `nodes` reply with an invalid contact included, are
-  ignored.
+  Every datagram ends exactly where its last field does, and the value size
+  makes a value cut short or followed by extra bytes malformed rather than
+  a different value, whatever the receiver's buffer.
+
+  Datagrams are limited to 65,507 bytes. A `store` carries 62 bytes besides
+  its value, so a `:max_value_size` above 65,445 bytes lets a node take
+  values it cannot store on its peers, and a `nodes` reply carries 32 bytes
+  plus up to 39 for each of its `k` contacts. Datagrams larger than the
+  path's MTU, around 1,400 bytes on most networks, are fragmented, and a
+  lost fragment loses the whole datagram, so keep `:max_value_size` well
+  under that when peers are not local. Decoding is total: unsupported
+  versions, unknown types and malformed packets, a `nodes` reply with an
+  invalid contact included, are ignored.
 
   Datagrams are neither authenticated nor encrypted, and their source
   address can be spoofed: a node learns a sender's endpoint from the

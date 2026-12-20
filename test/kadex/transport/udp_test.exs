@@ -102,14 +102,14 @@ defmodule Kadex.Transport.UDPTest do
     test "delivers the largest datagram whole" do
       {:ok, sender_state, _sender_endpoint} = UDP.open([])
       {:ok, %{socket: receiver_socket} = receiver_state, receiver_endpoint} = UDP.open([])
-      message = {:value, @request_id, @from, :binary.copy(<<7>>, 65_507 - 30)}
+      message = {:value, @request_id, @from, :binary.copy(<<7>>, 65_507 - 34)}
 
       assert UDP.deliver(sender_state, receiver_endpoint, message) == :ok
       assert_receive {:udp, ^receiver_socket, _host, _port, packet} = info, 1_000
       assert byte_size(packet) == 65_507
       assert {:ok, _endpoint, ^message, _state} = UDP.handle_message(info, receiver_state)
 
-      too_large = {:value, @request_id, @from, :binary.copy(<<7>>, 65_507 - 29)}
+      too_large = {:value, @request_id, @from, :binary.copy(<<7>>, 65_507 - 33)}
 
       assert UDP.deliver(sender_state, receiver_endpoint, too_large) ==
                {:error, :message_too_large}
