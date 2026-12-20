@@ -1,0 +1,539 @@
+defmodule Kadex.StoreTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import Kadex.Generators
+
+  alias Kadex.{ID, Store}
+  alias Kadex.Store.Map, as: MapBackend
+
+  @local_id <<0::160>>
+
+  defp new_store(local_id \\ @local_id, opts \\ []) do
+    {:ok, state} = MapBackend.init([])
+    Store.new(local_id, {MapBackend, state}, opts)
+  end
+
+  defp entries(store) do
+    store.backend.fold(store.backend_state, %{}, fn {key, entry}, acc ->
+      Map.put(acc, key, entry)
+    end)
+  end
+
+  describe "new/3" do
+    test "creates an empty store with the default limits" do
+      store = new_store()
+
+      assert store.local_id == @local_id
+      assert store.max_values == 10_000
+      assert store.size == 0
+      assert entries(store) == %{}
+    end
+
+    test "accepts a custom :max_values" do
+      assert %Store{max_values: 3} = new_store(@local_id, max_values: 3)
+    end
+
+    test "counts the entries the backend already holds" do
+      key = <<1::160>>
+      {:ok, state} = MapBackend.init([])
+      state = MapBackend.put(state, key, {:value, "value", 1_000})
+
+      store = Store.new(@local_id, {MapBackend, state})
+
+      assert store.size == 1
+      assert Store.get(store, key, 0) == {:ok, "value"}
+    end
+
+    test "rejects an invalid local identifier" do
+      assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
+        new_store(<<0>>)
+      end
+    end
+
+    test "rejects a module that is not a store backend" do
+      assert_raise ArgumentError, "expected a valid store backend module", fn ->
+        Store.new(@local_id, {String, %{}})
+      end
+    end
+
+    test "rejects a non-positive :max_values" do
+      for max_values <- [0, -1, 1.5, nil] do
+        assert_raise ArgumentError, "expected a positive :max_values", fn ->
+          new_store(@local_id, max_values: max_values)
+        end
+      end
+    end
+
+    test "rejects unknown options" do
+      assert_raise ArgumentError, ~r/unknown keys \[:size\]/, fn ->
+        new_store(@local_id, size: 3)
+      end
+    end
+  end
+
+  describe "put/5 and get/3" do
+    setup do
+      %{store: new_store(), key: <<1::160>>, now: 1_000, invalid: :not_a_binary}
+    end
+
+    test "stores a value and returns it while it lives", %{store: store, key: key, now: now} do
+      assert {:ok, store} = Store.put(store, key, "value", now + 100, now)
+      assert Store.get(store, key, now) == {:ok, "value"}
+      assert Store.get(store, key, now + 99) == {:ok, "value"}
+      assert store.size == 1
+    end
+
+    test "returns :error for a missing key", %{store: store, key: key, now: now} do
+      assert Store.get(store, key, now) == :error
+    end
+
+    test "counts an entry expiring at now as missing", %{store: store, key: key, now: now} do
+      assert {:ok, store} = Store.put(store, key, "value", now + 100, now)
+      assert Store.get(store, key, now + 100) == :error
+      assert Store.get(store, key, now + 101) == :error
+    end
+
+    test "putting the same value again moves the expiry to the later of the two", %{
+      store: store,
+      key: key,
+      now: now
+    } do
+      assert {:ok, store} = Store.put(store, key, "value", now + 100, now)
+      assert {:ok, store} = Store.put(store, key, "value", now + 200, now)
+      assert Store.get(store, key, now + 199) == {:ok, "value"}
+      assert Store.get(store, key, now + 200) == :error
+
+      assert {:ok, store} = Store.put(store, key, "value", now + 50, now)
+      assert Store.get(store, key, now + 199) == {:ok, "value"}
+      assert store.size == 1
+    end
+
+    test "refuses a different value until the first expires", %{store: store, key: key, now: now} do
+      assert {:ok, store} = Store.put(store, key, "first", now + 100, now)
+      assert {:error, :exists} = Store.put(store, key, "second", now + 200, now)
+      assert Store.get(store, key, now) == {:ok, "first"}
+      assert Store.get(store, key, now + 99) == {:ok, "first"}
+
+      assert {:ok, store} = Store.put(store, key, "second", now + 200, now + 100)
+      assert Store.get(store, key, now + 100) == {:ok, "second"}
+    end
+
+    test "refuses a put under a live tombstone", %{store: store, key: key, now: now} do
+      assert {:ok, store} = Store.delete(store, key, now + 100, now)
+      assert {:error, :deleted} = Store.put(store, key, "value", now + 200, now)
+      assert Store.get(store, key, now) == :deleted
+      assert Store.get(store, key, now + 99) == :deleted
+      assert Store.get(store, key, now + 100) == :error
+    end
+
+    test "accepts a put once the tombstone expires", %{store: store, key: key, now: now} do
+      assert {:ok, store} = Store.delete(store, key, now + 100, now)
+      assert {:ok, store} = Store.put(store, key, "value", now + 200, now + 100)
+      assert Store.get(store, key, now + 100) == {:ok, "value"}
+    end
+
+    test "copies the value so it keeps no larger binary alive", %{
+      store: store,
+      key: key,
+      now: now
+    } do
+      large = :binary.copy(<<0::size(8_000)>>)
+      value = :binary.part(large, 0, 100)
+      assert :binary.referenced_byte_size(value) == 1_000
+
+      assert {:ok, store} = Store.put(store, key, value, now + 100, now)
+      assert {:ok, stored} = Store.get(store, key, now)
+      assert stored == value
+      assert :binary.referenced_byte_size(stored) == 100
+    end
+
+    test "rejects an invalid key", %{store: store, now: now} do
+      for fun <- [
+            fn -> Store.put(store, <<0>>, "value", now + 100, now) end,
+            fn -> Store.get(store, <<0>>, now) end,
+            fn -> Store.delete(store, <<0>>, now + 100, now) end
+          ] do
+        assert_raise ArgumentError, "expected a 20-byte identifier", fun
+      end
+    end
+
+    test "rejects a value that is not a binary", context do
+      assert_raise ArgumentError, "expected a binary value", fn ->
+        Store.put(context.store, context.key, context.invalid, context.now + 100, context.now)
+      end
+    end
+  end
+
+  describe "delete/4" do
+    setup do
+      %{store: new_store(), key: <<1::160>>, now: 1_000}
+    end
+
+    test "writes a tombstone for a key the store does not hold", %{
+      store: store,
+      key: key,
+      now: now
+    } do
+      assert {:ok, store} = Store.delete(store, key, now + 100, now)
+      assert Store.get(store, key, now) == :deleted
+      assert Store.get(store, key, now + 99) == :deleted
+      assert Store.get(store, key, now + 100) == :error
+      assert store.size == 1
+    end
+
+    test "lasts until its own expiry, whatever the value's", %{
+      store: store,
+      key: key,
+      now: now
+    } do
+      assert {:ok, store} = Store.put(store, key, "value", now + 200, now)
+      assert {:ok, store} = Store.delete(store, key, now + 100, now)
+      assert Store.get(store, key, now + 99) == :deleted
+      assert Store.get(store, key, now + 100) == :error
+
+      assert {:ok, store} = Store.put(store, key, "value", now + 250, now + 100)
+      assert {:ok, store} = Store.delete(store, key, now + 300, now + 100)
+      assert Store.get(store, key, now + 299) == :deleted
+      assert Store.get(store, key, now + 300) == :error
+    end
+
+    test "deleting again extends the tombstone to the later expiry", %{
+      store: store,
+      key: key,
+      now: now
+    } do
+      assert {:ok, store} = Store.delete(store, key, now + 100, now)
+      assert {:ok, store} = Store.delete(store, key, now + 200, now)
+      assert Store.get(store, key, now + 199) == :deleted
+      assert Store.get(store, key, now + 200) == :error
+
+      assert {:ok, store} = Store.delete(store, key, now + 150, now)
+      assert Store.get(store, key, now + 199) == :deleted
+      assert store.size == 1
+    end
+  end
+
+  describe "a full store" do
+    setup do
+      %{store: new_store(@local_id, max_values: 2), now: 1_000}
+    end
+
+    test "evicts the live value farthest from the local identifier for a nearer key", %{
+      store: store,
+      now: now
+    } do
+      assert {:ok, store} = Store.put(store, <<10::160>>, "near", now + 100, now)
+      assert {:ok, store} = Store.put(store, <<100::160>>, "far", now + 100, now)
+      assert store.size == 2
+
+      assert {:ok, store} = Store.put(store, <<50::160>>, "new", now + 100, now)
+
+      assert store.size == 2
+      assert Store.get(store, <<10::160>>, now) == {:ok, "near"}
+      assert Store.get(store, <<100::160>>, now) == :error
+      assert Store.get(store, <<50::160>>, now) == {:ok, "new"}
+    end
+
+    test "refuses a new key farther than every live value", %{store: store, now: now} do
+      assert {:ok, store} = Store.put(store, <<10::160>>, "near", now + 100, now)
+      assert {:ok, store} = Store.put(store, <<20::160>>, "nearer", now + 100, now)
+
+      assert {:error, :full} = Store.put(store, <<100::160>>, "far", now + 100, now)
+      assert store.size == 2
+      assert Store.get(store, <<100::160>>, now) == :error
+    end
+
+    test "drops expired entries before evicting a live one", %{store: store, now: now} do
+      assert {:ok, store} = Store.put(store, <<5::160>>, "expired", now + 100, now)
+      assert {:ok, store} = Store.put(store, <<10::160>>, "live", now + 200, now)
+      assert store.size == 2
+
+      assert {:ok, store} = Store.put(store, <<50::160>>, "new", now + 200, now + 100)
+
+      assert store.size == 2
+      assert Store.get(store, <<5::160>>, now + 100) == :error
+      assert Store.get(store, <<10::160>>, now + 100) == {:ok, "live"}
+      assert Store.get(store, <<50::160>>, now + 100) == {:ok, "new"}
+    end
+
+    test "never evicts a live tombstone", %{store: store, now: now} do
+      assert {:ok, store} = Store.delete(store, <<100::160>>, now + 100, now)
+      assert {:ok, store} = Store.put(store, <<10::160>>, "value", now + 100, now)
+
+      assert {:error, :full} = Store.put(store, <<50::160>>, "new", now + 100, now)
+
+      assert Store.get(store, <<100::160>>, now) == :deleted
+      assert Store.get(store, <<10::160>>, now) == {:ok, "value"}
+    end
+
+    test "evicts a value beside a farther tombstone for a nearer key", %{
+      store: store,
+      now: now
+    } do
+      assert {:ok, store} = Store.delete(store, <<100::160>>, now + 100, now)
+      assert {:ok, store} = Store.put(store, <<10::160>>, "value", now + 100, now)
+
+      assert {:ok, store} = Store.put(store, <<5::160>>, "new", now + 100, now)
+
+      assert Store.get(store, <<100::160>>, now) == :deleted
+      assert Store.get(store, <<10::160>>, now) == :error
+      assert Store.get(store, <<5::160>>, now) == {:ok, "new"}
+    end
+
+    test "refuses a new key when every live entry is a tombstone", %{store: store, now: now} do
+      assert {:ok, store} = Store.delete(store, <<10::160>>, now + 100, now)
+      assert {:ok, store} = Store.delete(store, <<20::160>>, now + 100, now)
+
+      assert {:error, :full} = Store.put(store, <<5::160>>, "new", now + 100, now)
+      assert {:error, :full} = Store.delete(store, <<5::160>>, now + 100, now)
+      assert store.size == 2
+    end
+
+    test "extending a value and tombstoning a held key need no room", %{
+      store: store,
+      now: now
+    } do
+      assert {:ok, store} = Store.put(store, <<10::160>>, "value", now + 100, now)
+      assert {:ok, store} = Store.put(store, <<20::160>>, "other", now + 100, now)
+
+      assert {:ok, store} = Store.put(store, <<10::160>>, "value", now + 200, now)
+      assert Store.get(store, <<10::160>>, now + 199) == {:ok, "value"}
+
+      assert {:ok, store} = Store.delete(store, <<10::160>>, now + 300, now)
+      assert Store.get(store, <<10::160>>, now) == :deleted
+      assert store.size == 2
+    end
+
+    test "a delete for a new key makes room like a put", %{store: store, now: now} do
+      assert {:ok, store} = Store.put(store, <<10::160>>, "near", now + 100, now)
+      assert {:ok, store} = Store.put(store, <<100::160>>, "far", now + 100, now)
+
+      assert {:ok, store} = Store.delete(store, <<50::160>>, now + 100, now)
+
+      assert Store.get(store, <<10::160>>, now) == {:ok, "near"}
+      assert Store.get(store, <<100::160>>, now) == :error
+      assert Store.get(store, <<50::160>>, now) == :deleted
+      assert store.size == 2
+    end
+  end
+
+  describe "expire/2" do
+    test "drops expired entries and keeps live ones" do
+      store = new_store()
+      now = 1_000
+
+      {:ok, store} = Store.put(store, <<1::160>>, "live", now + 200, now)
+      {:ok, store} = Store.put(store, <<2::160>>, "expired", now + 100, now)
+      {:ok, store} = Store.delete(store, <<3::160>>, now + 200, now)
+      {:ok, store} = Store.delete(store, <<4::160>>, now + 100, now)
+      assert store.size == 4
+
+      store = Store.expire(store, now + 100)
+
+      assert store.size == 2
+
+      assert entries(store) == %{
+               <<1::160>> => {:value, "live", now + 200},
+               <<3::160>> => {:tombstone, now + 200}
+             }
+    end
+  end
+
+  describe "operation sequences" do
+    property "match a model of the rules" do
+      check all local_id <- id(),
+                max_values <- integer(1..6),
+                commands <- store_commands(local_id),
+                max_runs: 300 do
+        store = new_store(local_id, max_values: max_values)
+        model = %{local_id: local_id, max_values: max_values, entries: %{}, now: 0}
+
+        Enum.reduce(commands, {store, model}, fn command, {store, model} ->
+          model = %{model | now: model.now + elapsed(command)}
+          {outcome, store} = run_store(command, store, model.now)
+          {model_outcome, model} = run_model(command, model)
+
+          assert outcome == model_outcome
+          assert entries(store) == model.entries
+          assert store.size == map_size(model.entries)
+          assert store.size <= max_values
+
+          {store, model}
+        end)
+      end
+    end
+
+    property "a put and a delete for the same key commute" do
+      check all local_id <- id(),
+                key <- id(),
+                value <- binary(length: 8),
+                put_ttl <- integer(1..20),
+                delete_ttl <- integer(1..20),
+                now <- integer(0..1_000),
+                max_runs: 200 do
+        put_expiry = now + put_ttl
+        delete_expiry = now + delete_ttl
+
+        {:ok, store} = Store.put(new_store(local_id), key, value, put_expiry, now)
+        {:ok, put_then_delete} = Store.delete(store, key, delete_expiry, now)
+
+        {:ok, delete_then_put} = Store.delete(new_store(local_id), key, delete_expiry, now)
+        {:error, :deleted} = Store.put(delete_then_put, key, value, put_expiry, now)
+
+        assert Store.get(put_then_delete, key, now) == :deleted
+        assert entries(put_then_delete) == entries(delete_then_put)
+
+        for time <- [now, put_expiry, delete_expiry, max(put_expiry, delete_expiry) + 1] do
+          refute Store.get(put_then_delete, key, time) == {:ok, value}
+          refute Store.get(delete_then_put, key, time) == {:ok, value}
+        end
+      end
+    end
+  end
+
+  defp elapsed(command), do: command |> Tuple.to_list() |> List.last()
+
+  defp run_store({:put, key, value, ttl, _elapsed}, store, now) do
+    case Store.put(store, key, value, now + ttl, now) do
+      {:ok, store} -> {:ok, store}
+      {:error, reason} -> {{:error, reason}, store}
+    end
+  end
+
+  defp run_store({:delete, key, ttl, _elapsed}, store, now) do
+    case Store.delete(store, key, now + ttl, now) do
+      {:ok, store} -> {:ok, store}
+      {:error, reason} -> {{:error, reason}, store}
+    end
+  end
+
+  defp run_store({:get, key, _elapsed}, store, now), do: {Store.get(store, key, now), store}
+
+  defp run_store({:expire, _elapsed}, store, now), do: {:ok, Store.expire(store, now)}
+
+  defp run_model({:put, key, value, ttl, _elapsed}, model),
+    do: model_put(model, key, value, model.now + ttl)
+
+  defp run_model({:delete, key, ttl, _elapsed}, model),
+    do: model_delete(model, key, model.now + ttl)
+
+  defp run_model({:get, key, _elapsed}, model), do: {model_get(model, key), model}
+
+  defp run_model({:expire, _elapsed}, model), do: {:ok, model_expire(model)}
+
+  defp model_put(model, key, value, expires_at) do
+    case Map.fetch(model.entries, key) do
+      {:ok, entry} ->
+        if model_expired?(entry, model.now) do
+          {:ok, model_put_entry(model, key, {:value, value, expires_at})}
+        else
+          model_put_live(model, key, value, entry, expires_at)
+        end
+
+      :error ->
+        model_insert(model, key, {:value, value, expires_at})
+    end
+  end
+
+  defp model_put_live(model, _key, _value, {:tombstone, _current_expiry}, _expires_at),
+    do: {{:error, :deleted}, model}
+
+  defp model_put_live(model, key, value, {:value, stored, current_expiry}, expires_at) do
+    if stored == value do
+      entry = {:value, stored, max(current_expiry, expires_at)}
+      {:ok, model_put_entry(model, key, entry)}
+    else
+      {{:error, :exists}, model}
+    end
+  end
+
+  defp model_delete(model, key, expires_at) do
+    case Map.fetch(model.entries, key) do
+      {:ok, entry} ->
+        expiry =
+          case entry do
+            {:tombstone, current_expiry} when current_expiry > model.now ->
+              max(current_expiry, expires_at)
+
+            _entry ->
+              expires_at
+          end
+
+        {:ok, model_put_entry(model, key, {:tombstone, expiry})}
+
+      :error ->
+        model_insert(model, key, {:tombstone, expires_at})
+    end
+  end
+
+  defp model_insert(model, key, entry) do
+    if map_size(model.entries) < model.max_values do
+      {:ok, model_put_entry(model, key, entry)}
+    else
+      model_insert_full(model, key, entry)
+    end
+  end
+
+  defp model_insert_full(model, key, entry) do
+    model = model_expire(model)
+
+    if map_size(model.entries) < model.max_values do
+      {:ok, model_put_entry(model, key, entry)}
+    else
+      model_evict_farthest(model, key, entry)
+    end
+  end
+
+  defp model_evict_farthest(model, key, entry) do
+    case model_farthest_value(model) do
+      nil ->
+        {{:error, :full}, model}
+
+      farthest ->
+        if ID.distance(model.local_id, farthest) > ID.distance(model.local_id, key) do
+          entries = model.entries |> Map.delete(farthest) |> Map.put(key, entry)
+          {:ok, %{model | entries: entries}}
+        else
+          {{:error, :full}, model}
+        end
+    end
+  end
+
+  defp model_put_entry(model, key, entry) do
+    %{model | entries: Map.put(model.entries, key, entry)}
+  end
+
+  defp model_farthest_value(model) do
+    model.entries
+    |> Enum.filter(fn {_key, entry} ->
+      match?({:value, _, _}, entry) and not model_expired?(entry, model.now)
+    end)
+    |> Enum.max_by(fn {key, _entry} -> ID.distance(model.local_id, key) end, fn -> nil end)
+    |> case do
+      nil -> nil
+      {key, _entry} -> key
+    end
+  end
+
+  defp model_get(model, key) do
+    case Map.fetch(model.entries, key) do
+      {:ok, {:value, value, expires_at}} ->
+        if expires_at <= model.now, do: :error, else: {:ok, value}
+
+      {:ok, {:tombstone, expires_at}} ->
+        if expires_at <= model.now, do: :error, else: :deleted
+
+      :error ->
+        :error
+    end
+  end
+
+  defp model_expire(model) do
+    entries = Map.reject(model.entries, fn {_key, entry} -> model_expired?(entry, model.now) end)
+    %{model | entries: entries}
+  end
+
+  defp model_expired?({:value, _value, expires_at}, now), do: expires_at <= now
+  defp model_expired?({:tombstone, expires_at}, now), do: expires_at <= now
+end

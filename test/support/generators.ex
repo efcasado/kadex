@@ -55,6 +55,31 @@ defmodule Kadex.Generators do
     ])
   end
 
+  # Small key and value pools make writes collide, and short times let
+  # entries expire in the middle of a sequence. Times are relative to the
+  # sequence's clock: a command's `ttl` sets its expiry from `now`, and its
+  # `elapsed` advances `now` before it runs.
+  def store_commands(local_id) do
+    gen all keys <- list_of(one_of([id(), related_id(local_id)]), length: 4..8),
+            commands <- list_of(store_command(keys), length: 1..60) do
+      commands
+    end
+  end
+
+  defp store_command(keys) do
+    key = member_of(keys)
+    value = member_of(["a", "b", "c"])
+    ttl = integer(-2..8)
+    elapsed = integer(0..3)
+
+    frequency([
+      {4, tuple({constant(:put), key, value, ttl, elapsed})},
+      {2, tuple({constant(:delete), key, ttl, elapsed})},
+      {2, tuple({constant(:get), key, elapsed})},
+      {1, tuple({constant(:expire), elapsed})}
+    ])
+  end
+
   def invalid_id, do: one_of([wrong_size_bitstring(), non_bitstring()])
 
   defp wrong_size_bitstring do
