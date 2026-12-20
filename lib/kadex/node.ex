@@ -775,16 +775,11 @@ defmodule Kadex.Node do
       byte_size(value) > state.max_value_size ->
         {:refused, state}
 
-      not held?(state, key, now) and not responsible?(state.table, key, writer_id) ->
+      not held?(state, key, now) and not RoutingTable.responsible?(state.table, key, writer_id) ->
         {:refused, state}
 
       true ->
-        case Store.put(state.store, key, value, now + min(ttl, state.expire_after), now) do
-          {:ok, store} -> {:accepted, %{state | store: store}}
-          {:error, :exists} -> {:exists, state}
-          {:error, :deleted} -> {:deleted, state}
-          {:error, :full} -> {:refused, state}
-        end
+        local_put(state, key, value, now + min(ttl, state.expire_after), now)
     end
   end
 
@@ -795,31 +790,15 @@ defmodule Kadex.Node do
       not state.accept_deletes ->
         {:refused, state}
 
-      not held?(state, key, now) and not responsible?(state.table, key, writer_id) ->
+      not held?(state, key, now) and not RoutingTable.responsible?(state.table, key, writer_id) ->
         {:refused, state}
 
       true ->
-        case Store.delete(state.store, key, now + min(ttl, state.expire_after), now) do
-          {:ok, store} -> {:accepted, %{state | store: store}}
-          {:error, :full} -> {:refused, state}
-        end
+        local_delete(state, key, now + min(ttl, state.expire_after), now)
     end
   end
 
   defp held?(state, key, now), do: Store.get(state.store, key, now) != :error
-
-  @spec responsible?(RoutingTable.t(), ID.t(), ID.t()) :: boolean()
-  def responsible?(table, key, writer_id) do
-    self_distance = ID.distance(table.local_id, key)
-
-    closer =
-      table
-      |> RoutingTable.closest_to(key, @buckets * table.k)
-      |> Enum.reject(&(&1.id == writer_id or RoutingTable.stale?(table, &1)))
-      |> Enum.take_while(&(ID.distance(key, &1.id) < self_distance))
-
-    length(closer) < table.k
-  end
 
   # Sends the lookup's next queries, replacing any that cannot be delivered.
   # A lookup that is done, or has sent its `10 * k` queries and has none left

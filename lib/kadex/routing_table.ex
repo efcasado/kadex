@@ -292,6 +292,36 @@ defmodule Kadex.RoutingTable do
   end
 
   @doc """
+  Returns `true` when fewer than `k` bucket contacts are closer to `key`
+  than the local identifier, not counting `except_id` or contacts that are
+  stale. Replacement caches are not part of the routing table and are
+  excluded.
+
+  ## Examples
+
+      Kadex.RoutingTable.responsible?(table, key, except_id)
+  """
+  @spec responsible?(t(), ID.t(), ID.t()) :: boolean()
+  def responsible?(%__MODULE__{} = table, key, except_id) do
+    unless ID.valid?(key) do
+      raise ArgumentError, "expected a 20-byte identifier"
+    end
+
+    local_distance = ID.distance(key, table.local_id)
+
+    closer =
+      table.buckets
+      |> Map.values()
+      |> List.flatten()
+      |> Enum.count(
+        &(&1.id != except_id and ID.distance(key, &1.id) < local_distance and
+            not stale_id?(table, &1.id))
+      )
+
+    closer < table.k
+  end
+
+  @doc """
   Returns the contacts in the bucket that `id` belongs to, from least to
   most recently seen. The local identifier belongs to no bucket, so it gets
   `[]`.

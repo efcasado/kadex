@@ -19,6 +19,8 @@ defmodule Kadex.RoutingTableTest do
 
   defp contact(id), do: Contact.new(id, LocalProcess, self())
 
+  defp id(n), do: <<n::160>>
+
   defp id_in_bucket(index, suffix) do
     <<0::size(index), 1::1, suffix::size(159 - index)>>
   end
@@ -531,6 +533,82 @@ defmodule Kadex.RoutingTableTest do
     test "rejects a negative result count" do
       assert_raise ArgumentError, "expected a non-negative count", fn ->
         RoutingTable.closest_to(RoutingTable.new(@local_id), @local_id, -1)
+      end
+    end
+  end
+
+  describe "responsible?/3" do
+    test "takes a write when fewer than k fresh contacts are closer than the node" do
+      table = RoutingTable.new(@local_id, k: 2)
+      assert RoutingTable.responsible?(table, id(3), id(9))
+
+      table = RoutingTable.upsert(table, contact(id(1)))
+      assert RoutingTable.responsible?(table, id(3), id(9))
+
+      table = RoutingTable.upsert(table, contact(id(2)))
+      refute RoutingTable.responsible?(table, id(3), id(9))
+    end
+
+    test "excludes the given identifier" do
+      table =
+        @local_id
+        |> RoutingTable.new(k: 2)
+        |> RoutingTable.upsert(contact(id(1)))
+        |> RoutingTable.upsert(contact(id(2)))
+
+      assert RoutingTable.responsible?(table, id(3), id(1))
+      refute RoutingTable.responsible?(table, id(3), id(9))
+    end
+
+    test "ignores contacts farther from the key than the node" do
+      table =
+        @local_id
+        |> RoutingTable.new(k: 2)
+        |> RoutingTable.upsert(contact(id(4)))
+        |> RoutingTable.upsert(contact(id(5)))
+
+      assert RoutingTable.responsible?(table, id(3), id(9))
+    end
+
+    test "counts only fresh contacts" do
+      table =
+        @local_id
+        |> RoutingTable.new(k: 2, stale_after: 1)
+        |> RoutingTable.upsert(contact(id(1)))
+        |> RoutingTable.upsert(contact(id(2)))
+
+      refute RoutingTable.responsible?(table, id(3), id(9))
+
+      {_outcome, table} =
+        RoutingTable.record_failure(table, contact(id(1)), System.monotonic_time(:millisecond))
+
+      assert RoutingTable.responsible?(table, id(3), id(9))
+    end
+
+    test "takes a write for the node's own identifier" do
+      table =
+        @local_id
+        |> RoutingTable.new(k: 2)
+        |> RoutingTable.upsert(contact(id(1)))
+        |> RoutingTable.upsert(contact(id(2)))
+
+      assert RoutingTable.responsible?(table, @local_id, id(9))
+    end
+
+    test "excludes replacement cache contacts" do
+      table =
+        @local_id
+        |> RoutingTable.new(k: 1)
+        |> RoutingTable.upsert(contact(id(2)))
+        |> RoutingTable.upsert(contact(id(3)))
+
+      assert table.replacements == %{158 => [contact(id(3))]}
+      assert RoutingTable.responsible?(table, id(3), id(2))
+    end
+
+    test "raises for an invalid key" do
+      assert_raise ArgumentError, fn ->
+        RoutingTable.responsible?(RoutingTable.new(@local_id), <<1>>, id(2))
       end
     end
   end

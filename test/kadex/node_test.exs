@@ -259,6 +259,9 @@ defmodule Kadex.NodeTest do
 
       send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
+
+      send_as(self(), node, {:delete, @request_id, id(9), id(3), 60_000})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
       assert store(node).size == 0
     end
 
@@ -459,63 +462,6 @@ defmodule Kadex.NodeTest do
 
       send(node, {:timeout, :sys.get_state(node).expiry_timer, :expire})
       assert store(node).size == 0
-    end
-  end
-
-  describe "responsible?/3" do
-    test "takes a write when fewer than k fresh contacts are closer than the node" do
-      table = RoutingTable.new(@target, k: 2)
-      assert Node.responsible?(table, id(3), id(9))
-
-      table = RoutingTable.upsert(table, contact(id(1), self()))
-      assert Node.responsible?(table, id(3), id(9))
-
-      table = RoutingTable.upsert(table, contact(id(2), self()))
-      refute Node.responsible?(table, id(3), id(9))
-    end
-
-    test "excludes the writer" do
-      table =
-        @target
-        |> RoutingTable.new(k: 2)
-        |> RoutingTable.upsert(contact(id(1), self()))
-        |> RoutingTable.upsert(contact(id(2), self()))
-
-      assert Node.responsible?(table, id(3), id(1))
-      refute Node.responsible?(table, id(3), id(9))
-    end
-
-    test "ignores contacts farther from the key than the node" do
-      table =
-        @target
-        |> RoutingTable.new(k: 2)
-        |> RoutingTable.upsert(contact(id(4), self()))
-        |> RoutingTable.upsert(contact(id(5), self()))
-
-      assert Node.responsible?(table, id(3), id(9))
-    end
-
-    test "counts only fresh contacts" do
-      table =
-        @target
-        |> RoutingTable.new(k: 2, stale_after: 1)
-        |> RoutingTable.upsert(contact(id(1), self()))
-        |> RoutingTable.upsert(contact(id(2), self()))
-
-      refute Node.responsible?(table, id(3), id(9))
-
-      {_outcome, table} = RoutingTable.record_failure(table, contact(id(1), self()), now())
-      assert Node.responsible?(table, id(3), id(9))
-    end
-
-    test "takes a write for the node's own identifier" do
-      table =
-        @target
-        |> RoutingTable.new(k: 2)
-        |> RoutingTable.upsert(contact(id(1), self()))
-        |> RoutingTable.upsert(contact(id(2), self()))
-
-      assert Node.responsible?(table, @target, id(9))
     end
   end
 
