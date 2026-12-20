@@ -30,7 +30,8 @@ defmodule Kadex.MixProject do
     [
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
-      {:stream_data, "~> 1.4", only: [:dev, :test]}
+      {:stream_data, "~> 1.4", only: [:dev, :test]},
+      {:telemetry, ">= 1.4.3 and < 2.0.0"}
     ]
   end
 
@@ -51,7 +52,7 @@ defmodule Kadex.MixProject do
   defp docs do
     [
       main: "Kadex",
-      extras: ["README.md", "guides/how-kadex-works.md", "CONTRIBUTING.md"],
+      extras: ["README.md", "guides/how-kadex-works.md", "guides/telemetry.md", "CONTRIBUTING.md"],
       before_closing_body_tag: &before_closing_body_tag/1,
       groups_for_modules: [
         "Building blocks": [

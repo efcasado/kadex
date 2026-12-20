@@ -99,11 +99,12 @@ Kadex.contact(node).endpoint
 See `Kadex.Transport.UDP` for the wire format. Malformed datagrams are
 ignored.
 
-## How it works
+## Guides
 
-[How Kadex works](guides/how-kadex-works.md) follows a node through its life,
-from measuring distance to finding nodes and keeping its routing table
-healthy, and explains where Kadex departs from the Kademlia paper.
+- [How Kadex works](guides/how-kadex-works.md) follows a node through its
+  life and explains where Kadex departs from the Kademlia paper.
+- [Telemetry](guides/telemetry.md) shows how to time a lookup and lists all six
+  events.
 
 ## Development
 
@@ -133,4 +134,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Distributed under the MIT License. See [LICENSE](LICENSE) for details.
+Distributed under the MIT License. See [LICENSE](https://github.com/efcasado/kadex/blob/main/LICENSE) for details.

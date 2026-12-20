@@ -1,0 +1,327 @@
+defmodule Kadex.TelemetryTest do
+  use ExUnit.Case, async: true
+
+  alias Kadex.{RoutingTable, Transport.LocalProcess}
+
+  @events [
+    [:kadex, :message, :sent],
+    [:kadex, :message, :received],
+    [:kadex, :request, :timeout],
+    [:kadex, :routing_table, :changed],
+    [:kadex, :lookup, :start],
+    [:kadex, :lookup, :stop]
+  ]
+
+  # Other test modules run at the same time, so each test gets identifiers
+  # of its own. All peers share bucket 0 of the first node.
+  setup context do
+    test = self()
+    handler = "#{inspect(__MODULE__)}.#{context.test}"
+    <<rest::157, _bits::3>> = :crypto.strong_rand_bytes(20)
+    ids = for prefix <- [0, 4, 5, 6], do: <<prefix::3, rest::157>>
+
+    :ok = :telemetry.attach_many(handler, @events, &__MODULE__.forward/4, {test, ids})
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    [first, second, third, fourth] = ids
+    %{first: first, second: second, third: third, fourth: fourth, handler: handler}
+  end
+
+  def forward(event, measurements, metadata, {test, ids}) do
+    if metadata.node_id in ids, do: send(test, {event, measurements, metadata})
+  end
+
+  defp start_node(id, opts \\ []) do
+    opts = Keyword.merge([transport: LocalProcess, id: id, request_timeout: 100], opts)
+    start_supervised!({Kadex, opts}, id: id)
+  end
+
+  test "a handler can subscribe during a lookup and detach before the next", ids do
+    :ok = :telemetry.detach(ids.handler)
+    node = start_node(ids.first, request_timeout: 1_000)
+    :ok = LocalProcess.deliver(self(), node, {:ping, <<1::64>>, ids.second})
+    lookup = Task.async(fn -> Kadex.find_node(node, ids.first) end)
+    assert_receive {LocalProcess, ^node, {:find_node, request_id, _, _}}
+
+    event = [:kadex, :lookup, :stop]
+    :ok = :telemetry.attach(ids.handler, event, &__MODULE__.forward/4, {self(), [ids.first]})
+    :ok = LocalProcess.deliver(self(), node, {:nodes, request_id, ids.second, []})
+    assert [contact] = Task.await(lookup)
+    assert_receive {^event, %{duration: duration, queries: 1}, %{result: [^contact]}}
+    assert duration > 0
+
+    :ok = :telemetry.detach(ids.handler)
+    next = Task.async(fn -> Kadex.find_node(node, ids.first) end)
+    assert_receive {LocalProcess, ^node, {:find_node, next_id, _, _}}
+    :ok = LocalProcess.deliver(self(), node, {:nodes, next_id, ids.second, []})
+    assert [^contact] = Task.await(next)
+    # The node emits :stop after replying. A subsequent call waits for that work.
+    assert [{0, [^contact], []}] = RoutingTable.buckets(Kadex.routing_table(node))
+    refute_received {^event, _, _}
+  end
+
+  test "a slow sent handler cannot extend a ping's timeout", ids do
+    first = start_node(ids.first, request_timeout: 25)
+    peer = self()
+    block_sent_ping(first, peer)
+    task = Task.async(fn -> Kadex.ping(first, peer) end)
+
+    answer_late(first, ids.second)
+    assert Task.await(task) == {:error, :timeout}
+    assert RoutingTable.buckets(Kadex.routing_table(first)) == []
+  end
+
+  test "a slow sent handler cannot extend a liveness probe", ids do
+    first = start_node(ids.first, k: 1, stale_after: 1, request_timeout: 25)
+    newcomer = Kadex.contact(start_node(ids.third))
+    block_sent_ping(first, self())
+    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
+    assert {:ok, ^newcomer} = Kadex.ping(first, newcomer.endpoint)
+
+    answer_late(first, ids.second)
+    assert [{0, [^newcomer], []}] = RoutingTable.buckets(Kadex.routing_table(first))
+  end
+
+  defp block_sent_ping(node, peer) do
+    handler = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:kadex, :message, :sent],
+        fn _, _, metadata, _ ->
+          if self() == node and metadata.type == :ping and metadata.endpoint == peer do
+            send(peer, {:blocked, metadata.request_id})
+
+            receive do
+              :resume -> :ok
+            after
+              1_000 -> :ok
+            end
+          end
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
+  defp answer_late(node, peer_id) do
+    assert_receive {:blocked, request_id}
+    # Queue the pong after the request timeout, while the handler is still running.
+    Process.sleep(75)
+    :ok = LocalProcess.deliver(self(), node, {:pong, request_id, peer_id})
+    send(node, :resume)
+
+    assert_receive {[:kadex, :request, :timeout], %{duration: duration},
+                    %{request_id: ^request_id, type: :ping}}
+
+    assert System.convert_time_unit(duration, :native, :millisecond) >= 70
+  end
+
+  test "a join emits messages, lookups and routing table changes", ids do
+    %{first: first_id, second: second_id} = ids
+    first = start_node(first_id)
+    second = start_node(second_id)
+    first_contact = Kadex.contact(first)
+    second_contact = Kadex.contact(second)
+
+    assert Kadex.join(second, first_contact.endpoint) == :ok
+
+    assert_received {[:kadex, :message, :sent], %{monotonic_time: _},
+                     %{node_id: ^second_id, type: :ping, result: :ok, request_id: id}}
+
+    assert_received {[:kadex, :message, :received], _measurements,
+                     %{node_id: ^first_id, type: :ping, request_id: ^id}}
+
+    assert_received {[:kadex, :routing_table, :changed], _measurements,
+                     %{node_id: ^first_id, contact: ^second_contact, bucket: 0, change: :added}}
+
+    assert_received {[:kadex, :lookup, :start], %{system_time: _},
+                     %{node_id: ^second_id, ref: ref, kind: :find_node, reason: :join}}
+
+    assert_receive {[:kadex, :lookup, :stop], %{duration: _, queries: queries},
+                    %{ref: ^ref, kind: :find_node, reason: :join, result: [^first_contact]}}
+
+    assert queries > 0
+
+    assert [{0, [^second_contact], []}] = RoutingTable.buckets(Kadex.routing_table(first))
+  end
+
+  test "untagged messages are reported without a type or request ID", %{first: id} do
+    first = start_node(id)
+
+    for message <- [:malformed, {42, <<1::64>>}] do
+      :ok = LocalProcess.deliver(self(), first, message)
+
+      assert_receive {[:kadex, :message, :received], _measurements,
+                      %{node_id: ^id, message: ^message, type: nil, request_id: nil}}
+    end
+
+    assert RoutingTable.buckets(Kadex.routing_table(first)) == []
+  end
+
+  test "a caller looking up its own identifier is not joining", %{first: id} do
+    first = start_node(id)
+    assert Kadex.find_node(first, id) == []
+
+    assert_received {[:kadex, :lookup, :start], _measurements,
+                     %{ref: ref, kind: :find_node, reason: :caller, target: ^id}}
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 0},
+                    %{ref: ^ref, reason: :caller, result: []}}
+  end
+
+  test "an unanswered request times out and turns its contact stale", ids do
+    first = start_node(ids.first, stale_after: 1)
+    second = start_node(ids.second)
+    second_contact = Kadex.contact(second)
+
+    assert {:ok, ^second_contact} = Kadex.ping(first, second_contact.endpoint)
+    stop_supervised!(ids.second)
+
+    assert Kadex.find_node(first, <<1::160>>, timeout: 1_000) == []
+
+    assert_received {[:kadex, :request, :timeout], %{duration: duration},
+                     %{contact: ^second_contact, type: :find_node}}
+
+    assert duration > 0
+
+    assert_received {[:kadex, :routing_table, :changed], _measurements,
+                     %{contact: ^second_contact, change: :stale, failures: 1}}
+  end
+
+  test "a newcomer waits until the stale contact has left its slot", %{first: id} = ids do
+    first = start_node(ids.first, k: 1, stale_after: 1)
+    second = start_node(ids.second)
+    third = start_node(ids.third)
+    second_contact = Kadex.contact(second)
+    third_contact = Kadex.contact(third)
+
+    assert {:ok, ^second_contact} = Kadex.ping(first, second_contact.endpoint)
+    stop_supervised!(ids.second)
+    assert {:ok, ^third_contact} = Kadex.ping(first, third_contact.endpoint)
+
+    # Match the node only, so selective receive cannot hide a change out of order.
+    for {change, contact} <- [
+          added: second_contact,
+          waiting: third_contact,
+          removed: second_contact,
+          promoted: third_contact
+        ] do
+      assert_receive {[:kadex, :routing_table, :changed], _, %{node_id: ^id} = metadata}, 1_000
+      assert %{change: ^change, contact: ^contact} = metadata
+    end
+  end
+
+  test "hearing from known contacts updates last-seen order without membership events",
+       %{first: id} = ids do
+    first = start_node(id, k: 2)
+    older = Kadex.contact(start_node(ids.second))
+    newer = Kadex.contact(start_node(ids.third))
+
+    for contact <- [older, newer] do
+      assert {:ok, ^contact} = Kadex.ping(first, contact.endpoint)
+
+      assert_receive {[:kadex, :routing_table, :changed], _,
+                      %{node_id: ^id, change: :added, contact: ^contact}}
+    end
+
+    assert {:ok, ^older} = Kadex.ping(first, older.endpoint)
+    assert [{0, [^newer, ^older], []}] = RoutingTable.buckets(Kadex.routing_table(first))
+    refute_received {[:kadex, :routing_table, :changed], _, %{node_id: ^id}}
+  end
+
+  test "a full replacement cache drops the oldest waiting contact", %{first: id} = ids do
+    first = start_node(id, k: 1)
+
+    [held, oldest, newest] =
+      for peer <- [ids.second, ids.third, ids.fourth] do
+        contact = Kadex.contact(start_node(peer))
+        assert {:ok, ^contact} = Kadex.ping(first, contact.endpoint)
+        contact
+      end
+
+    assert [{0, [^held], [^newest]}] = RoutingTable.buckets(Kadex.routing_table(first))
+
+    assert_received {[:kadex, :routing_table, :changed], _measurements,
+                     %{node_id: ^id, bucket: 0, contact: ^oldest, change: :dropped, failures: 0}}
+  end
+
+  test "a contact can fail and recover before it goes stale", %{first: id} = ids do
+    first = start_node(id, stale_after: 2)
+    second = start_node(ids.second)
+    contact = Kadex.contact(second)
+    assert {:ok, ^contact} = Kadex.ping(first, contact.endpoint)
+
+    :sys.suspend(second)
+
+    try do
+      assert Kadex.find_node(first, id) == []
+    after
+      :sys.resume(second)
+    end
+
+    assert_received {[:kadex, :routing_table, :changed], _measurements,
+                     %{node_id: ^id, contact: ^contact, change: :failed, failures: 1}}
+
+    table = Kadex.routing_table(first)
+    assert RoutingTable.failures(table, contact) == 1
+    refute RoutingTable.stale?(table, contact)
+
+    assert Kadex.find_node(first, id) == [contact]
+    assert RoutingTable.failures(Kadex.routing_table(first), contact) == 0
+
+    assert_received {[:kadex, :routing_table, :changed], _measurements,
+                     %{node_id: ^id, contact: ^contact, change: :recovered, failures: 0}}
+  end
+
+  test "a bucket refresh has its own reason", %{first: id} = ids do
+    first = start_node(id, refresh_interval: 150)
+    second = start_node(ids.second)
+    contact = Kadex.contact(second)
+    assert {:ok, ^contact} = Kadex.ping(first, contact.endpoint)
+
+    assert_receive {[:kadex, :lookup, :start], _measurements,
+                    %{node_id: ^id, ref: ref, kind: :find_node, reason: :refresh}},
+                   1_000
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
+                    %{ref: ^ref, reason: :refresh, result: [^contact]}}
+  end
+
+  test "a caller exiting cancels its lookup", ids do
+    first = start_node(ids.first, request_timeout: 2_000)
+    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
+    caller = Task.async(fn -> Kadex.find_node(first, ids.first) end)
+
+    assert_receive {[:kadex, :lookup, :start], _, %{ref: ref, reason: :caller}}
+    assert_receive {LocalProcess, ^first, {:find_node, _, _, _}}
+    Task.shutdown(caller, :brutal_kill)
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
+                    %{ref: ^ref, result: {:error, :cancelled}}}
+  end
+
+  test "reads and writes report the result of each lookup", ids do
+    first = start_node(ids.first)
+    second = start_node(ids.second)
+    key = <<1::160>>
+    assert {:ok, 1} = Kadex.put(first, key, "value")
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 0},
+                    %{kind: :put, reason: :caller, target: ^key, result: {:ok, 1}}}
+
+    assert Kadex.join(second, Kadex.contact(first).endpoint) == :ok
+
+    assert {:ok, "value"} = Kadex.get(second, key)
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
+                    %{kind: :find_value, target: ^key, result: {:ok, "value"}}}
+
+    assert {:ok, 2} = Kadex.delete(second, key)
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
+                    %{kind: :delete, target: ^key, result: {:ok, 2}}}
+  end
+end
