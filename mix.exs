@@ -52,7 +52,7 @@ defmodule Kadex.MixProject do
   defp docs do
     [
       main: "Kadex",
-      extras: ["README.md", "guides/how-kadex-works.md", "CONTRIBUTING.md"],
+      extras: ["README.md", "guides/how-kadex-works.md", "guides/telemetry.md", "CONTRIBUTING.md"],
       before_closing_body_tag: &before_closing_body_tag/1,
       groups_for_modules: [
         "Building blocks": [
@@ -67,8 +67,7 @@ defmodule Kadex.MixProject do
           Kadex.Transport.UDP,
           Kadex.Message
         ],
-        Storage: [Kadex.Store, Kadex.Store.Map],
-        Observability: [Kadex.Telemetry]
+        Storage: [Kadex.Store, Kadex.Store.Map]
       ]
     ]
   end

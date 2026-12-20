@@ -99,27 +99,12 @@ Kadex.contact(node).endpoint
 See `Kadex.Transport.UDP` for the wire format. Malformed datagrams are
 ignored.
 
-### Observing a node
+## Guides
 
-Kadex emits `:telemetry` events for messages, request timeouts, routing
-table changes and lookups. `Kadex.Telemetry` lists the measurements and
-metadata for each event. Attach and detach handlers at runtime with
-`:telemetry.attach/4` and `:telemetry.detach/1`. A handler sees events from
-all Kadex nodes in the VM and can filter on `:node_id`.
-
-To see which contacts a node knows and which are waiting for a slot, read
-its routing table from outside the telemetry handler.
-
-```elixir
-MyApp.DHT |> Kadex.routing_table() |> Kadex.RoutingTable.buckets()
-# => [{bucket_index, contacts, replacements}, ...]
-```
-
-## How it works
-
-[How Kadex works](guides/how-kadex-works.md) follows a node through its life,
-from measuring distance to finding nodes and keeping its routing table
-healthy, and explains where Kadex departs from the Kademlia paper.
+- [How Kadex works](guides/how-kadex-works.md) follows a node through its
+  life and explains where Kadex departs from the Kademlia paper.
+- [Telemetry](guides/telemetry.md) shows how to time a lookup and lists all six
+  events.
 
 ## Development
 

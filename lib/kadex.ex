@@ -39,6 +39,9 @@ defmodule Kadex do
   `:refresh_interval`. [How Kadex works](how-kadex-works.md) explains each of
   these, maps them to the Kademlia paper, and says where Kadex departs from
   it.
+
+  The [telemetry guide](telemetry.md) shows how to measure a lookup and
+  follow changes to a node's routing table.
   """
 
   alias Kadex.{Contact, ID, Transport}
@@ -268,8 +271,9 @@ defmodule Kadex do
 
   @doc """
   Returns a snapshot of the node's routing table. Use
-  `Kadex.RoutingTable.buckets/1` to read it and the events described in
-  `Kadex.Telemetry` to follow changes in membership and failure counts.
+  `Kadex.RoutingTable.buckets/1` to read it and the
+  [routing table event](telemetry.md#routing-table) to follow changes
+  in membership and failure counts.
   """
   @spec routing_table(GenServer.server()) :: Kadex.RoutingTable.t()
   defdelegate routing_table(node), to: Kadex.Node
