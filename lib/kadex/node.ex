@@ -223,15 +223,10 @@ defmodule Kadex.Node do
   end
 
   def handle_call({:find_node, target, timeout}, {caller, _tag} = from, state) do
-    cond do
-      not ID.valid?(target) ->
-        {:reply, {:argument_error, "expected a 20-byte identifier"}, state}
-
-      not (is_integer(timeout) and timeout > state.request_timeout) ->
-        {:reply, {:argument_error, "expected a timeout longer than the request timeout"}, state}
-
-      true ->
-        {:noreply, start_lookup(state, target, {:caller, from, Process.monitor(caller)}, timeout)}
+    if is_integer(timeout) and timeout > state.request_timeout do
+      {:noreply, start_lookup(state, target, {:caller, from, Process.monitor(caller)}, timeout)}
+    else
+      {:reply, {:argument_error, "expected a timeout longer than the request timeout"}, state}
     end
   end
 
@@ -247,7 +242,9 @@ defmodule Kadex.Node do
         {_outcome, state} = count_failure(state, request.contact)
 
         {:noreply,
-         state |> update_lookup(ref, &Lookup.put_failure(&1, request.contact)) |> advance(ref)}
+         state
+         |> update_lookup(ref, &Lookup.put_failure(&1, request.contact))
+         |> send_queries(ref)}
 
       %{^request_id => %{owner: :probe, timed_out?: false} = request} ->
         state = put_in(state.requests[request_id].timed_out?, true)
@@ -374,7 +371,7 @@ defmodule Kadex.Node do
         |> heard_from(sender_id, endpoint)
         |> replied(request.contact)
         |> update_lookup(ref, &Lookup.put_reply(&1, request.contact, contacts))
-        |> advance(ref)
+        |> send_queries(ref)
 
       _requests ->
         state
@@ -383,9 +380,10 @@ defmodule Kadex.Node do
 
   defp handle_peer_message(state, _endpoint, _message), do: state
 
-  # Sends the lookup's next queries, unless it is done or has sent its
-  # `10 * k` queries, and then waits for them.
-  defp advance(state, ref) do
+  # Sends the lookup's next queries, replacing any that cannot be delivered.
+  # A lookup that is done, or has sent its `10 * k` queries and has none left
+  # to wait for, finishes instead.
+  defp send_queries(state, ref) do
     entry = Map.fetch!(state.lookups, ref)
 
     cond do
@@ -409,7 +407,7 @@ defmodule Kadex.Node do
             {state, all_sent? and sent?}
           end)
 
-        if all_sent?, do: state, else: advance(state, ref)
+        if all_sent?, do: state, else: send_queries(state, ref)
     end
   end
 
@@ -450,7 +448,7 @@ defmodule Kadex.Node do
         do: state,
         else: put_in(state.last_lookup[ID.bucket_index(state.id, target)], now())
 
-    state |> put_lookup(ref, entry) |> advance(ref)
+    state |> put_lookup(ref, entry) |> send_queries(ref)
   end
 
   defp finish(state, ref) do
