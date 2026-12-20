@@ -20,19 +20,15 @@ defmodule Kadex.TelemetryTest do
     <<rest::157, _bits::3>> = :crypto.strong_rand_bytes(20)
     ids = for prefix <- [0, 4, 5, 6], do: <<prefix::3, rest::157>>
 
-    :ok =
-      :telemetry.attach_many(
-        handler,
-        @events,
-        fn event, measurements, metadata, ids ->
-          if metadata.node_id in ids, do: send(test, {event, measurements, metadata})
-        end,
-        ids
-      )
+    :ok = :telemetry.attach_many(handler, @events, &__MODULE__.forward/4, {test, ids})
 
     on_exit(fn -> :telemetry.detach(handler) end)
     [first, second, third, fourth] = ids
-    %{first: first, second: second, third: third, fourth: fourth}
+    %{first: first, second: second, third: third, fourth: fourth, handler: handler}
+  end
+
+  def forward(event, measurements, metadata, {test, ids}) do
+    if metadata.node_id in ids, do: send(test, {event, measurements, metadata})
   end
 
   defp start_node(id, opts \\ []) do
@@ -40,20 +36,28 @@ defmodule Kadex.TelemetryTest do
     start_supervised!({Kadex, opts}, id: id)
   end
 
-  test "disabling telemetry silences only that node and leaves timeouts and routing intact",
-       %{first: id, second: peer_id} do
-    first = start_node(id, telemetry: false, stale_after: 1)
-    second = start_node(peer_id)
-    contact = Kadex.contact(second)
+  test "a handler can subscribe during a lookup and detach before the next", ids do
+    :ok = :telemetry.detach(ids.handler)
+    node = start_node(ids.first, request_timeout: 1_000)
+    :ok = LocalProcess.deliver(self(), node, {:ping, <<1::64>>, ids.second})
+    lookup = Task.async(fn -> Kadex.find_node(node, ids.first) end)
+    assert_receive {LocalProcess, ^node, {:find_node, request_id, _, _}}
 
-    assert :ok = Kadex.join(first, contact.endpoint)
-    assert_received {[:kadex, :message, :received], _, %{node_id: ^peer_id, type: :ping}}
-    assert {:ok, %{id: ^id}} = Kadex.ping(second, first)
-    assert [^contact] = Kadex.find_node(first, id)
-    stop_supervised!(peer_id)
-    assert Kadex.find_node(first, id) == []
-    assert RoutingTable.stale?(Kadex.routing_table(first), contact)
-    refute_received {[:kadex | _], _, %{node_id: ^id}}
+    event = [:kadex, :lookup, :stop]
+    :ok = :telemetry.attach(ids.handler, event, &__MODULE__.forward/4, {self(), [ids.first]})
+    :ok = LocalProcess.deliver(self(), node, {:nodes, request_id, ids.second, []})
+    assert [contact] = Task.await(lookup)
+    assert_receive {^event, %{duration: duration, queries: 1}, %{result: [^contact]}}
+    assert duration > 0
+
+    :ok = :telemetry.detach(ids.handler)
+    next = Task.async(fn -> Kadex.find_node(node, ids.first) end)
+    assert_receive {LocalProcess, ^node, {:find_node, next_id, _, _}}
+    :ok = LocalProcess.deliver(self(), node, {:nodes, next_id, ids.second, []})
+    assert [^contact] = Task.await(next)
+    # The node emits :stop after replying. A subsequent call waits for that work.
+    assert [{0, [^contact], []}] = RoutingTable.buckets(Kadex.routing_table(node))
+    refute_received {^event, _, _}
   end
 
   test "a slow sent handler cannot extend a ping's timeout", ids do

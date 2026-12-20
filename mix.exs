@@ -31,7 +31,7 @@ defmodule Kadex.MixProject do
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
       {:stream_data, "~> 1.4", only: [:dev, :test]},
-      {:telemetry, "~> 1.3"}
+      {:telemetry, ">= 1.4.3 and < 2.0.0"}
     ]
   end
 

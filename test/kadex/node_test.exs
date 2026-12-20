@@ -1790,7 +1790,7 @@ defmodule Kadex.NodeTest do
             [],
             [transport: Kadex.ID],
             [transport: LocalProcess, transport_opts: :none],
-            [transport: LocalProcess, telemetry: :off],
+            [transport: LocalProcess, telemetry: false],
             [transport: LocalProcess, k: 0],
             [transport: LocalProcess, stale_after: 0],
             [transport: LocalProcess, check_after: -1],

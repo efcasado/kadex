@@ -2,10 +2,14 @@ defmodule Kadex.Telemetry do
   @moduledoc """
   The [`:telemetry`](https://hexdocs.pm/telemetry) events a node emits.
 
-  Nodes emit events by default so handlers can attach at any time. Even
-  without handlers, the node prepares the events and checks for subscribers.
-  Pass `telemetry: false` to `Kadex.start_link/1` to skip that work for one
-  node. This leaves request timers and `Kadex.routing_table/1` intact.
+  Use `:telemetry.attach/4` or `:telemetry.attach_many/4` to subscribe and
+  `:telemetry.detach/1` to unsubscribe. A subscription covers all Kadex
+  nodes in the VM. Filter on `:node_id` to follow a particular node.
+
+  Kadex builds each event's measurements and metadata only when a handler
+  is attached. It always records when requests and lookups start, so a
+  handler that subscribes mid-lookup can receive a stop event with the
+  full duration even if it missed the start.
 
   The node emits each event in its own process after the change it
   describes. Its measurements always include

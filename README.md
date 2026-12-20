@@ -103,8 +103,9 @@ ignored.
 
 Kadex emits `:telemetry` events for messages, request timeouts, routing
 table changes and lookups. `Kadex.Telemetry` lists the measurements and
-metadata for each event. To skip event preparation and dispatch for a
-node, start it with `telemetry: false`.
+metadata for each event. Attach and detach handlers at runtime with
+`:telemetry.attach/4` and `:telemetry.detach/1`. A handler sees events from
+all Kadex nodes in the VM and can filter on `:node_id`.
 
 To see which contacts a node knows and which are waiting for a slot, read
 its routing table from outside the telemetry handler.
