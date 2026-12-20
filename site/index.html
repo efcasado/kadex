@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0d14" />
+    <meta
+      name="description"
+      content="Explore Kadex, a Kademlia distributed hash table for Elixir, through live nodes and routing tables running in your browser."
+    />
+    <title>Kadex — Kademlia, made visible</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <div class="site-shell">
+      <header class="site-header">
+        <a class="brand" href="/" aria-label="Kadex home">
+          <img src="/favicon.svg" alt="" width="34" height="34" />
+          <span>kadex</span>
+        </a>
+        <a
+          class="nav-github"
+          href="https://github.com/efcasado/kadex"
+          target="_blank"
+          rel="noreferrer"
+          aria-label="View Kadex on GitHub"
+          title="View Kadex on GitHub"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58v-2.23c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.31 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.64 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.8 5.63-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.22.7.83.58A12.01 12.01 0 0 0 24 12c0-6.63-5.37-12-12-12Z"
+            />
+          </svg>
+        </a>
+      </header>
+
+      <main>
+        <section class="playground" id="playground" aria-label="Interactive Kadex network">
+          <div class="playground-toolbar">
+            <div class="toolbar-status">
+              <div class="vm-status" id="vm-status" data-state="loading">
+                <span class="status-dot"></span>
+                <span id="vm-status-text">Starting VM</span>
+              </div>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <span class="node-count"><strong id="node-count">0</strong> nodes</span>
+            </div>
+            <div class="toolbar-actions">
+              <button class="button button-quiet" id="reset" type="button" disabled>Reset</button>
+              <button class="button button-primary button-small" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
+            </div>
+          </div>
+
+          <div class="playground-grid">
+            <div class="network-panel">
+              <div class="ring-wrap">
+                <div id="ring" class="ring-container"></div>
+                <div class="boot-message" id="boot-message" role="status">
+                  <span class="loader" aria-hidden="true"></span>
+                  <strong>Starting Elixir in your browser</strong>
+                  <span>Creating a small network of real Kadex nodes…</span>
+                </div>
+              </div>
+              <div class="network-caption">
+                <p id="selection-hint">Click a node to inspect its live routing table.</p>
+                <div class="activity" id="activity" aria-live="off">
+                  <span class="activity-kind" id="activity-kind"></span>
+                  <span id="activity-text">Waiting for messages</span>
+                </div>
+              </div>
+            </div>
+
+            <aside class="inspector" aria-label="Node inspector">
+              <div class="inspector-empty" id="inspector-empty">
+                <span class="empty-orbit" aria-hidden="true"><i></i></span>
+                <h2>Select a node</h2>
+                <p>Its routing table will appear here and update as the network changes.</p>
+              </div>
+
+              <div class="inspector-content" id="inspector-content" hidden>
+                <div class="inspector-header">
+                  <div>
+                    <p class="panel-kicker">Live inspector</p>
+                    <h2>Node <span id="inspector-node-label"></span></h2>
+                  </div>
+                  <span class="live-badge"><span class="status-dot"></span> Live</span>
+                </div>
+                <code class="inspector-id" id="inspector-node-id"></code>
+                <p class="inspector-summary" id="inspector-summary"></p>
+                <div class="routing-table" id="routing-table" aria-label="Live routing table"></div>
+
+                <form class="lookup-form" id="lookup-form">
+                  <label for="lookup-target">Look up from this node</label>
+                  <div class="lookup-controls">
+                    <select id="lookup-target" name="target"></select>
+                    <button class="button button-primary button-small" id="lookup" type="submit" disabled>Find closest</button>
+                  </div>
+                </form>
+                <div class="lookup-result" id="lookup-result" hidden></div>
+                <button class="remove-button" id="remove-node" type="button" disabled>Remove this node</button>
+              </div>
+            </aside>
+          </div>
+          <p class="action-status" id="action-status" aria-live="polite"></p>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <p>
+          Made with <span role="img" aria-label="love">❤️</span> by
+          <a href="https://github.com/efcasado" target="_blank" rel="noreferrer">@efcasado</a>;
+          Powered by
+          <a href="https://github.com/elixir-lang/elixir" target="_blank" rel="noreferrer">Elixir</a>
+          &amp;
+          <a href="https://github.com/software-mansion/popcorn" target="_blank" rel="noreferrer">Popcorn VM</a>.
+        </p>
+      </footer>
+    </div>
+    <noscript>This interactive playground needs JavaScript and WebAssembly.</noscript>
+  </body>
+</html>
