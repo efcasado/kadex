@@ -35,7 +35,7 @@ defmodule Kadex.Node do
     :table,
     requests: %{},
     lookups: %{},
-    checks: %{},
+    probes: %{},
     last_lookup: %{}
   ]
 
@@ -248,20 +248,16 @@ defmodule Kadex.Node do
         {:noreply,
          state |> update_lookup(ref, &Lookup.put_failure(&1, request.contact)) |> advance(ref)}
 
-      %{^request_id => %{owner: {:liveness, _index}, timed_out?: false} = request} ->
+      %{^request_id => %{owner: :probe, timed_out?: false} = request} ->
         state = put_in(state.requests[request_id].timed_out?, true)
 
         case count_failure(state, request.contact) do
           {outcome, state} when outcome in [:counted, :within_window] ->
-            {:noreply, ping_checked(state, request.contact)}
+            {:noreply, send_probe(state, request.contact)}
 
           {_outcome, state} ->
-            {:noreply, state}
+            {:noreply, settle(state, request.contact)}
         end
-
-      %{^request_id => %{owner: {:confirmation, claimant}} = request} ->
-        state = %{state | requests: Map.delete(state.requests, request_id)}
-        {:noreply, confirmation_failed(state, request.contact, claimant)}
 
       _requests ->
         {:noreply, state}
@@ -346,22 +342,9 @@ defmodule Kadex.Node do
         end
 
       %{
-        ^request_id =>
-          %{owner: {:liveness, _index}, contact: %{id: ^sender_id, endpoint: ^endpoint}} =
-              request
+        ^request_id => %{owner: :probe, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
       } ->
         state
-        |> heard_from(sender_id, endpoint)
-        |> replied(request.contact)
-
-      %{
-        ^request_id =>
-          %{owner: {:confirmation, _claimant}, contact: %{id: ^sender_id, endpoint: ^endpoint}} =
-              request
-      } ->
-        Process.cancel_timer(request.timer)
-
-        %{state | requests: Map.delete(state.requests, request_id)}
         |> heard_from(sender_id, endpoint)
         |> replied(request.contact)
 
@@ -557,47 +540,62 @@ defmodule Kadex.Node do
   end
 
   # Upserts a peer heard from directly. A claim on a stale identifier from
-  # another endpoint sends a confirmation ping to the old one, and a new
-  # identifier waiting for a full bucket may start a liveness check.
+  # another endpoint probes the old one, and a new identifier waiting for a
+  # full bucket may start a liveness check. A stale contact the upsert
+  # deletes takes its probe with it.
   defp heard_from(state, id, endpoint) do
     if state.transport.valid_endpoint?(endpoint) do
       contact = %Contact{id: id, transport: state.transport, endpoint: endpoint}
-      known = RoutingTable.bucket(state.table, id) ++ RoutingTable.replacements(state.table, id)
+      bucket = RoutingTable.bucket(state.table, id)
+      known = bucket ++ RoutingTable.replacements(state.table, id)
 
-      state = confirm_claim(state, contact)
+      state = register_claim(state, contact)
       state = %{state | table: RoutingTable.upsert(state.table, contact)}
+      deleted = bucket -- RoutingTable.bucket(state.table, id)
 
-      if contact in RoutingTable.replacements(state.table, id) and
-           not Enum.any?(known, &(&1.id == id)),
-         do: check_liveness(state, hd(RoutingTable.bucket(state.table, id))),
-         else: state
+      state =
+        if contact in RoutingTable.replacements(state.table, id) and
+             not Enum.any?(known, &(&1.id == id)),
+           do: check_liveness(state, hd(RoutingTable.bucket(state.table, id))),
+           else: state
+
+      Enum.reduce(deleted, state, &settle(&2, &1))
     else
       state
     end
   end
 
-  defp confirm_claim(state, claimant) do
+  # The first claimant waits on the old contact's probe.
+  defp register_claim(state, claimant) do
     held = Enum.find(RoutingTable.bucket(state.table, claimant.id), &(&1.id == claimant.id))
 
-    if held not in [nil, claimant] and RoutingTable.stale?(state.table, held) and
-         not confirming?(state, held) do
-      request = %{owner: {:confirmation, claimant}, contact: held}
+    if held not in [nil, claimant] and RoutingTable.stale?(state.table, held) do
+      state = probe(state, held)
 
-      case send_request(state, held.endpoint, request, &{:ping, &1, state.id}) do
-        {:ok, _request_id, state} -> state
-        :error -> confirmation_failed(state, held, claimant)
-      end
+      probes =
+        Map.update!(state.probes, held.id, fn
+          %{contact: ^held, claimant: nil} = current -> %{current | claimant: claimant}
+          current -> current
+        end)
+
+      %{state | probes: probes}
     else
       state
     end
   end
 
-  # A stale identifier whose old endpoint fails to confirm it moves to the
-  # claimant. Either way the claimant is upserted again, so it is stored if
-  # the old contact left the table meanwhile, and ignored if it was reset.
-  defp confirmation_failed(state, held, claimant) do
-    {_outcome, state} = count_failure(state, held)
+  # Ends the probe of a contact that turned stale or left the table, and
+  # hands its identifier to the claimant waiting on it.
+  defp settle(state, contact) do
+    case end_probe(state, contact) do
+      {%{claimant: %Contact{} = claimant}, state} -> hand_over(state, contact, claimant)
+      {_probe, state} -> state
+    end
+  end
 
+  # The claimant is upserted either way, so it is stored if the old contact
+  # already left the table.
+  defp hand_over(state, held, claimant) do
     state =
       if RoutingTable.stale?(state.table, held),
         do: %{state | table: RoutingTable.delete(state.table, held.id)},
@@ -656,33 +654,36 @@ defmodule Kadex.Node do
     end
   end
 
-  # Pings the head of a full bucket, unless the bucket is already being
-  # checked or the head replied within `check_after`. A check follows its
-  # contact: a message the contact sends on its own moves it to the tail but
-  # does not end the check, since only replies count.
+  # Probes the head of a full bucket, unless a contact in the bucket is
+  # already being probed or the head replied within `check_after`.
   defp check_liveness(state, head) do
+    bucket = RoutingTable.bucket(state.table, head.id)
     replied_at = RoutingTable.replied_at(state.table, head)
 
     cond do
-      checking?(state, head) -> state
+      Enum.any?(state.probes, fn {_id, probe} -> probe.contact in bucket end) -> state
       replied_at && now() - replied_at < state.check_after -> state
-      true -> ping_checked(state, head)
+      true -> probe(state, head)
     end
   end
 
-  # A stale contact that sends the node a request is pinged once, so a reply
-  # can make it fresh again.
+  # A stale contact that sends the node a request is probed, so a reply can
+  # make it fresh again.
   defp recheck_stale(state, id, endpoint) do
     contact = %Contact{id: id, transport: state.transport, endpoint: endpoint}
+    if RoutingTable.stale?(state.table, contact), do: probe(state, contact), else: state
+  end
 
-    if RoutingTable.stale?(state.table, contact) and not checking?(state, contact),
-      do: ping_checked(state, contact),
-      else: state
+  # Pings a contact until it replies, turns stale or leaves the table. A
+  # probe follows its contact: a message the contact sends on its own moves
+  # it to the tail but does not end the probe, since only replies count. At
+  # most one probe runs per identifier.
+  defp probe(state, contact) do
+    if Map.has_key?(state.probes, contact.id), do: state, else: send_probe(state, contact)
   end
 
   # A ping that cannot be delivered fails when it times out, like a lost one.
-  defp ping_checked(state, contact) do
-    index = ID.bucket_index(state.id, contact.id)
+  defp send_probe(state, contact) do
     request_id = new_request_id(state.requests)
 
     state.transport.deliver(
@@ -691,54 +692,54 @@ defmodule Kadex.Node do
       {:ping, request_id, state.id}
     )
 
-    state = track(state, request_id, %{owner: {:liveness, index}, contact: contact})
+    state = track(state, request_id, %{owner: :probe, contact: contact})
 
-    update_in(state.checks[index], fn
-      %{contact: ^contact} = check -> %{check | request_ids: [request_id | check.request_ids]}
-      nil -> %{contact: contact, request_ids: [request_id]}
+    update_in(state.probes[contact.id], fn
+      %{contact: ^contact} = probe -> %{probe | request_ids: [request_id | probe.request_ids]}
+      nil -> %{contact: contact, request_ids: [request_id], claimant: nil}
     end)
   end
 
   # A reply to one of the node's requests resets the contact's failures and
-  # ends its liveness check.
+  # ends its probe.
   defp replied(state, contact) do
     state = %{state | table: RoutingTable.record_reply(state.table, contact, now())}
-    end_check(state, contact)
+    {_probe, state} = end_probe(state, contact)
+    state
   end
 
-  # A liveness check ends once its contact is stale or has left the table.
-  defp count_failure(state, contact) do
+  # A probe ends once its contact is stale or has left the table. A claimed
+  # probe ends only on its own pings, so the old endpoint always gets one
+  # request timeout to answer a ping sent after the claim.
+  defp count_failure(state, %Contact{id: id} = contact) do
     {outcome, table} = RoutingTable.record_failure(state.table, contact, now())
     state = %{state | table: table}
 
-    if outcome in [:counted, :within_window],
-      do: {outcome, state},
-      else: {outcome, end_check(state, contact)}
-  end
+    cond do
+      outcome in [:counted, :within_window] ->
+        {outcome, state}
 
-  # A check's timed-out pings stay until it ends, so a late pong settles it.
-  defp end_check(state, contact) do
-    index = ID.bucket_index(state.id, contact.id)
+      match?(%{^id => %{contact: ^contact, claimant: %Contact{}}}, state.probes) ->
+        {outcome, state}
 
-    case state.checks do
-      %{^index => %{contact: ^contact, request_ids: request_ids}} ->
-        {checks, requests} = Map.split(state.requests, request_ids)
-        Enum.each(checks, fn {_id, request} -> Process.cancel_timer(request.timer) end)
-        %{state | requests: requests, checks: Map.delete(state.checks, index)}
-
-      _checks ->
-        state
+      true ->
+        {_probe, state} = end_probe(state, contact)
+        {outcome, state}
     end
   end
 
-  # At most one confirmation ping is in flight per identifier.
-  defp confirming?(state, held) do
-    Enum.any?(state.requests, &match?({_id, %{owner: {:confirmation, _}, contact: ^held}}, &1))
-  end
+  # A probe's timed-out pings stay until it ends, so a late pong settles it.
+  defp end_probe(state, %Contact{id: id} = contact) do
+    case state.probes do
+      %{^id => %{contact: ^contact} = probe} ->
+        {pings, requests} = Map.split(state.requests, probe.request_ids)
+        Enum.each(pings, fn {_id, request} -> Process.cancel_timer(request.timer) end)
+        {probe, %{state | requests: requests, probes: Map.delete(state.probes, id)}}
 
-  # At most one liveness check runs per bucket.
-  defp checking?(state, contact),
-    do: Map.has_key?(state.checks, ID.bucket_index(state.id, contact.id))
+      _probes ->
+        {nil, state}
+    end
+  end
 
   defp now, do: System.monotonic_time(:millisecond)
 end

@@ -30,27 +30,34 @@ defmodule Kadex do
   lookups. Malformed messages and unsolicited replies are dropped.
 
   A node counts each contact's failed requests in a row: lookup queries and
-  the node's own liveness and confirmation pings that time out or can't be
-  delivered, at most once per request timeout. Only a reply to one of those
-  requests resets the count; a message the contact sends on its own does
-  not, and neither does `ping/3`, which names an endpoint rather than a
-  contact. A contact that fails `:stale_after` requests in a row is stale.
-  Lookup seeds and `FIND_NODE` replies leave stale contacts out unless fewer
-  than `k` others are known. A stale contact that sends the node a request
-  is pinged once, so a reply can make it fresh again.
+  the node's own pings that time out or can't be delivered, at most once
+  per request timeout. Only a reply to one of those requests resets the
+  count; a message the contact sends on its own does not, and neither does
+  `ping/3`, which names an endpoint rather than a contact. A contact that
+  fails `:stale_after` requests in a row is stale. Lookup seeds and
+  `FIND_NODE` replies leave stale contacts out unless fewer than `k` others
+  are known.
+
+  To probe a contact, a node pings it until it replies, goes stale or
+  leaves the routing table. Each identifier has at most one probe at a
+  time. A stale contact that sends the node a request is probed, so a reply
+  can make it fresh again.
 
   A node keeps long-lived contacts, as the paper does. When a new
   identifier finds its bucket full, it waits in the bucket's replacement
   cache, and a stale contact in that bucket gives it its slot. Otherwise the
-  node checks the bucket's least recently seen contact, unless it replied
-  within `:check_after`: it pings that contact until it replies or goes
-  stale, which promotes the most recently seen replacement. Each bucket has
-  at most one check at a time.
+  node probes the bucket's least recently seen contact, unless it replied
+  within `:check_after` or a contact in the bucket is already being probed.
+  If the contact goes stale, the most recently seen replacement takes its
+  slot.
 
   A known identifier keeps its endpoint while its contact is fresh: the
   node ignores it at any other. Once the contact is stale, a claim from
-  another endpoint makes the node ping the old one, and the identifier
-  moves to the claimant if that ping fails.
+  another endpoint makes the node probe the old one, and the first claimant
+  takes the identifier if a ping of that probe fails or the old contact
+  leaves the table. Other failures of the old contact don't settle the
+  claim, so it always gets one request timeout to answer a ping sent after
+  the claim.
 
   `find_node/3` runs a `Kadex.Lookup` inside the node, so the node keeps
   answering peers while lookups wait. Each query has a timer, the request
@@ -92,7 +99,7 @@ defmodule Kadex do
       stale. Defaults to 5, so a dead contact gives way after five request
       timeouts, while a live one rarely misses five replies in a row.
     * `:check_after` - how long, in milliseconds, a contact that replied
-      is spared from checks. Defaults to 900,000, 15 minutes.
+      is spared from liveness probes. Defaults to 900,000, 15 minutes.
     * `:refresh_interval` - how long, in milliseconds, a bucket can go
       without a lookup before the node refreshes it, or `:infinity` to never
       refresh. It must exceed the request timeout, so a refresh's queries
