@@ -120,13 +120,14 @@ defmodule Kadex.NodeClusterTest do
         refresh(nodes, ids)
 
         assert {:ok, _count} = Node.put(nodes[writer], key, "first", ttl: 60_000)
-        assert Node.put(nodes[other], key, "second", ttl: 60_000) == {:error, :exists}
+        assert {:error, {:exists, count}} = Node.put(nodes[other], key, "second", ttl: 60_000)
+        assert count in 0..k
 
         first = Task.async(fn -> Node.put(nodes[writer], race_key, "a", ttl: 60_000) end)
         second = Task.async(fn -> Node.put(nodes[other], race_key, "b", ttl: 60_000) end)
         results = [Task.await(first, 30_000), Task.await(second, 30_000)]
 
-        assert Enum.any?(results, &match?({:error, :exists}, &1))
+        assert Enum.any?(results, &match?({:error, {:exists, _count}}, &1))
       end)
     end
   end

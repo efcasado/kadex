@@ -180,8 +180,11 @@ sequenceDiagram
 A holder that already holds another value answers `EXISTS`, one that holds
 a tombstone answers `DELETED`, and the put fails with that reason even when
 other holders took the value, so a racing writer or a squatter is never
-hidden. Putting the same value again extends its expiry, which is how a
-publisher keeps a value alive.
+hidden. The error carries how many holders answered that they took it
+anyway, as in `{:error, {:exists, 19}}`. That says where the value is
+stored, not what a get returns: a get that reaches the conflicting holder
+first gets its answer instead. Putting the same value again extends its
+expiry, which is how a publisher keeps a value alive.
 
 `Kadex.get/3` answers from the node's own entry when it has one, under the
 same rules as an answer from a peer, and otherwise runs a value lookup:

@@ -690,7 +690,7 @@ defmodule Kadex.NodeTest do
       assert Store.get(store(node), key, now()) == {:ok, "value"}
     end
 
-    test "reports exists when any holder holds another value", %{
+    test "reports exists, with how many took the value, when any holder holds another", %{
       node: node,
       node_id: node_id
     } do
@@ -703,7 +703,7 @@ defmodule Kadex.NodeTest do
       assert_node_sent(node, {:store, write_id, ^node_id, ^key, 60_000, "value"})
       send_as(self(), node, {:exists, write_id, id(1)})
 
-      assert Task.await(task) == {:error, :exists}
+      assert Task.await(task) == {:error, {:exists, 1}}
     end
 
     test "reports deleted when any holder holds a tombstone, even if others took it", %{
@@ -720,7 +720,7 @@ defmodule Kadex.NodeTest do
       assert_node_sent(node, {:store, write_id, ^node_id, ^key, 60_000, "value"})
       send_as(self(), node, {:accepted, write_id, id(1)})
 
-      assert Task.await(task) == {:error, :deleted}
+      assert Task.await(task) == {:error, {:deleted, 1}}
     end
 
     test "reports not_stored when no holder takes the value" do
@@ -832,8 +832,60 @@ defmodule Kadex.NodeTest do
         send_as(peer_a, node, {first, write_id_a, id(11)})
         send_as(peer_b, node, {second, write_id_b, id(2)})
 
-        assert Task.await(task) == {:error, :deleted}
+        assert Task.await(task) == {:error, {:deleted, 0}}
       end
+    end
+
+    test "counts every holder that took the value, the local node included" do
+      node = start_node(k: 3)
+      peer_a = start_peer()
+      peer_b = start_peer()
+      meet(node, peer_a, id(11))
+      meet(node, peer_b, id(2))
+      key = id(10)
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) end)
+
+      assert_peer_receives(peer_a, node, {:find_node, request_id, _node_id, ^key})
+      send_as(peer_a, node, {:nodes, request_id, id(11), []})
+      assert_peer_receives(peer_b, node, {:find_node, request_id, _node_id, ^key})
+      send_as(peer_b, node, {:nodes, request_id, id(2), []})
+      assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, 60_000, "value"})
+      assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, 60_000, "value"})
+
+      send_as(peer_a, node, {:accepted, write_id_a, id(11)})
+      send_as(peer_b, node, {:exists, write_id_b, id(2)})
+
+      assert Task.await(task) == {:error, {:exists, 2}}
+    end
+
+    test "reports exists when the local node holds another value", %{node: node} do
+      key = id(10)
+      assert Node.put(node, key, "first", ttl: 60_000, timeout: 60_000) == {:ok, 1}
+
+      assert Node.put(node, key, "second", ttl: 60_000, timeout: 60_000) ==
+               {:error, {:exists, 0}}
+    end
+
+    test "counts only accepted writes, leaving refusals out of the count" do
+      node = start_node()
+      peer_a = start_peer()
+      peer_b = start_peer()
+      meet(node, peer_a, id(11))
+      meet(node, peer_b, id(2))
+      key = id(10)
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) end)
+
+      assert_peer_receives(peer_a, node, {:find_node, request_id, _node_id, ^key})
+      send_as(peer_a, node, {:nodes, request_id, id(11), []})
+      assert_peer_receives(peer_b, node, {:find_node, request_id, _node_id, ^key})
+      send_as(peer_b, node, {:nodes, request_id, id(2), []})
+      assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, 60_000, "value"})
+      assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, 60_000, "value"})
+
+      send_as(peer_a, node, {:exists, write_id_a, id(11)})
+      send_as(peer_b, node, {:refused, write_id_b, id(2)})
+
+      assert Task.await(task) == {:error, {:exists, 0}}
     end
 
     test "ignores a write reply that arrives after the write ended" do
@@ -907,6 +959,21 @@ defmodule Kadex.NodeTest do
       send_as(self(), node, {:accepted, write_id, id(1)})
 
       assert Task.await(task) == {:ok, 2}
+    end
+
+    test "ignores exists or deleted answers to a delete", %{node: node, node_id: node_id} do
+      meet(node, self(), id(1))
+
+      for {outcome, key} <- [{:exists, id(10)}, {:deleted, id(12)}] do
+        task = Task.async(fn -> Node.delete(node, key, ttl: 60_000, timeout: 60_000) end)
+
+        assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
+        send_as(self(), node, {:nodes, request_id, id(1), []})
+        assert_node_sent(node, {:delete, write_id, ^node_id, ^key, 60_000})
+        send_as(self(), node, {outcome, write_id, id(1)})
+
+        assert Task.await(task) == {:ok, 1}
+      end
     end
 
     test "deletes locally when the lookup finds no one", %{node: node} do
