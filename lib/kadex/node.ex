@@ -1128,10 +1128,19 @@ defmodule Kadex.Node do
     request_id = new_request_id(state.requests)
     message = message.(request_id)
 
-    case deliver(state, endpoint, message) do
-      :ok -> {:ok, request_id, track(state, request_id, message, request)}
-      {:error, _reason} -> :error
-    end
+    result = state.transport.deliver(state.transport_state, endpoint, message)
+
+    # Arm the timer before a synchronous handler can delay the node. Probes
+    # treat failed delivery as a lost ping, so they still need a timeout.
+    outcome =
+      if result == :ok or request.owner == :probe do
+        {:ok, request_id, track(state, request_id, message, request)}
+      else
+        :error
+      end
+
+    emit_sent(state, endpoint, message, result)
+    outcome
   end
 
   defp track(state, request_id, message, request) do
@@ -1154,15 +1163,14 @@ defmodule Kadex.Node do
   end
 
   defp reply(state, endpoint, message) do
-    deliver(state, endpoint, message)
+    result = state.transport.deliver(state.transport_state, endpoint, message)
+    emit_sent(state, endpoint, message, result)
     state
   end
 
-  defp deliver(state, endpoint, message) do
-    result = state.transport.deliver(state.transport_state, endpoint, message)
+  defp emit_sent(state, endpoint, message, result) do
     metadata = Map.put(message_metadata(endpoint, message), :result, result)
     emit(state, [:message, :sent], %{}, metadata)
-    result
   end
 
   defp message_metadata(endpoint, message)
@@ -1354,12 +1362,11 @@ defmodule Kadex.Node do
     if Map.has_key?(state.probes, contact.id), do: state, else: send_probe(state, contact)
   end
 
-  # A ping that cannot be delivered fails when it times out, like a lost one.
   defp send_probe(state, contact) do
-    request_id = new_request_id(state.requests)
-    message = {:ping, request_id, state.id}
-    deliver(state, contact.endpoint, message)
-    state = track(state, request_id, message, %{owner: :probe, contact: contact})
+    request = %{owner: :probe, contact: contact}
+
+    {:ok, request_id, state} =
+      send_request(state, contact.endpoint, request, &{:ping, &1, state.id})
 
     update_in(state.probes[contact.id], fn
       %{contact: ^contact} = probe -> %{probe | request_ids: [request_id | probe.request_ids]}

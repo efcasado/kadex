@@ -40,6 +40,65 @@ defmodule Kadex.TelemetryTest do
     start_supervised!({Kadex, opts}, id: id)
   end
 
+  test "a slow sent handler cannot extend a ping's timeout", ids do
+    first = start_node(ids.first, request_timeout: 25)
+    peer = self()
+    block_sent_ping(first, peer)
+    task = Task.async(fn -> Kadex.ping(first, peer) end)
+
+    answer_late(first, ids.second)
+    assert Task.await(task) == {:error, :timeout}
+    assert RoutingTable.buckets(Kadex.routing_table(first)) == []
+  end
+
+  test "a slow sent handler cannot extend a liveness probe", ids do
+    first = start_node(ids.first, k: 1, stale_after: 1, request_timeout: 25)
+    newcomer = Kadex.contact(start_node(ids.third))
+    block_sent_ping(first, self())
+    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
+    assert {:ok, ^newcomer} = Kadex.ping(first, newcomer.endpoint)
+
+    answer_late(first, ids.second)
+    assert [{0, [^newcomer], []}] = RoutingTable.buckets(Kadex.routing_table(first))
+  end
+
+  defp block_sent_ping(node, peer) do
+    handler = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:kadex, :message, :sent],
+        fn _, _, metadata, _ ->
+          if self() == node and metadata.type == :ping and metadata.endpoint == peer do
+            send(peer, {:blocked, metadata.request_id})
+
+            receive do
+              :resume -> :ok
+            after
+              1_000 -> :ok
+            end
+          end
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
+  defp answer_late(node, peer_id) do
+    assert_receive {:blocked, request_id}
+    # Queue the pong after the request timeout, while the handler is still running.
+    Process.sleep(75)
+    :ok = LocalProcess.deliver(self(), node, {:pong, request_id, peer_id})
+    send(node, :resume)
+
+    assert_receive {[:kadex, :request, :timeout], %{duration: duration},
+                    %{request_id: ^request_id, type: :ping}}
+
+    assert System.convert_time_unit(duration, :native, :millisecond) >= 70
+  end
+
   test "a join emits messages, lookups and routing table changes", ids do
     %{first: first_id, second: second_id} = ids
     first = start_node(first_id)
