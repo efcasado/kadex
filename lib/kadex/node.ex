@@ -168,6 +168,9 @@ defmodule Kadex.Node do
   @spec contact(GenServer.server()) :: Contact.t()
   def contact(node), do: GenServer.call(node, :contact)
 
+  @spec routing_table(GenServer.server()) :: RoutingTable.t()
+  def routing_table(node), do: GenServer.call(node, :routing_table)
+
   @spec ping(GenServer.server(), Kadex.Transport.endpoint(), timeout: pos_integer()) ::
           {:ok, Contact.t()} | {:error, :timeout}
   def ping(node, endpoint, opts \\ []) when is_list(opts) do
@@ -353,6 +356,8 @@ defmodule Kadex.Node do
     {:reply, Contact.new(state.id, state.transport, state.endpoint), state}
   end
 
+  def handle_call(:routing_table, _from, state), do: {:reply, state.table, state}
+
   def handle_call({:ping, endpoint}, from, state) do
     if state.transport.valid_endpoint?(endpoint) do
       request = %{owner: {:ping, from}, endpoint: endpoint}
@@ -450,6 +455,15 @@ defmodule Kadex.Node do
 
   @impl true
   def handle_info({:request_timeout, request_id}, state) do
+    with %{^request_id => request} <- state.requests do
+      emit(
+        state,
+        [:request, :timeout],
+        %{duration: System.monotonic_time() - request.sent_at},
+        %{contact: request[:contact], type: request.type, request_id: request_id}
+      )
+    end
+
     case state.requests do
       %{^request_id => %{owner: {:ping, from}}} ->
         GenServer.reply(from, {:error, :timeout})
@@ -509,7 +523,7 @@ defmodule Kadex.Node do
 
   def handle_info({:DOWN, monitor, :process, _pid, _reason} = info, state) do
     case Enum.find(state.lookups, &match?({_ref, %{owner: {:caller, _from, ^monitor}}}, &1)) do
-      {ref, _entry} -> {:noreply, drop_lookup(state, ref)}
+      {ref, _entry} -> {:noreply, drop_lookup(state, ref, {:error, :cancelled})}
       nil -> handle_transport_message(info, state)
     end
   end
@@ -519,8 +533,9 @@ defmodule Kadex.Node do
   defp handle_transport_message(info, state) do
     case state.transport.handle_message(info, state.transport_state) do
       {:ok, endpoint, message, transport_state} ->
-        {:noreply,
-         handle_peer_message(%{state | transport_state: transport_state}, endpoint, message)}
+        state = %{state | transport_state: transport_state}
+        emit(state, [:message, :received], %{}, message_metadata(endpoint, message))
+        {:noreply, handle_peer_message(state, endpoint, message)}
 
       {:ignore, transport_state} ->
         {:noreply, %{state | transport_state: transport_state}}
@@ -869,7 +884,8 @@ defmodule Kadex.Node do
           kind: kind,
           deadline_timer: Process.send_after(self(), {:lookup_deadline, ref}, timeout),
           request_ids: [],
-          queries: 0
+          queries: 0,
+          started_at: System.monotonic_time()
         },
         extra
       )
@@ -879,7 +895,27 @@ defmodule Kadex.Node do
         do: state,
         else: put_in(state.last_lookup[ID.bucket_index(state.id, target)], now())
 
+    emit(
+      state,
+      [:lookup, :start],
+      %{system_time: System.system_time()},
+      lookup_metadata(ref, entry)
+    )
+
     state |> put_lookup(ref, entry) |> send_queries(ref)
+  end
+
+  defp lookup_metadata(ref, entry) do
+    %{
+      ref: ref,
+      kind:
+        Map.fetch!(
+          %{node: :find_node, value: :find_value, store: :put, delete: :delete},
+          entry.kind
+        ),
+      reason: if(entry.owner == :refresh, do: :refresh, else: :caller),
+      target: entry.lookup.target
+    }
   end
 
   defp finish(state, ref) do
@@ -887,10 +923,9 @@ defmodule Kadex.Node do
 
     case entry.kind do
       :node ->
-        with {:caller, from, _monitor} <- entry.owner,
-             do: GenServer.reply(from, Lookup.result(entry.lookup))
-
-        drop_lookup(state, ref)
+        result = Lookup.result(entry.lookup)
+        with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)
+        drop_lookup(state, ref, result)
 
       :value ->
         finish_value(state, ref, {:error, :not_found})
@@ -905,7 +940,7 @@ defmodule Kadex.Node do
 
     with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)
 
-    drop_lookup(state, ref)
+    drop_lookup(state, ref, result)
   end
 
   defp finish_write(state, ref) do
@@ -928,7 +963,7 @@ defmodule Kadex.Node do
 
     with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)
 
-    drop_lookup(state, ref)
+    drop_lookup(state, ref, result)
   end
 
   defp start_writes(state, ref, entry) do
@@ -1046,9 +1081,16 @@ defmodule Kadex.Node do
 
   # Ending a lookup cancels its request timers without counting failures.
   # The end of a refresh starts the next.
-  defp drop_lookup(state, ref) do
+  defp drop_lookup(state, ref, result) do
     {entry, lookups} = Map.pop!(state.lookups, ref)
     Process.cancel_timer(entry.deadline_timer)
+
+    emit(
+      state,
+      [:lookup, :stop],
+      %{duration: System.monotonic_time() - entry.started_at, queries: entry.queries},
+      Map.put(lookup_metadata(ref, entry), :result, result)
+    )
 
     with {:caller, _from, monitor} <- entry.owner,
          do: Process.demonitor(monitor, [:flush])
@@ -1078,16 +1120,25 @@ defmodule Kadex.Node do
 
   defp send_request(state, endpoint, request, message) do
     request_id = new_request_id(state.requests)
+    message = message.(request_id)
 
-    case state.transport.deliver(state.transport_state, endpoint, message.(request_id)) do
-      :ok -> {:ok, request_id, track(state, request_id, request)}
+    case deliver(state, endpoint, message) do
+      :ok -> {:ok, request_id, track(state, request_id, message, request)}
       {:error, _reason} -> :error
     end
   end
 
-  defp track(state, request_id, request) do
+  defp track(state, request_id, message, request) do
     timer = Process.send_after(self(), {:request_timeout, request_id}, state.request_timeout)
-    request = Map.merge(request, %{timer: timer, timed_out?: false})
+
+    request =
+      Map.merge(request, %{
+        timer: timer,
+        timed_out?: false,
+        type: elem(message, 0),
+        sent_at: System.monotonic_time()
+      })
+
     %{state | requests: Map.put(state.requests, request_id, request)}
   end
 
@@ -1097,8 +1148,30 @@ defmodule Kadex.Node do
   end
 
   defp reply(state, endpoint, message) do
-    state.transport.deliver(state.transport_state, endpoint, message)
+    deliver(state, endpoint, message)
     state
+  end
+
+  defp deliver(state, endpoint, message) do
+    result = state.transport.deliver(state.transport_state, endpoint, message)
+    metadata = Map.put(message_metadata(endpoint, message), :result, result)
+    emit(state, [:message, :sent], %{}, metadata)
+    result
+  end
+
+  defp message_metadata(endpoint, message) when tuple_size(message) >= 2 do
+    %{endpoint: endpoint, type: elem(message, 0), request_id: elem(message, 1), message: message}
+  end
+
+  defp message_metadata(endpoint, message),
+    do: %{endpoint: endpoint, type: nil, request_id: nil, message: message}
+
+  defp emit(state, event, measurements, metadata) do
+    :telemetry.execute(
+      [:kadex | event],
+      Map.put(measurements, :monotonic_time, System.monotonic_time()),
+      Map.put(metadata, :node_id, state.id)
+    )
   end
 
   # The closest contacts to the target, other than `except_id`: the `k`
@@ -1135,7 +1208,7 @@ defmodule Kadex.Node do
       known = bucket ++ RoutingTable.replacements(state.table, id)
 
       state = register_claim(state, contact)
-      state = %{state | table: RoutingTable.upsert(state.table, contact)}
+      state = put_table(state, id, RoutingTable.upsert(state.table, contact))
       deleted = bucket -- RoutingTable.bucket(state.table, id)
 
       state =
@@ -1183,7 +1256,7 @@ defmodule Kadex.Node do
   defp hand_over(state, held, claimant) do
     state =
       if RoutingTable.stale?(state.table, held),
-        do: %{state | table: RoutingTable.delete(state.table, held.id)},
+        do: put_table(state, held.id, RoutingTable.delete(state.table, held.id)),
         else: state
 
     heard_from(state, claimant.id, claimant.endpoint)
@@ -1277,14 +1350,9 @@ defmodule Kadex.Node do
   # A ping that cannot be delivered fails when it times out, like a lost one.
   defp send_probe(state, contact) do
     request_id = new_request_id(state.requests)
-
-    state.transport.deliver(
-      state.transport_state,
-      contact.endpoint,
-      {:ping, request_id, state.id}
-    )
-
-    state = track(state, request_id, %{owner: :probe, contact: contact})
+    message = {:ping, request_id, state.id}
+    deliver(state, contact.endpoint, message)
+    state = track(state, request_id, message, %{owner: :probe, contact: contact})
 
     update_in(state.probes[contact.id], fn
       %{contact: ^contact} = probe -> %{probe | request_ids: [request_id | probe.request_ids]}
@@ -1295,7 +1363,7 @@ defmodule Kadex.Node do
   # A reply to one of the node's requests resets the contact's failures and
   # ends its probe.
   defp replied(state, contact) do
-    state = %{state | table: RoutingTable.record_reply(state.table, contact, now())}
+    state = put_table(state, contact.id, RoutingTable.record_reply(state.table, contact, now()))
     {_probe, state} = end_probe(state, contact)
     state
   end
@@ -1305,7 +1373,7 @@ defmodule Kadex.Node do
   # request timeout to answer a probe ping.
   defp count_failure(state, %Contact{id: id} = contact) do
     {outcome, table} = RoutingTable.record_failure(state.table, contact, now())
-    state = %{state | table: table}
+    state = put_table(state, id, table)
 
     cond do
       outcome in [:counted, :within_window] ->
@@ -1330,6 +1398,71 @@ defmodule Kadex.Node do
 
       _probes ->
         {nil, state}
+    end
+  end
+
+  # Every table write touches the bucket of one identifier, so comparing that
+  # bucket and its replacement cache finds every contact it changed.
+  defp put_table(state, id, table) do
+    old = state.table
+    old_bucket = RoutingTable.bucket(old, id)
+    old_waiting = RoutingTable.replacements(old, id)
+    bucket = RoutingTable.bucket(table, id)
+    waiting = RoutingTable.replacements(table, id)
+
+    changes =
+      for(
+        contact <- bucket,
+        contact not in old_bucket,
+        do: {contact, entered(contact, old_waiting)}
+      ) ++
+        for(
+          contact <- waiting,
+          contact not in (old_waiting ++ old_bucket),
+          do: {contact, :waiting}
+        ) ++
+        for(contact <- old_bucket, contact not in bucket, do: {contact, :removed}) ++
+        for(contact <- old_waiting, contact not in (waiting ++ bucket), do: {contact, :dropped}) ++
+        for(
+          contact <- bucket,
+          contact in old_bucket,
+          change = health_change(old, table, contact),
+          do: {contact, change}
+        )
+
+    index = ID.bucket_index(state.id, id)
+
+    Enum.each(changes, fn {contact, change} ->
+      emit(state, [:routing_table, :changed], %{}, %{
+        contact: contact,
+        bucket: index,
+        change: change,
+        failures: RoutingTable.failures(table, contact)
+      })
+    end)
+
+    %{state | table: table}
+  end
+
+  defp entered(contact, old_waiting), do: if(contact in old_waiting, do: :promoted, else: :added)
+
+  defp health_change(old, table, contact) do
+    before = RoutingTable.failures(old, contact)
+    now = RoutingTable.failures(table, contact)
+
+    cond do
+      now > before and RoutingTable.stale?(table, contact) and
+          not RoutingTable.stale?(old, contact) ->
+        :stale
+
+      now > before ->
+        :failed
+
+      now < before ->
+        :recovered
+
+      true ->
+        nil
     end
   end
 

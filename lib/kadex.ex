@@ -265,4 +265,12 @@ defmodule Kadex do
   """
   @spec contact(GenServer.server()) :: Contact.t()
   defdelegate contact(node), to: Kadex.Node
+
+  @doc """
+  Returns the node's routing table, to read with the `Kadex.RoutingTable`
+  functions. Its `[:kadex, :routing_table, :changed]` events, described in
+  `Kadex.Telemetry`, keep a copy current.
+  """
+  @spec routing_table(GenServer.server()) :: Kadex.RoutingTable.t()
+  defdelegate routing_table(node), to: Kadex.Node
 end

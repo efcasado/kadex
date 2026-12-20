@@ -247,6 +247,20 @@ defmodule Kadex.RoutingTable do
   end
 
   @doc """
+  Returns the failed requests in a row counted against `contact`, or `0`
+  when the table does not hold it in a bucket at that exact endpoint and
+  transport.
+
+  ## Examples
+
+      Kadex.RoutingTable.failures(table, contact)
+  """
+  @spec failures(t(), Contact.t()) :: non_neg_integer()
+  def failures(%__MODULE__{} = table, %Contact{} = contact) do
+    if slot(table, contact) == :bucket, do: health_of(table, contact.id).failures, else: 0
+  end
+
+  @doc """
   Returns when `contact` last replied to a request, or `nil` if it never
   did or the table does not hold it in a bucket at that exact endpoint and
   transport.
@@ -343,6 +357,25 @@ defmodule Kadex.RoutingTable do
   """
   @spec replacements(t(), ID.t()) :: [Contact.t()]
   def replacements(%__MODULE__{} = table, id), do: contacts_at(table, table.replacements, id)
+
+  @doc """
+  Returns the buckets that hold a contact or a replacement as
+  `{index, contacts, replacements}`, farthest bucket first. Index `i` holds
+  the identifiers that share exactly `i` leading bits with the local one.
+
+  ## Examples
+
+      Kadex.RoutingTable.buckets(table)
+  """
+  @spec buckets(t()) :: [{non_neg_integer(), [Contact.t()], [Contact.t()]}]
+  def buckets(%__MODULE__{} = table) do
+    (Map.keys(table.buckets) ++ Map.keys(table.replacements))
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.map(fn index ->
+      {index, Map.get(table.buckets, index, []), Map.get(table.replacements, index, [])}
+    end)
+  end
 
   defp contacts_at(table, contacts, id) do
     unless ID.valid?(id) do
