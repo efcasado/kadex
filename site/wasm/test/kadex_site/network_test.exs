@@ -50,6 +50,8 @@ defmodule KadexSite.NetworkTest do
     contact = first_contact(after_join, added.key)
     assert contact.online
     assert is_integer(contact.last_seen)
+    assert contact.failures == 0
+    refute contact.stale
   end
 
   test "lookup returns responsive contacts nearest first" do

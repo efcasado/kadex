@@ -2,8 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ID_SPACE,
+  bucketRange,
   curvePath,
   idFraction,
+  isReply,
+  labelForKey,
+  messageFamily,
   normalizeId,
   pointForId,
   randomId,
@@ -52,4 +56,27 @@ test("creates random 20-byte identifiers", () => {
 
   assert.equal(randomId(fakeRandom), "000102030405060708090a0b0c0d0e0f10111213");
   assert.equal(randomId(fakeRandom).length, 40);
+});
+
+test("partitions the ring into buckets that halve towards the node", () => {
+  assert.deepEqual(bucketRange(ZERO_ID, 0), { start: 0.5, size: 0.5 });
+  assert.deepEqual(bucketRange(ZERO_ID, 1), { start: 0.25, size: 0.25 });
+  assert.deepEqual(bucketRange(MAX_ID, 0), { start: 0, size: 0.5 });
+  assert.deepEqual(bucketRange(MAX_ID, 2), { start: 0.75, size: 0.125 });
+});
+
+test("labels nodes like the network does", () => {
+  assert.equal(labelForKey(1), "A");
+  assert.equal(labelForKey(26), "Z");
+  assert.equal(labelForKey(27), "AA");
+  assert.equal(labelForKey(53), "BA");
+});
+
+test("groups messages into lookup and liveness families", () => {
+  assert.equal(messageFamily("FIND_NODE"), "lookup");
+  assert.equal(messageFamily("NODES"), "lookup");
+  assert.equal(messageFamily("PONG"), "liveness");
+  assert.equal(messageFamily("STORE"), "other");
+  assert.ok(isReply("NODES"));
+  assert.ok(!isReply("PING"));
 });

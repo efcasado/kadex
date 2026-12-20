@@ -122,6 +122,7 @@ defmodule KadexSite.Network do
         id: id_for_key(key),
         k: 4,
         alpha: 2,
+        stale_after: 2,
         request_timeout: @request_timeout
       ]
 
@@ -244,6 +245,7 @@ defmodule KadexSite.Network do
 
   defp route_contact(contact, state, table) do
     summary = contact_summary(contact, state)
+    failures = get_in(table.health, [contact.id, :failures]) || 0
 
     %{
       key: summary.key,
@@ -251,7 +253,9 @@ defmodule KadexSite.Network do
       id: summary.id,
       short_id: summary.short_id,
       online: summary.online,
-      last_seen: Map.get(table.last_seen, contact.id)
+      last_seen: Map.get(table.last_seen, contact.id),
+      failures: failures,
+      stale: failures >= table.stale_after
     }
   end
 

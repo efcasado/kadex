@@ -1,24 +1,39 @@
 import { Popcorn } from "@swmansion/popcorn";
-import { createRing, randomId, shortId } from "./ring.js";
+import { createRing, labelForKey, messageFamily, isReply, randomId, shortId } from "./ring.js";
 
+const INITIAL_NODES = 5;
+const JOIN_PAUSE_MS = 650;
+const MESSAGE_DELAY_MS = 120;
+const MESSAGE_GAP_MS = 80;
+const AMBIENT_INTERVAL_MS = 2_600;
+const FEED_SIZE = 16;
+
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const byId = (id) => document.getElementById(id);
 const elements = {
   addNode: byId("add-node"),
   removeNode: byId("remove-node"),
   reset: byId("reset"),
+  ambient: byId("ambient"),
   nodeCount: byId("node-count"),
+  messageCount: byId("message-count"),
+  messageRate: byId("message-rate"),
   vmStatus: byId("vm-status"),
   vmStatusText: byId("vm-status-text"),
   bootMessage: byId("boot-message"),
   selectionHint: byId("selection-hint"),
-  activityKind: byId("activity-kind"),
-  activityText: byId("activity-text"),
+  feed: byId("feed"),
   actionStatus: byId("action-status"),
   inspectorEmpty: byId("inspector-empty"),
   inspectorContent: byId("inspector-content"),
+  nodePicker: byId("node-picker"),
+  closeInspector: byId("close-inspector"),
   inspectorNodeLabel: byId("inspector-node-label"),
   inspectorNodeId: byId("inspector-node-id"),
-  inspectorSummary: byId("inspector-summary"),
+  statContacts: byId("stat-contacts"),
+  statBuckets: byId("stat-buckets"),
+  statWaiting: byId("stat-waiting"),
+  kNote: byId("k-note"),
   routingTable: byId("routing-table"),
   lookupForm: byId("lookup-form"),
   lookupTarget: byId("lookup-target"),
@@ -30,18 +45,25 @@ const state = {
   popcorn: null,
   snapshot: { nodes: [], count: 0, max_nodes: 10 },
   selected: null,
-  target: null,
-  targetId: null,
   results: [],
+  targetId: null,
   busy: true,
   ready: false,
   failed: false,
+  ambient: !reducedMotion,
+  ambientInFlight: false,
+  generation: 0,
+  playbackEnd: 0,
+  messageCount: 0,
+  recent: [],
   inspectionSequence: 0,
   inspectionTimer: null,
+  knownContacts: null,
   bucketSignatures: new Map(),
 };
 
 const ring = createRing(byId("ring"), { onSelect: selectNode });
+const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -54,8 +76,8 @@ function nodeByKey(key) {
   return state.snapshot.nodes.find((node) => node.key === key);
 }
 
-function nodeLabel(key) {
-  return nodeByKey(key)?.label ?? "offline";
+function groupedId(id) {
+  return id.match(/.{8}/g).join(" ");
 }
 
 function setVmStatus(status, text) {
@@ -71,7 +93,7 @@ function setStatus(message, isError = false) {
 function setBusy(busy) {
   state.busy = busy;
   if (state.ready && !state.failed) {
-    setVmStatus(busy ? "busy" : "ready", busy ? "Exchanging messages" : "BEAM live");
+    setVmStatus(busy ? "busy" : "ready", busy ? "Working" : "Live");
   }
   updateControls();
 }
@@ -84,21 +106,37 @@ function updateControls() {
   elements.removeNode.disabled = unavailable || !hasSelection;
   elements.lookup.disabled = unavailable || !hasSelection;
   elements.lookupTarget.disabled = unavailable || !hasSelection;
+  elements.ambient.disabled = state.failed;
+  elements.ambient.setAttribute("aria-checked", String(state.ambient));
 }
 
 function updateHint() {
   if (state.selected === null) {
-    elements.selectionHint.textContent = "Click a node to inspect its live routing table.";
+    elements.selectionHint.textContent = "Click a node to see its routing table.";
   } else if (state.results.length > 0) {
-    elements.selectionHint.textContent = "Closest contacts are outlined. Change the network and watch the tables respond.";
+    elements.selectionHint.textContent = "The closest nodes to the target are ringed in pink.";
   } else {
-    elements.selectionHint.textContent = `Watch Node ${nodeLabel(state.selected)}’s table update, or look up a target from it.`;
+    elements.selectionHint.textContent = `Arcs show Node ${labelForKey(state.selected)}’s buckets; chords, its contacts.`;
+  }
+}
+
+function updateCenter() {
+  const node = nodeByKey(state.selected);
+
+  if (state.targetId) {
+    ring.setCenter(shortId(state.targetId), `${state.results.length} closest found`);
+  } else if (node) {
+    ring.setCenter(`Node ${node.label}`, shortId(node.id));
+  } else {
+    ring.setCenter(String(state.snapshot.count), state.snapshot.count === 1 ? "node" : "nodes");
   }
 }
 
 function updateSelection() {
-  ring.updateSelection({ selected: state.selected, target: state.target, targetId: state.targetId });
+  ring.updateSelection({ selected: state.selected, results: state.results });
+  ring.setTarget(state.targetId);
   updateHint();
+  updateCenter();
 }
 
 function updateInspectorVisibility() {
@@ -108,10 +146,8 @@ function updateInspectorVisibility() {
 }
 
 function clearLookup() {
-  state.target = null;
   state.targetId = null;
   state.results = [];
-  ring.clearResults();
   elements.lookupResult.hidden = true;
   elements.lookupResult.replaceChildren();
 }
@@ -119,9 +155,12 @@ function clearLookup() {
 function closeInspector() {
   state.selected = null;
   state.inspectionSequence += 1;
+  state.knownContacts = null;
   state.bucketSignatures = new Map();
   window.clearTimeout(state.inspectionTimer);
   clearLookup();
+  ring.setRoutes(null, []);
+  ring.highlight();
   updateInspectorVisibility();
   updateSelection();
   renderTargetOptions();
@@ -131,16 +170,32 @@ function closeInspector() {
 function applySnapshot(snapshot) {
   state.snapshot = snapshot;
   elements.nodeCount.textContent = String(snapshot.count);
+  ring.render(snapshot);
 
   if (state.selected !== null && !nodeByKey(state.selected)) {
     closeInspector();
   }
 
-  ring.render(snapshot);
   renderTargetOptions();
+  renderNodePicker();
   updateInspectorVisibility();
   updateSelection();
   updateControls();
+}
+
+function renderNodePicker() {
+  elements.nodePicker.replaceChildren();
+
+  for (const node of [...state.snapshot.nodes].sort((left, right) => left.key - right.key)) {
+    const button = element("button", "picker-node");
+    button.type = "button";
+    button.title = node.id;
+    button.append(element("strong", "", node.label), element("code", "", node.short_id));
+    button.addEventListener("click", () => selectNode(node.key));
+    button.addEventListener("mouseenter", () => ring.highlight({ key: node.key }));
+    button.addEventListener("mouseleave", () => ring.highlight());
+    elements.nodePicker.append(button);
+  }
 }
 
 function renderTargetOptions() {
@@ -148,13 +203,13 @@ function renderTargetOptions() {
   const options = state.snapshot.nodes
     .filter((node) => node.key !== state.selected)
     .map((node) => ({ value: String(node.key), label: `Node ${node.label} · ${node.short_id}` }));
-  options.push({ value: "random", label: "Random identifier" });
+  options.push({ value: "random", label: "A random identifier" });
   elements.lookupTarget.replaceChildren();
 
   for (const option of options) {
-    const elementNode = element("option", "", option.label);
-    elementNode.value = option.value;
-    elements.lookupTarget.append(elementNode);
+    const optionElement = element("option", "", option.label);
+    optionElement.value = option.value;
+    elements.lookupTarget.append(optionElement);
   }
 
   if (options.some((option) => option.value === previous)) {
@@ -162,70 +217,102 @@ function renderTargetOptions() {
   }
 }
 
-function renderInspectorPlaceholder() {
+function renderInspectorHeader() {
   const node = nodeByKey(state.selected);
   if (!node) return;
   elements.inspectorNodeLabel.textContent = node.label;
-  elements.inspectorNodeId.textContent = node.id;
+  elements.inspectorNodeId.textContent = groupedId(node.id);
   elements.inspectorNodeId.title = node.id;
-  elements.inspectorSummary.textContent = "Reading live state…";
-  elements.routingTable.replaceChildren(element("p", "routing-empty", "Reading routing table…"));
 }
 
-function contactChip(contact, replacement = false) {
+function renderInspectorPlaceholder() {
+  renderInspectorHeader();
+  for (const stat of [elements.statContacts, elements.statBuckets, elements.statWaiting]) stat.textContent = "–";
+  elements.kNote.textContent = "";
+  elements.routingTable.replaceChildren(element("p", "routing-empty", "Reading the routing table…"));
+}
+
+function linkToRing(target, key) {
+  target.addEventListener("mouseenter", () => ring.highlight({ key }));
+  target.addEventListener("mouseleave", () => ring.highlight());
+}
+
+function contactChip(contact, { waiting = false, fresh = false } = {}) {
   const chip = element("span", "contact-chip");
   chip.classList.toggle("is-offline", !contact.online);
-  chip.classList.toggle("is-replacement", replacement);
-  chip.title = `${contact.label} · ${contact.id}${contact.online ? "" : " · offline"}`;
-  chip.append(element("strong", "", contact.label), element("code", "", contact.short_id));
+  chip.classList.toggle("is-stale", contact.stale);
+  chip.classList.toggle("is-waiting", waiting);
+  chip.classList.toggle("is-new", fresh);
+  const health = contact.stale ? " · stale" : contact.failures > 0 ? ` · ${contact.failures} failed` : "";
+  chip.title = `Node ${contact.label} · ${contact.id}${contact.online ? "" : " · stopped"}${health}${waiting ? " · in the replacement cache" : ""}`;
+  chip.append(
+    element("strong", "", contact.label),
+    contact.stale ? element("span", "chip-flag", "stale") : element("code", "", contact.short_id.slice(0, 4)),
+  );
+  if (contact.key !== null) linkToRing(chip, contact.key);
   return chip;
 }
 
-function renderInspection(inspection) {
-  elements.inspectorNodeLabel.textContent = inspection.node.label;
-  elements.inspectorNodeId.textContent = inspection.node.id;
-  elements.inspectorNodeId.title = inspection.node.id;
-  const waiting = inspection.replacement_count > 0 ? ` · ${inspection.replacement_count} waiting` : "";
-  elements.inspectorSummary.textContent = `${inspection.contact_count} contacts · ${inspection.buckets.length} buckets · k=${inspection.k}${waiting}`;
-  elements.routingTable.replaceChildren();
-  const nextSignatures = new Map();
+function bucketShare(index) {
+  return index === 0 ? "½ of the ring" : `1/${2 ** (index + 1)}`;
+}
 
-  if (inspection.buckets.length === 0) {
-    elements.routingTable.append(element("p", "routing-empty", "No contacts yet. Add a node or run a lookup."));
-  }
+function renderInspection(inspection) {
+  renderInspectorHeader();
+  elements.statContacts.textContent = String(inspection.contact_count);
+  elements.statBuckets.textContent = String(inspection.buckets.length);
+  elements.statWaiting.textContent = String(inspection.replacement_count);
+  elements.kNote.textContent = `up to k = ${inspection.k} each`;
+
+  const previous = state.knownContacts;
+  const known = new Set();
+  const signatures = new Map();
+  const rows = [];
 
   for (const bucket of inspection.buckets) {
-    const signature = JSON.stringify(bucket);
+    const signature = JSON.stringify(bucket, (key, value) => (key === "last_seen" ? undefined : value));
     const row = element("div", "bucket-row");
     row.dataset.index = String(bucket.index);
+    row.style.setProperty("--bucket", `var(--bucket-${Math.min(bucket.index, 5)})`);
     if (state.bucketSignatures.has(bucket.index) && state.bucketSignatures.get(bucket.index) !== signature) {
       row.classList.add("is-updated");
     }
-    nextSignatures.set(bucket.index, signature);
-    row.append(element("span", "bucket-index", `#${bucket.index}`));
-    const groups = element("div", "bucket-groups");
-    const contacts = element("div", "bucket-contacts");
+    signatures.set(bucket.index, signature);
 
+    const heading = element("div", "bucket-heading");
+    heading.append(element("span", "bucket-index", `#${bucket.index}`), element("span", "bucket-share", bucketShare(bucket.index)));
+
+    const slots = element("div", "bucket-slots");
     for (const contact of bucket.contacts) {
-      contacts.append(contactChip(contact));
+      known.add(contact.id);
+      slots.append(contactChip(contact, { fresh: previous !== null && !previous.has(contact.id) }));
+    }
+    for (let index = bucket.contacts.length; index < inspection.k; index += 1) {
+      slots.append(element("span", "slot-empty"));
     }
 
-    groups.append(contacts);
+    row.append(heading, slots);
 
     if (bucket.replacements.length > 0) {
-      const replacements = element("div", "bucket-replacements");
-      replacements.title = "Replacement cache";
-      for (const contact of bucket.replacements) {
-        replacements.append(contactChip(contact, true));
-      }
-      groups.append(replacements);
+      const waiting = element("div", "bucket-waiting");
+      waiting.append(element("span", "", "waiting"));
+      for (const contact of bucket.replacements) waiting.append(contactChip(contact, { waiting: true }));
+      row.append(waiting);
     }
 
-    row.append(groups);
-    elements.routingTable.append(row);
+    row.addEventListener("mouseenter", () => ring.highlight({ index: bucket.index }));
+    row.addEventListener("mouseleave", () => ring.highlight());
+    rows.push(row);
   }
 
-  state.bucketSignatures = nextSignatures;
+  if (rows.length === 0) {
+    rows.push(element("p", "routing-empty", "No contacts yet. Add a node to give it some."));
+  }
+
+  elements.routingTable.replaceChildren(...rows);
+  state.knownContacts = known;
+  state.bucketSignatures = signatures;
+  ring.setRoutes(inspection.node.id, inspection.buckets);
 }
 
 async function callNetwork(request) {
@@ -249,54 +336,93 @@ async function refreshInspection({ quiet = true } = {}) {
     if (sequence !== state.inspectionSequence || key !== state.selected) return;
     renderInspection(payload.inspection);
   } catch (error) {
-    if (!quiet && sequence === state.inspectionSequence) {
-      setStatus(error.message, true);
-    }
+    if (!quiet && sequence === state.inspectionSequence) setStatus(error.message, true);
   }
 }
 
 function scheduleInspection(event) {
-  if (state.busy || state.selected === null) return;
+  if (state.selected === null) return;
   if (event.from !== state.selected && event.to !== state.selected) return;
   window.clearTimeout(state.inspectionTimer);
-  state.inspectionTimer = window.setTimeout(() => refreshInspection(), 140);
+  state.inspectionTimer = window.setTimeout(() => refreshInspection(), 160);
+}
+
+function messageDetail(event) {
+  if (event.kind === "FIND_NODE" && event.target_id) return `→ ${shortId(event.target_id, 6)}`;
+  if (event.kind === "NODES") return `${event.contact_count} contact${event.contact_count === 1 ? "" : "s"}`;
+  return "";
+}
+
+function addToFeed(event) {
+  const item = element("li", `feed-item kind-${messageFamily(event.kind)}`);
+  item.classList.toggle("is-reply", isReply(event.kind));
+  item.classList.toggle("is-lost", !nodeByKey(event.to));
+  item.append(
+    element("span", "feed-kind", event.kind.toLowerCase()),
+    element("span", "feed-route", `${labelForKey(event.from)} → ${labelForKey(event.to)}`),
+  );
+  const detail = messageDetail(event);
+  if (detail) item.append(element("span", "feed-detail", detail));
+  elements.feed.prepend(item);
+
+  while (elements.feed.childElementCount > FEED_SIZE) {
+    elements.feed.lastElementChild.remove();
+  }
+}
+
+function playMessage(event, generation) {
+  if (generation !== state.generation) return;
+  ring.showMessage(event);
+  addToFeed(event);
+  state.messageCount += 1;
+  state.recent.push(performance.now());
+  elements.messageCount.textContent = state.messageCount.toLocaleString("en");
+  scheduleInspection(event);
 }
 
 function handleProtocolEvent(event) {
   if (event?.type !== "message") return;
-  ring.showMessage(event);
-  elements.activityKind.textContent = event.kind;
-  elements.activityKind.dataset.kind = event.kind;
-  elements.activityText.textContent = `${nodeLabel(event.from)} → ${nodeLabel(event.to)}`;
-  scheduleInspection(event);
+  const now = performance.now();
+  const backlog = state.playbackEnd - now;
+  const gap = backlog > 1_600 ? 20 : backlog > 800 ? 45 : MESSAGE_GAP_MS;
+  const at = Math.max(now + MESSAGE_DELAY_MS, state.playbackEnd + gap);
+  const generation = state.generation;
+  state.playbackEnd = at;
+  window.setTimeout(() => playMessage(event, generation), at - now);
+}
+
+function resetPlayback() {
+  state.generation += 1;
+  state.playbackEnd = 0;
+  ring.clearMessages();
 }
 
 async function selectNode(key) {
-  if (state.busy || key === state.selected) {
-    if (key === state.selected && !state.busy) await refreshInspection({ quiet: false });
+  if (key === state.selected) {
+    await refreshInspection({ quiet: false });
     return;
   }
 
   state.selected = key;
+  state.knownContacts = null;
   state.bucketSignatures = new Map();
   clearLookup();
+  ring.setRoutes(null, []);
   renderTargetOptions();
   updateInspectorVisibility();
   updateSelection();
   updateControls();
   renderInspectorPlaceholder();
-  setStatus("");
   await refreshInspection({ quiet: false });
 }
 
-async function runAction(request, pendingMessage, onSuccess) {
+async function runAction(pendingMessage, action) {
   if (state.busy || state.failed) return;
   setBusy(true);
   setStatus(pendingMessage);
 
   try {
-    const payload = await callNetwork(request);
-    await onSuccess(payload);
+    await action();
   } catch (error) {
     setStatus(error.message, true);
   } finally {
@@ -304,68 +430,75 @@ async function runAction(request, pendingMessage, onSuccess) {
   }
 }
 
-async function addNode() {
-  await runAction(["add_node"], "Joining a new node…", async (payload) => {
-    const inspectNewNode = state.selected === null;
-    if (inspectNewNode) {
-      state.selected = payload.node.key;
-      state.bucketSignatures = new Map();
-    }
-    clearLookup();
-    applySnapshot(payload.snapshot);
-    if (inspectNewNode) renderInspectorPlaceholder();
-    await refreshInspection({ quiet: false });
-    const bootstrap = payload.bootstrap ? ` through Node ${nodeLabel(payload.bootstrap)}` : "";
-    setStatus(`Node ${payload.node.label} joined${bootstrap}. Routing tables are updating live.`);
+async function joinNode() {
+  const payload = await callNetwork(["add_node"]);
+  applySnapshot(payload.snapshot);
+  const through = payload.bootstrap ? ` through Node ${labelForKey(payload.bootstrap)}` : "";
+  setStatus(`Node ${payload.node.label} joined${through}.`);
+  return payload;
+}
+
+async function buildNetwork(count) {
+  resetPlayback();
+  closeInspector();
+  ring.clear();
+  elements.feed.replaceChildren();
+  applySnapshot((await callNetwork(["reset", 0])).snapshot);
+
+  for (let index = 0; index < count; index += 1) {
+    await joinNode();
+    if (index < count - 1 && !reducedMotion) await sleep(JOIN_PAUSE_MS);
+  }
+
+  setStatus(`${count} Kadex nodes joined. Pick one to see its routing table.`);
+}
+
+function addNode() {
+  return runAction("Starting a node…", async () => {
+    await joinNode();
+    await refreshInspection();
   });
 }
 
-async function removeNode() {
+function removeNode() {
   const key = state.selected;
   if (key === null) return;
-  const label = nodeLabel(key);
+  const label = labelForKey(key);
 
-  await runAction(["remove_node", key], `Stopping Node ${label}…`, async (payload) => {
-    closeInspector();
+  return runAction(`Stopping Node ${label}…`, async () => {
+    const payload = await callNetwork(["remove_node", key]);
     applySnapshot(payload.snapshot);
-    setStatus(`Node ${label} stopped. Peers can retain its contact until a lookup fails.`);
+    setStatus(`Node ${label} stopped. Peers mark it stale once requests to it fail, and replace it when a new contact needs its slot.`);
   });
 }
 
-async function resetNetwork() {
-  if (state.busy || state.failed) return;
-  closeInspector();
-  ring.clearMessages();
-  elements.activityKind.textContent = "";
-  elements.activityText.textContent = "Waiting for messages";
-
-  await runAction(["reset", 5], "Creating five fresh nodes…", async (payload) => {
-    applySnapshot(payload.snapshot);
-    setStatus("Five real nodes joined through Kadex. Select one to inspect it.");
-  });
+function resetNetwork() {
+  return runAction("Starting a fresh network…", () => buildNetwork(INITIAL_NODES));
 }
 
 function renderLookupResult(payload) {
-  elements.lookupResult.replaceChildren();
-  elements.lookupResult.hidden = false;
   const count = payload.contacts.length;
-  elements.lookupResult.append(element("strong", "", `${count} closest contact${count === 1 ? "" : "s"}`));
+  elements.lookupResult.hidden = false;
+  elements.lookupResult.replaceChildren(
+    element("p", "lookup-summary", count === 0 ? "No peers answered." : `${count} closest to ${shortId(payload.target_id)}`),
+  );
 
-  if (count === 0) {
-    elements.lookupResult.append(element("div", "", "No peers answered. Try another source or add a node."));
-    return;
-  }
-
-  const contacts = element("div", "result-contacts");
+  const list = element("ol", "lookup-list");
   for (const contact of payload.contacts) {
-    const chip = element("span", "", `${contact.label} · ${contact.short_id}`);
-    chip.title = `${contact.id} · ${contact.prefix} shared prefix bits${contact.online ? "" : " · offline"}`;
-    contacts.append(chip);
+    const item = element("li");
+    item.append(
+      element("strong", "", contact.label),
+      element("code", "", contact.short_id),
+      element("span", "lookup-prefix", `${contact.prefix} shared bit${contact.prefix === 1 ? "" : "s"}`),
+    );
+    item.title = `${contact.id}\nXOR distance ${contact.distance}`;
+    if (contact.key !== null) linkToRing(item, contact.key);
+    list.append(item);
   }
-  elements.lookupResult.append(contacts);
+  elements.lookupResult.append(list);
 }
 
-async function lookup(event) {
+function lookup(event) {
   event.preventDefault();
   const source = state.selected;
   if (source === null) return;
@@ -373,22 +506,44 @@ async function lookup(event) {
   const targetNode = choice === "random" ? null : nodeByKey(Number(choice));
   const target = targetNode ? targetNode.key : randomId();
 
-  await runAction(["lookup", source, target], "Running an iterative FIND_NODE lookup…", async (payload) => {
-    state.target = targetNode?.key ?? null;
+  return runAction("Running an iterative FIND_NODE lookup…", async () => {
+    const payload = await callNetwork(["lookup", source, target]);
     state.targetId = payload.target_id;
-    state.results = payload.contacts;
-    ring.setResults(payload.contacts);
+    state.results = payload.contacts.map((contact) => contact.key).filter(Number.isInteger);
     applySnapshot(payload.snapshot);
     renderLookupResult(payload);
-    updateSelection();
     await refreshInspection();
-    setStatus(`Lookup complete from Node ${nodeLabel(source)} · target ${shortId(payload.target_id)}.`);
+    setStatus(`Lookup complete: Node ${labelForKey(source)} found ${payload.contacts.length} nodes closest to ${shortId(payload.target_id)}.`);
   });
 }
 
-function clearLookupHighlight() {
-  clearLookup();
-  updateSelection();
+async function ambientTick() {
+  if (!state.ambient || !state.ready || state.failed || state.busy || state.ambientInFlight) return;
+  if (document.visibilityState !== "visible" || state.playbackEnd - performance.now() > 600) return;
+  const nodes = state.snapshot.nodes;
+  if (nodes.length < 2) return;
+
+  state.ambientInFlight = true;
+  try {
+    const source = nodes[Math.floor(Math.random() * nodes.length)];
+    await callNetwork(["lookup", source.key, randomId()]);
+  } catch {
+    // Background traffic is best effort: a node may stop mid-lookup.
+  } finally {
+    state.ambientInFlight = false;
+  }
+}
+
+function toggleAmbient() {
+  state.ambient = !state.ambient;
+  updateControls();
+  if (state.ambient) ambientTick();
+}
+
+function updateRate() {
+  const now = performance.now();
+  state.recent = state.recent.filter((time) => now - time < 4_000);
+  elements.messageRate.textContent = (state.recent.length / 4).toFixed(1);
 }
 
 async function boot() {
@@ -400,15 +555,15 @@ async function boot() {
     }
 
     state.popcorn = await Popcorn.init({ onEvent: handleProtocolEvent });
-    const payload = await callNetwork(["reset", 5]);
-    applySnapshot(payload.snapshot);
-    state.ready = true;
     elements.bootMessage.hidden = true;
-    setStatus("Five real nodes joined through Kadex. Select one to inspect it.");
+    setVmStatus("busy", "Joining nodes");
+    await buildNetwork(INITIAL_NODES);
+    state.ready = true;
   } catch (error) {
     state.failed = true;
     setVmStatus("error", "VM unavailable");
     setStatus(error.message, true);
+    elements.bootMessage.hidden = false;
     elements.bootMessage.querySelector("strong").textContent = "Couldn’t start the VM";
     elements.bootMessage.querySelector("span:last-child").textContent = error.message;
     elements.bootMessage.querySelector(".loader").hidden = true;
@@ -420,19 +575,22 @@ async function boot() {
 elements.addNode.addEventListener("click", addNode);
 elements.removeNode.addEventListener("click", removeNode);
 elements.reset.addEventListener("click", resetNetwork);
+elements.ambient.addEventListener("click", toggleAmbient);
+elements.closeInspector.addEventListener("click", closeInspector);
 elements.lookupForm.addEventListener("submit", lookup);
-elements.lookupTarget.addEventListener("change", clearLookupHighlight);
-
-window.setInterval(() => {
-  if (!state.busy && state.selected !== null && document.visibilityState === "visible") {
-    refreshInspection();
-  }
-}, 2_000);
-
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && !state.busy && state.selected !== null) {
-    refreshInspection();
-  }
+elements.lookupTarget.addEventListener("change", () => {
+  clearLookup();
+  updateSelection();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.selected !== null) closeInspector();
 });
 
+window.setInterval(ambientTick, AMBIENT_INTERVAL_MS);
+window.setInterval(updateRate, 500);
+window.setInterval(() => {
+  if (state.selected !== null && document.visibilityState === "visible") refreshInspection();
+}, 2_000);
+
+updateControls();
 boot();

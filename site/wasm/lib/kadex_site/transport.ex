@@ -57,11 +57,9 @@ defmodule KadexSite.Transport do
     if JS.available?(), do: JS.send(event)
   end
 
-  defp message_kind({:ping, _, _}), do: "PING"
-  defp message_kind({:pong, _, _}), do: "PONG"
-  defp message_kind({:find_node, _, _, _}), do: "FIND_NODE"
-  defp message_kind({:nodes, _, _, _}), do: "NODES"
-  defp message_kind(_message), do: "UNKNOWN"
+  defp message_kind(message) do
+    message |> elem(0) |> Atom.to_string() |> String.upcase()
+  end
 
   defp message_details({kind, request_id, sender_id}) when kind in [:ping, :pong] do
     %{request_id: hex(request_id), sender_id: hex(sender_id)}

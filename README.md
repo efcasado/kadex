@@ -1,6 +1,7 @@
 # Kadex
 
 [![CI](https://github.com/efcasado/kadex/actions/workflows/ci.yml/badge.svg)](https://github.com/efcasado/kadex/actions/workflows/ci.yml)
+[![See it live!](https://img.shields.io/badge/See%20it%20live%21-F38020?logo=cloudflare&logoColor=white)](https://kadex-playground.your-subdomain.workers.dev)
 
 <img src="assets/logo/kadex-icon.svg" alt="Kadex logo" width="96">
 
@@ -105,6 +106,14 @@ ignored.
   life and explains where Kadex departs from the Kademlia paper.
 - [Telemetry](guides/telemetry.md) shows how to time a lookup and lists all six
   events.
+
+## Interactive playground
+
+The `site/` directory holds a live playground that runs real Kadex nodes in
+the browser on Popcorn VM. Add and stop nodes, run lookups, and watch
+messages travel the identifier ring while each node's routing table updates.
+See [the playground guide](site/README.md) for local development and
+deployment.
 
 ## Development
 

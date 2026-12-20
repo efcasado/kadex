@@ -32,11 +32,18 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#node-count")).toHaveText("5");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
+  await expect(page.locator("#feed .feed-item").first()).toBeVisible();
+  await expect(page.locator("#ambient")).toHaveAttribute("aria-checked", "true");
+  await page.locator("#ambient").click();
+  await expect(page.locator("#ambient")).toHaveAttribute("aria-checked", "false");
+  await page.locator("#ambient").click();
 
   await page.locator('.node[data-key="1"]').click();
   await expect(page.locator("#inspector-content")).toBeVisible();
   await expect(page.locator("#inspector-node-label")).toHaveText("A");
   await expect(page.locator("#routing-table .bucket-row").first()).toBeVisible();
+  await expect(page.locator(".band.is-filled").first()).toBeVisible();
+  await expect(page.locator(".route").first()).toBeVisible();
 
   await page.locator("#add-node").click();
   await expect(page.locator("#node-count")).toHaveText("6");
@@ -50,7 +57,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
 
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(1_200);
-    await page.screenshot({ path: "docs/playground.png", fullPage: true });
+    await page.screenshot({ path: "docs/playground.png" });
   }
 
   await page.locator("#remove-node").click();
