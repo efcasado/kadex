@@ -40,6 +40,22 @@ defmodule Kadex.TelemetryTest do
     start_supervised!({Kadex, opts}, id: id)
   end
 
+  test "disabling telemetry silences only that node and leaves timeouts and routing intact",
+       %{first: id, second: peer_id} do
+    first = start_node(id, telemetry: false, stale_after: 1)
+    second = start_node(peer_id)
+    contact = Kadex.contact(second)
+
+    assert :ok = Kadex.join(first, contact.endpoint)
+    assert_received {[:kadex, :message, :received], _, %{node_id: ^peer_id, type: :ping}}
+    assert {:ok, %{id: ^id}} = Kadex.ping(second, first)
+    assert [^contact] = Kadex.find_node(first, id)
+    stop_supervised!(peer_id)
+    assert Kadex.find_node(first, id) == []
+    assert RoutingTable.stale?(Kadex.routing_table(first), contact)
+    refute_received {[:kadex | _], _, %{node_id: ^id}}
+  end
+
   test "a slow sent handler cannot extend a ping's timeout", ids do
     first = start_node(ids.first, request_timeout: 25)
     peer = self()
@@ -192,6 +208,24 @@ defmodule Kadex.TelemetryTest do
       assert_receive {[:kadex, :routing_table, :changed], _, %{node_id: ^id} = metadata}, 1_000
       assert %{change: ^change, contact: ^contact} = metadata
     end
+  end
+
+  test "hearing from known contacts updates last-seen order without membership events",
+       %{first: id} = ids do
+    first = start_node(id, k: 2)
+    older = Kadex.contact(start_node(ids.second))
+    newer = Kadex.contact(start_node(ids.third))
+
+    for contact <- [older, newer] do
+      assert {:ok, ^contact} = Kadex.ping(first, contact.endpoint)
+
+      assert_receive {[:kadex, :routing_table, :changed], _,
+                      %{node_id: ^id, change: :added, contact: ^contact}}
+    end
+
+    assert {:ok, ^older} = Kadex.ping(first, older.endpoint)
+    assert [{0, [^newer, ^older], []}] = RoutingTable.buckets(Kadex.routing_table(first))
+    refute_received {[:kadex, :routing_table, :changed], _, %{node_id: ^id}}
   end
 
   test "a full replacement cache drops the oldest waiting contact", %{first: id} = ids do

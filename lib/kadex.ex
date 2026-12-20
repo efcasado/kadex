@@ -51,6 +51,9 @@ defmodule Kadex do
     * `:transport` - the `Kadex.Transport` module. Required.
     * `:transport_opts` - options passed to the transport's `open/1`.
       Defaults to `[]`.
+    * `:telemetry` - whether this node emits the events described in
+      `Kadex.Telemetry`. Defaults to `true`. Set it to `false` to skip
+      event preparation and dispatch.
     * `:id` - the node's identifier. Defaults to a random one, drawn again
       when the node restarts.
     * `:k` - the bucket size, also the number of contacts in lookups and

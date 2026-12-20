@@ -36,6 +36,7 @@ defmodule Kadex.Node do
     :refresh_timer,
     :transport,
     :transport_state,
+    :telemetry,
     :endpoint,
     :table,
     :store,
@@ -59,6 +60,7 @@ defmodule Kadex.Node do
         :id,
         :name,
         transport_opts: [],
+        telemetry: true,
         k: @default_k,
         alpha: @default_alpha,
         request_timeout: @default_request_timeout,
@@ -85,6 +87,10 @@ defmodule Kadex.Node do
 
     unless Keyword.keyword?(opts[:transport_opts]) do
       raise ArgumentError, "expected :transport_opts to be a keyword list"
+    end
+
+    unless is_boolean(opts[:telemetry]) do
+      raise ArgumentError, "expected :telemetry to be a boolean"
     end
 
     unless is_nil(opts[:id]) or ID.valid?(opts[:id]) do
@@ -326,6 +332,7 @@ defmodule Kadex.Node do
          refresh_interval: Keyword.fetch!(opts, :refresh_interval),
          transport: transport,
          transport_state: transport_state,
+         telemetry: Keyword.fetch!(opts, :telemetry),
          endpoint: endpoint,
          table: table,
          store: store,
@@ -460,7 +467,8 @@ defmodule Kadex.Node do
 
   @impl true
   def handle_info({:request_timeout, request_id}, state) do
-    with %{^request_id => %{timed_out?: false} = request} <- state.requests do
+    with true <- state.telemetry,
+         %{^request_id => %{timed_out?: false} = request} <- state.requests do
       emit(
         state,
         [:request, :timeout],
@@ -539,7 +547,11 @@ defmodule Kadex.Node do
     case state.transport.handle_message(info, state.transport_state) do
       {:ok, endpoint, message, transport_state} ->
         state = %{state | transport_state: transport_state}
-        emit(state, [:message, :received], %{}, message_metadata(endpoint, message))
+
+        if state.telemetry do
+          emit(state, [:message, :received], %{}, message_metadata(endpoint, message))
+        end
+
         {:noreply, handle_peer_message(state, endpoint, message)}
 
       {:ignore, transport_state} ->
@@ -891,7 +903,7 @@ defmodule Kadex.Node do
           deadline_timer: Process.send_after(self(), {:lookup_deadline, ref}, timeout),
           request_ids: [],
           queries: 0,
-          started_at: System.monotonic_time()
+          started_at: if(state.telemetry, do: System.monotonic_time())
         },
         extra
       )
@@ -901,12 +913,14 @@ defmodule Kadex.Node do
         do: state,
         else: put_in(state.last_lookup[ID.bucket_index(state.id, target)], now())
 
-    emit(
-      state,
-      [:lookup, :start],
-      %{system_time: System.system_time()},
-      lookup_metadata(ref, entry)
-    )
+    if state.telemetry do
+      emit(
+        state,
+        [:lookup, :start],
+        %{system_time: System.system_time()},
+        lookup_metadata(ref, entry)
+      )
+    end
 
     state |> put_lookup(ref, entry) |> send_queries(ref)
   end
@@ -1091,12 +1105,14 @@ defmodule Kadex.Node do
     {entry, lookups} = Map.pop!(state.lookups, ref)
     Process.cancel_timer(entry.deadline_timer)
 
-    emit(
-      state,
-      [:lookup, :stop],
-      %{duration: System.monotonic_time() - entry.started_at, queries: entry.queries},
-      Map.put(lookup_metadata(ref, entry), :result, result)
-    )
+    if state.telemetry do
+      emit(
+        state,
+        [:lookup, :stop],
+        %{duration: System.monotonic_time() - entry.started_at, queries: entry.queries},
+        Map.put(lookup_metadata(ref, entry), :result, result)
+      )
+    end
 
     with {:caller, _from, monitor} <- entry.owner,
          do: Process.demonitor(monitor, [:flush])
@@ -1146,13 +1162,14 @@ defmodule Kadex.Node do
   defp track(state, request_id, message, request) do
     timer = Process.send_after(self(), {:request_timeout, request_id}, state.request_timeout)
 
+    request = Map.merge(request, %{timer: timer, timed_out?: false})
+
     request =
-      Map.merge(request, %{
-        timer: timer,
-        timed_out?: false,
-        type: elem(message, 0),
-        sent_at: System.monotonic_time()
-      })
+      if state.telemetry do
+        Map.merge(request, %{type: elem(message, 0), sent_at: System.monotonic_time()})
+      else
+        request
+      end
 
     %{state | requests: Map.put(state.requests, request_id, request)}
   end
@@ -1169,8 +1186,10 @@ defmodule Kadex.Node do
   end
 
   defp emit_sent(state, endpoint, message, result) do
-    metadata = Map.put(message_metadata(endpoint, message), :result, result)
-    emit(state, [:message, :sent], %{}, metadata)
+    if state.telemetry do
+      metadata = Map.put(message_metadata(endpoint, message), :result, result)
+      emit(state, [:message, :sent], %{}, metadata)
+    end
   end
 
   defp message_metadata(endpoint, message)
@@ -1220,27 +1239,34 @@ defmodule Kadex.Node do
     if state.transport.valid_endpoint?(endpoint) do
       contact = %Contact{id: id, transport: state.transport, endpoint: endpoint}
       bucket = RoutingTable.bucket(state.table, id)
-      known = bucket ++ RoutingTable.replacements(state.table, id)
 
-      state = register_claim(state, contact)
-      state = put_table(state, contact, RoutingTable.upsert(state.table, contact))
-      deleted = bucket -- RoutingTable.bucket(state.table, id)
-
-      state =
-        if contact in RoutingTable.replacements(state.table, id) and
-             not Enum.any?(known, &(&1.id == id)),
-           do: check_liveness(state, hd(RoutingTable.bucket(state.table, id))),
-           else: state
-
-      Enum.reduce(deleted, state, &settle(&2, &1))
+      # Hearing from the same endpoint again only updates last-seen order.
+      if contact in bucket or contact in RoutingTable.replacements(state.table, id) do
+        %{state | table: RoutingTable.upsert(state.table, contact)}
+      else
+        learn_contact(state, contact, bucket)
+      end
     else
       state
     end
   end
 
+  defp learn_contact(state, contact, bucket) do
+    state = register_claim(state, contact, bucket)
+    state = put_table(state, contact, RoutingTable.upsert(state.table, contact))
+    deleted = bucket -- RoutingTable.bucket(state.table, contact.id)
+
+    state =
+      if contact in RoutingTable.replacements(state.table, contact.id),
+        do: check_liveness(state, hd(bucket)),
+        else: state
+
+    Enum.reduce(deleted, state, &settle(&2, &1))
+  end
+
   # The first claimant waits on the old contact's probe.
-  defp register_claim(state, claimant) do
-    held = Enum.find(RoutingTable.bucket(state.table, claimant.id), &(&1.id == claimant.id))
+  defp register_claim(state, claimant, bucket) do
+    held = Enum.find(bucket, &(&1.id == claimant.id))
 
     if held not in [nil, claimant] and RoutingTable.stale?(state.table, held) do
       state = probe(state, held)
@@ -1377,7 +1403,13 @@ defmodule Kadex.Node do
   # A reply to one of the node's requests resets the contact's failures and
   # ends its probe.
   defp replied(state, contact) do
-    state = put_table(state, contact, RoutingTable.record_reply(state.table, contact, now()))
+    old = state.table
+    state = %{state | table: RoutingTable.record_reply(old, contact, now())}
+
+    if state.telemetry and RoutingTable.failures(old, contact) > 0 do
+      emit_change(state, contact, :recovered)
+    end
+
     {_probe, state} = end_probe(state, contact)
     state
   end
@@ -1415,8 +1447,9 @@ defmodule Kadex.Node do
     end
   end
 
-  # A write can change membership in one bucket and its cache. Only the
-  # contact that answered or failed can change health while keeping its slot.
+  defp put_table(%{telemetry: false} = state, _contact, table), do: %{state | table: table}
+
+  # A new contact, deletion or failure can affect just one bucket and its cache.
   defp put_table(state, %Contact{id: id} = contact, table) do
     old = state.table
     state = %{state | table: table}
@@ -1471,9 +1504,6 @@ defmodule Kadex.Node do
 
       now > before ->
         :failed
-
-      now < before ->
-        :recovered
 
       true ->
         nil

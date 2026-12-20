@@ -2,6 +2,11 @@ defmodule Kadex.Telemetry do
   @moduledoc """
   The [`:telemetry`](https://hexdocs.pm/telemetry) events a node emits.
 
+  Nodes emit events by default so handlers can attach at any time. Even
+  without handlers, the node prepares the events and checks for subscribers.
+  Pass `telemetry: false` to `Kadex.start_link/1` to skip that work for one
+  node. This leaves request timers and `Kadex.routing_table/1` intact.
+
   The node emits each event in its own process after the change it
   describes. Its measurements always include
   `:monotonic_time` and its metadata always includes `:node_id`, the
@@ -50,8 +55,9 @@ defmodule Kadex.Telemetry do
         * `:removed` - it left its bucket.
         * `:dropped` - it left the replacement cache.
         * `:failed` - a failed request to it was counted.
-        * `:stale` - it reached `:stale_after` failures. It keeps its slot
-          until a newcomer needs it.
+        * `:stale` - it reached `:stale_after` failures and kept its slot.
+          If a replacement was already waiting, the node reports `:removed`
+          and `:promoted` instead.
         * `:recovered` - a contact with failures answered again.
 
   A node reports a removal or drop before the contact that takes its place.
@@ -76,7 +82,8 @@ defmodule Kadex.Telemetry do
   `Kadex.join/3`, `:refresh` for an idle bucket refresh and `:caller` for
   direct calls. A local read that needs no lookup emits neither event.
 
-  The node replies before emitting the stop event. Its `:result` is the
-  reply, or `{:error, :cancelled}` if the caller exited first.
+  A refresh reports the contacts it found as `:result`. For a caller the
+  node replies before emitting the stop event. Its `:result` is the reply,
+  or `{:error, :cancelled}` if the node observed the caller exit first.
   """
 end

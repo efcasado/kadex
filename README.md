@@ -102,8 +102,9 @@ ignored.
 ### Observing a node
 
 Kadex emits `:telemetry` events for messages, request timeouts, routing
-table changes and lookups. `Kadex.Telemetry`
-lists the measurements and metadata for each event.
+table changes and lookups. `Kadex.Telemetry` lists the measurements and
+metadata for each event. To skip event preparation and dispatch for a
+node, start it with `telemetry: false`.
 
 To see which contacts a node knows and which are waiting for a slot, read
 its routing table from outside the telemetry handler.
