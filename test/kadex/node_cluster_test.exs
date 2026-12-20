@@ -10,13 +10,11 @@ defmodule Kadex.NodeClusterTest do
   alias Kadex.{ID, LossyTransport, Node, RoutingTable}
   alias Kadex.Transport.LocalProcess
 
-  # Real nodes join one at a time, each through a random earlier node, as in
-  # SimulatedNetwork.join/3. SimulatedNetworkTest measured that lookups on
-  # such networks are exact once every node has refreshed its buckets, so
-  # that is what these tests assert. Small buckets make lookups take several
-  # hops.
+  # Kademlia promises no exact routing tables, but with no loss and nodes
+  # joining one at a time, one refresh round leaves buckets nearly full and
+  # lookups exact. Small buckets make lookups take several hops.
 
-  property "lookups find the k closest nodes once nodes have joined and refreshed" do
+  property "joining and one refresh nearly fill buckets and make lookups exact" do
     check all k <- integer(2..8),
               ids <- cluster_ids(),
               seed <- integer(),
@@ -26,6 +24,8 @@ defmodule Kadex.NodeClusterTest do
       with_cluster(ids, [k: k], fn nodes ->
         assert nodes |> join(ids, seed) |> Enum.uniq() == [:ok]
         refresh(nodes, ids)
+
+        assert full_bucket_share(nodes, ids, k) >= 0.97
 
         for {requester, target} <- lookups do
           expected = ids |> List.delete(requester) |> Enum.sort_by(&ID.distance(&1, target))
@@ -167,8 +167,7 @@ defmodule Kadex.NodeClusterTest do
     end
   end
 
-  # Each node joins through an earlier node that the seed picks, as in
-  # SimulatedNetwork.join/3.
+  # Nodes join one at a time, each through an earlier node the seed picks.
   defp join(nodes, [_first | rest] = ids, seed) do
     rest
     |> Enum.with_index(1)
@@ -178,16 +177,30 @@ defmodule Kadex.NodeClusterTest do
     end)
   end
 
-  # One round of the paper's bucket refresh, as in SimulatedNetwork.refresh/2:
-  # node by node, in identifier order, each looks up a random identifier in
-  # every bucket up to that of the closest neighbor in its table. A node whose
-  # join failed knows no one and refreshes nothing.
+  # One round of the paper's bucket refresh: node by node, in identifier
+  # order, each looks up a random identifier in every bucket up to that of
+  # the closest neighbor in its table. A node whose join failed knows no one
+  # and refreshes nothing.
   defp refresh(nodes, ids) do
     for id <- Enum.sort(ids),
         neighbor <- :sys.get_state(nodes[id]).table |> RoutingTable.closest_to(id, 1),
         index <- 0..ID.bucket_index(id, neighbor.id) do
       Node.find_node(nodes[id], ID.random_in_bucket(id, index))
     end
+  end
+
+  # A bucket is full when it holds `k` contacts, or every node in its range
+  # when there are fewer.
+  defp full_bucket_share(nodes, ids, k) do
+    full? =
+      for id <- ids,
+          table = :sys.get_state(nodes[id]).table,
+          {index, count} <-
+            ids |> List.delete(id) |> Enum.frequencies_by(&ID.bucket_index(id, &1)) do
+        length(Map.get(table.buckets, index, [])) == min(count, k)
+      end
+
+    Enum.count(full?, & &1) / length(full?)
   end
 
   defp contact_ids(contacts), do: Enum.map(contacts, & &1.id)
