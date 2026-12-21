@@ -15,8 +15,6 @@ const elements = {
   nodeCount: byId("node-count"),
   messageCount: byId("message-count"),
   messageRate: byId("message-rate"),
-  vmStatus: byId("vm-status"),
-  vmStatusText: byId("vm-status-text"),
   bootMessage: byId("boot-message"),
   log: byId("log"),
   announcement: byId("announcement"),
@@ -62,16 +60,8 @@ function nodeByKey(key) {
   return state.snapshot.nodes.find((node) => node.key === key);
 }
 
-function setVmStatus(status, text) {
-  elements.vmStatus.dataset.state = status;
-  elements.vmStatusText.textContent = text;
-}
-
 function setBusy(busy) {
   state.busy = busy;
-  if (state.ready && !state.failed) {
-    setVmStatus(busy ? "busy" : "ready", busy ? "Working" : "Live");
-  }
   updateControls();
 }
 
@@ -387,6 +377,7 @@ function handleNodeEvent({ change, node }) {
 
 function handleProtocolEvent(event) {
   if (event?.type === "operation") {
+    elements.announcement.textContent = `${event.action.toUpperCase()} via Node ${labelForKey(event.key)} in progress`;
     store.start(event);
     ring.showOperation(event.key);
     closeInspector();
@@ -519,12 +510,10 @@ async function boot() {
 
     state.popcorn = await Popcorn.init({ onEvent: handleProtocolEvent });
     elements.bootMessage.hidden = true;
-    setVmStatus("busy", "Joining nodes");
     await buildNetwork(INITIAL_NODES);
     state.ready = true;
   } catch (error) {
     state.failed = true;
-    setVmStatus("error", "VM unavailable");
     elements.bootMessage.hidden = false;
     elements.bootMessage.querySelector("strong").textContent = "Couldn’t start the VM";
     elements.bootMessage.querySelector("span:last-child").textContent = error.message;

@@ -28,7 +28,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   expect(response.headers()["cross-origin-embedder-policy"]).toBe("require-corp");
   expect(response.headers()["content-security-policy"]).toContain("unsafe-eval");
   expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
-  await expect(page.locator("#vm-status")).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
+  await expect(page.locator("#run")).toBeEnabled({ timeout: 120_000 });
   await expect(page.locator("#node-count")).toHaveText("5");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
@@ -103,6 +103,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   }
   await run("get");
   await expect(result).toContainText("language = Elixir");
+  await expect(page.locator("#announcement")).toContainText("language = Elixir");
   await expect(page.locator(".node.has-copy")).toHaveCount(4);
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(600);
