@@ -3,8 +3,8 @@
 ![Live Kadex playground](docs/playground.png)
 
 Real `Kadex` nodes run in the browser on Popcorn's OTP/WebAssembly VM.
-The [mobile view](docs/playground-mobile.png) shows a short event stream.
-Tap **Show all** to see the last 25 events.
+The [mobile view](docs/playground-mobile.png) keeps the ring and recent
+events together, just like the desktop view.
 
 ## Try it
 
@@ -38,9 +38,10 @@ stay in the browser. Reloading clears the network.
   give it priority. The stored identifiers and routing decisions stay the same.
 - **Live traffic.** Every few seconds a random node looks up a random
   identifier, so tables keep changing and a stopped node's contacts turn stale.
-- **Events.** New events appear at the top. Hover over a message to highlight
-  both nodes and pair a request with its reply. A timeout marks the original
-  request while it is visible.
+- **Events.** The six most recent events appear below the ring, newest first.
+  Hover over a message to highlight its nodes and pair it with its reply.
+  A timeout brings the request back to the top or adds a notice if the
+  original request has already left the feed.
 
 ## How it works
 

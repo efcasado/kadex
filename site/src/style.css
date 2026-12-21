@@ -78,7 +78,7 @@ code {
 }
 
 .site-shell {
-  width: min(1380px, calc(100% - 48px));
+  width: min(1200px, calc(100% - 48px));
   margin: 0 auto;
 }
 
@@ -138,18 +138,20 @@ code {
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(244px, 1fr) minmax(0, 2.6fr) minmax(344px, 1.28fr);
-  gap: 24px;
-  margin-top: 32px;
-  min-height: 0;
-  height: clamp(590px, 100vh - 248px, 800px);
+  grid-template-columns: minmax(0, 1fr) clamp(328px, 30vw, 380px);
+  grid-template-areas:
+    "ring side"
+    "events side";
+  gap: 24px 32px;
+  margin: 24px auto 0;
 }
 
 .stage {
-  position: relative;
+  grid-area: ring;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
+  height: clamp(480px, 63vh, 720px);
 }
 
 .stage-bar {
@@ -834,6 +836,8 @@ code {
 /* Panels */
 
 .side {
+  grid-area: side;
+  max-height: 76vh;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -851,11 +855,10 @@ code {
 /* Events */
 
 .log-panel {
-  display: flex;
-  flex-direction: column;
+  grid-area: events;
+  width: min(100%, 480px);
   min-width: 0;
-  min-height: 0;
-  padding-top: 3px;
+  justify-self: center;
 }
 
 .section-head h2 {
@@ -865,33 +868,25 @@ code {
 
 .log {
   display: grid;
-  grid-auto-rows: clamp(22px, 100vh / 34, 30px);
-  min-height: 0;
+  grid-auto-rows: 24px;
+  min-height: calc(6 * 24px);
   margin: 0;
   padding: 0;
   overflow: hidden;
   list-style: none;
   font: 11px var(--mono);
-  mask-image: linear-gradient(black 68%, transparent);
-}
-
-#toggle-log {
-  display: none;
+  mask-image: linear-gradient(black 55%, rgb(0 0 0 / 20%) 100%);
 }
 
 .log-row {
   display: grid;
-  grid-template-columns: 64px minmax(74px, 1fr) 40px 49px;
+  grid-template-columns: 76px 1fr 0.8fr 1.45fr 52px;
   align-items: center;
   gap: 4px;
   min-width: 0;
   border-left: 2px solid transparent;
   white-space: nowrap;
   animation: log-in 300ms var(--ease-out);
-}
-
-.log-detail {
-  display: none;
 }
 
 .log-row:hover,
@@ -942,12 +937,13 @@ code {
   text-align: right;
 }
 
-.log-row.is-lost .log-route {
+.log-row.is-lost .log-route,
+.log-row.is-lost .log-text {
   color: var(--danger);
 }
 
 .log-system {
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: 76px minmax(0, 1fr);
   color: var(--muted);
 }
 
@@ -1430,12 +1426,17 @@ code {
 @media (max-width: 1100px) {
   .stage-bar { flex-wrap: wrap; gap: 14px; }
   .store-form { order: 1; flex-basis: 100%; max-width: none; }
-  .workspace { grid-template-columns: 244px minmax(0, 1fr); height: auto; }
-  .stage-canvas { aspect-ratio: 1; }
-  .log-panel { max-height: 60vw; }
-  .side { grid-column: 1 / -1; }
-  .keys-panel { max-height: 320px; }
+  .workspace { column-gap: 22px; }
+  .stage { height: min(60vw, 610px); }
   .tagline { display: none; }
+}
+
+@media (max-width: 900px) {
+  .workspace { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+  .stage { height: auto; width: min(100%, 620px); }
+  .stage-canvas { aspect-ratio: 1; }
+  .side { width: min(100%, 560px); max-height: none; }
+  .keys-panel { max-height: 320px; }
 }
 
 @media (max-width: 720px) {
@@ -1451,16 +1452,11 @@ code {
   .field input { height: 21px; font-size: 16px; }
   #run { width: 62px; padding: 0 8px; }
   #choose-action { width: 38px; }
-  .workspace { display: flex; flex-direction: column; margin-top: 16px; gap: 16px; }
-  .log-panel { padding: 0; max-height: none; }
-  .log-panel .section-head { margin: 0 0 3px; }
-  .log-panel .section-note { display: none; }
-  .log { height: 84px; }
-  .log.expanded { height: auto; mask-image: none; }
+  .workspace { margin-top: 16px; gap: 16px; }
+  .log-panel .section-head { margin: 0 0 5px; }
+  .log { grid-auto-rows: 22px; min-height: calc(6 * 22px); }
   .log-row { grid-template-columns: 64px 80px 42px minmax(0, 1fr) 50px; }
-  .log-detail { display: block; }
   .log-system { grid-template-columns: 64px minmax(0, 1fr); }
-  #toggle-log { display: block; font-size: 12px; color: var(--accent-bright); padding: 5px 0 5px 12px; background: none; border: 0; }
   .stage-canvas { padding: 0; }
   .legend { gap: 14px; }
   .panel { padding: 16px; }

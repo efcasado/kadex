@@ -33,7 +33,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
   await expect(page.locator("#log .log-row.kind-lookup").first()).toBeVisible();
-  await expect(page.locator("#log .log-row")).toHaveCount(25);
+  await expect(page.locator("#log .log-row")).toHaveCount(6);
 
   await page.locator('.node[data-key="1"]').click();
   await expect(page.locator("#inspector-content")).toBeVisible();
@@ -91,11 +91,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   if (process.env.CAPTURE === "1") {
     await page.screenshot({ path: "docs/playground-mobile.png", fullPage: true });
   }
-  await expect(page.locator("#toggle-log")).toBeVisible();
-  await page.locator("#toggle-log").click();
-  await expect(page.locator("#toggle-log")).toHaveAttribute("aria-expanded", "true");
-  expect(await page.locator("#log").evaluate((log) => log.scrollHeight <= log.clientHeight)).toBe(true);
-  await page.locator("#toggle-log").click();
+  await expect(page.getByRole("button", { name: "Show all" })).toHaveCount(0);
   await page.getByRole("button", { name: "Show key city" }).click();
   await expect(page.locator("#run")).toHaveText("Get");
   await expect(page.locator("#store-key")).toHaveValue("city");
@@ -105,6 +101,10 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   for (const width of [320, 390, 768, 1024, 1152, 1280, 1440]) {
     await page.setViewportSize({ width, height: width < 720 ? 844 : 1000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const ring = await page.locator(".stage").boundingBox();
+    const events = await page.locator(".log-panel").boundingBox();
+    expect(events.y).toBeGreaterThanOrEqual(ring.y + ring.height);
+    expect(Math.abs(events.x + events.width / 2 - ring.x - ring.width / 2)).toBeLessThan(1);
     const heights = await page.locator(".stage-bar .button").evaluateAll((buttons) =>
       buttons.map((button) => button.offsetHeight),
     );
@@ -134,7 +134,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(status).toContainText("not found");
   const timeout = page.locator("#log .is-lost").first();
   await expect(timeout).toHaveAttribute("title", /timed out after \d+ ms/);
-  await expect(page.locator("#log .log-row")).toHaveCount(25);
+  await expect(page.locator("#log .log-row")).toHaveCount(6);
   await page.locator("#reset").click();
   await expect(page.locator("#keys-empty")).toBeVisible();
   await expect(page.locator(".key-marker")).toHaveCount(0);

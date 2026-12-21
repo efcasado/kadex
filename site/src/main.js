@@ -5,7 +5,7 @@ import { createRing, labelForKey, messageFamily, isReply, randomId, shortId } fr
 const INITIAL_NODES = 5;
 const JOIN_STAGGER_MS = 450;
 const TRAFFIC_INTERVAL_MS = 2_600;
-const LOG_SIZE = 25;
+const LOG_SIZE = 6;
 
 const byId = (id) => document.getElementById(id);
 const elements = {
@@ -299,8 +299,9 @@ function appendLog(row) {
   }
 }
 
-function logSystem(text) {
+function logSystem(text, extra) {
   const row = element("li", "log-row log-system");
+  if (extra) row.classList.add(extra);
   row.title = text;
   row.append(element("time", "log-time", stamp()), element("span", "log-text", text));
   appendLog(row);
@@ -345,10 +346,15 @@ function handleMessage(event) {
 
 function handleTimeout(event) {
   const row = elements.log.querySelector(`[data-request="${event.request_id}"]:not(.is-reply)`);
-  if (!row) return;
+  if (!row) {
+    logSystem(`Node ${labelForKey(event.key)} timed out after ${event.duration} ms`, "is-lost");
+    return;
+  }
+  row.querySelector("time").textContent = stamp();
   row.classList.add("is-lost");
   row.querySelector(".log-latency").textContent = "timeout";
   row.title += ` · timed out after ${event.duration} ms`;
+  appendLog(row);
 }
 
 function handleLookup(event) {
@@ -526,11 +532,6 @@ async function boot() {
 elements.addNode.addEventListener("click", addNode);
 elements.removeNode.addEventListener("click", removeNode);
 elements.reset.addEventListener("click", resetNetwork);
-byId("toggle-log").addEventListener("click", (event) => {
-  const expanded = elements.log.classList.toggle("expanded");
-  event.target.setAttribute("aria-expanded", String(expanded));
-  event.target.textContent = expanded ? "Show less" : "Show all";
-});
 elements.closeInspector.addEventListener("click", closeInspector);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.selected !== null) closeInspector();

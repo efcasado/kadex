@@ -77,15 +77,6 @@
         </div>
 
         <div class="workspace">
-          <section class="log-panel" aria-label="Recent events">
-            <div class="section-head">
-              <h2>Events</h2>
-              <button type="button" id="toggle-log" aria-controls="log" aria-expanded="false">Show all</button>
-              <span class="section-note">latest 25</span>
-            </div>
-            <ol class="log" id="log"></ol>
-          </section>
-
           <section class="stage" aria-label="Identifier ring">
             <p class="action-status" id="action-status" role="status"></p>
             <div class="stage-canvas">
@@ -102,6 +93,14 @@
               <li class="kind-data"><i></i>data</li>
               <li class="kind-route"><i></i>contact</li>
             </ul>
+          </section>
+
+          <section class="log-panel" aria-label="Recent events">
+            <div class="section-head">
+              <h2>Events</h2>
+              <span class="section-note">newest first</span>
+            </div>
+            <ol class="log" id="log"></ol>
           </section>
 
           <aside class="side">
