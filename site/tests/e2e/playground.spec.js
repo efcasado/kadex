@@ -99,13 +99,23 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator(".key-marker, .replica-link")).toHaveCount(0);
   await expect(firstNode.locator(".node-count")).toHaveText("2");
   await expect(page.locator("#keys-panel")).toHaveCount(0);
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const valueSize = await k.evaluate((select) => parseFloat(getComputedStyle(select).fontSize));
+  for (const input of [page.locator("#store-key"), page.locator("#store-value")]) {
+    await input.focus();
+    const size = await input.evaluate((field) => {
+      const { fontSize, transform } = getComputedStyle(field);
+      return parseFloat(fontSize) * (transform === "none" ? 1 : new DOMMatrix(transform).a);
+    });
+    expect(size).toBeCloseTo(valueSize);
+    await input.blur();
+  }
   if (process.env.CAPTURE === "1") {
-    const desktop = page.viewportSize();
-    await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(800);
     await page.screenshot({ path: "docs/playground-mobile.png", fullPage: true });
-    await page.setViewportSize(desktop);
   }
+  await page.setViewportSize(desktop);
   await run("get");
   await expect(result).toContainText("language = Elixir");
   await expect(page.locator("#announcement")).toContainText("language = Elixir");
