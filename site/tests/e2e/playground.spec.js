@@ -94,6 +94,13 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator(".key-marker, .replica-link")).toHaveCount(0);
   await expect(firstNode.locator(".node-count")).toHaveText("2");
   await expect(page.locator("#keys-panel")).toHaveCount(0);
+  if (process.env.CAPTURE === "1") {
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: "docs/playground-mobile.png", fullPage: true });
+    await page.setViewportSize(desktop);
+  }
   await run("get");
   await expect(result).toContainText("language = Elixir");
   await expect(page.locator(".node.has-copy")).toHaveCount(4);
@@ -103,13 +110,6 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
-  if (process.env.CAPTURE === "1") {
-    const height = await page.evaluate(() => document.documentElement.scrollHeight);
-    await page.setViewportSize({ width: 390, height });
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await page.screenshot({ path: "docs/playground-mobile.png" });
-    await page.setViewportSize({ width: 390, height: 844 });
-  }
   await expect(page.getByRole("button", { name: "Show all" })).toHaveCount(0);
   const longValue = "a".repeat(250);
   await page.locator("#store-key").fill("long");
@@ -128,18 +128,30 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     await page.setViewportSize({ width, height: width < 720 ? 844 : 1000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const ring = await page.locator(".stage").boundingBox();
+    const bar = await page.locator(".stage-bar").boundingBox();
     const events = await page.locator(".log-panel").boundingBox();
+    const list = await page.locator("#log").boundingBox();
     const canvas = await page.locator(".stage-canvas").boundingBox();
-    if (width === 1440) {
-      expect(canvas.width).toBeGreaterThan(700);
-      expect(events.width).toBeGreaterThan(680);
-    }
+    if (width === 1440) expect(canvas.width).toBeGreaterThan(700);
     expect(events.y).toBeGreaterThanOrEqual(ring.y + ring.height);
-    expect(Math.abs(events.x + events.width / 2 - ring.x - ring.width / 2)).toBeLessThan(1);
+    for (const box of [events, list]) {
+      expect(box.x).toBe(bar.x);
+      expect(box.width).toBe(bar.width);
+    }
     const heights = await page.locator(".stage-bar .button").evaluateAll((buttons) =>
       buttons.map((button) => button.offsetHeight),
     );
     expect(new Set(heights).size).toBe(1);
+    if (width <= 720) {
+      const actions = await page.locator(".stage-actions").boundingBox();
+      const metrics = await page.locator(".metrics").boundingBox();
+      const field = await page.locator(".field").first().boundingBox();
+      expect(heights[0]).toBe(34);
+      expect(field.height).toBe(heights[0]);
+      expect(metrics.x + metrics.width).toBeLessThan(actions.x);
+      expect(Math.abs(metrics.y + metrics.height / 2 - actions.y - actions.height / 2)).toBeLessThan(1);
+      expect(field.y).toBeGreaterThan(actions.y + actions.height);
+    }
     await firstNode.click();
     const table = await page.locator("#inspector").boundingBox();
     const inspectedCanvas = await page.locator(".stage-canvas").boundingBox();

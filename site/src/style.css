@@ -237,6 +237,10 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
+.rate-short {
+  display: none;
+}
+
 /* Buttons */
 
 .button {
@@ -815,9 +819,8 @@ code {
 /* Events */
 
 .log-panel {
-  width: min(100%, 720px);
   min-width: 0;
-  justify-self: center;
+  justify-self: stretch;
 }
 
 .section-head h2 {
@@ -828,6 +831,7 @@ code {
 .log {
   display: grid;
   --row-height: 26px;
+  --time-width: 14%;
   grid-auto-rows: minmax(var(--row-height), auto);
   align-content: start;
   min-height: calc(6 * var(--row-height));
@@ -841,7 +845,7 @@ code {
 
 .log-row {
   display: grid;
-  grid-template-columns: 94px 1fr 0.8fr 1.45fr 52px;
+  grid-template-columns: var(--time-width) 1fr 0.8fr 1.45fr 52px;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -904,7 +908,7 @@ code {
 }
 
 .log-system {
-  grid-template-columns: 94px minmax(0, 1fr);
+  grid-template-columns: var(--time-width) minmax(0, 1fr);
   color: var(--muted);
 }
 
@@ -1310,23 +1314,34 @@ code {
 }
 
 @media (max-width: 720px) {
-  .site-shell { width: calc(100% - 32px); }
+  .site-shell { position: relative; width: calc(100% - 32px); }
   .site-header { height: 58px; }
-  .stage-bar { --control-height: 40px; padding: 4px 0 14px; gap: 12px; }
-  .vm-status { padding: 0 8px; font-size: 11px; }
-  .metrics { margin-left: auto; gap: 18px; }
-  .stage-actions { width: 100%; gap: 8px; }
-  .stage-actions .button { flex: 1; }
+  .stage-bar { padding: 4px 0 12px; gap: 10px; }
+  .vm-status { position: absolute; top: 15px; right: 46px; padding: 0 8px; font-size: 11px; }
+  .metrics { gap: 12px; }
+  .metrics dt { font-size: 10px; }
+  .metrics dd { font-size: 13px; }
+  .stage-actions { gap: 6px; }
+  .stage-bar .button { padding: 0 9px; gap: 4px; font-size: 12px; border-radius: 8px; }
   .store-form { gap: 6px; }
-  .field { flex-direction: column; align-items: start; gap: 0; padding: 3px 9px; font-size: 10px; height: var(--control-height); }
-  .field input { height: 21px; font-size: 16px; }
-  #run { width: 62px; padding: 0 8px; }
-  #choose-action { width: 38px; }
+  .field {
+    flex-direction: column;
+    align-items: start;
+    justify-content: center;
+    gap: 0;
+    padding: 0 8px;
+    height: var(--control-height);
+    border-radius: 8px;
+    font-size: 10px;
+    line-height: 11px;
+  }
+  .field input { height: 19px; font-size: 16px; }
+  #run { width: 56px; padding: 0 6px; border-radius: 8px 0 0 8px; }
+  #choose-action { width: var(--control-height); border-radius: 0 8px 8px 0; }
   .workspace { margin-top: 16px; gap: 16px; }
   .log-panel .section-head { margin: 0 0 5px; }
-  .log { --row-height: 22px; font-size: 11px; }
-  .log-row { grid-template-columns: 64px 80px 42px minmax(0, 1fr) 50px; }
-  .log-system { grid-template-columns: 64px minmax(0, 1fr); }
+  .log { --row-height: 22px; --time-width: 64px; font-size: 11px; }
+  .log-row:not(.log-system) { grid-template-columns: var(--time-width) 80px 42px minmax(0, 1fr) 50px; }
   #close-inspector { width: 36px; height: 36px; }
   .legend { gap: 8px 12px; }
   .node-count circle { r: 13px; }
@@ -1340,7 +1355,14 @@ code {
   .node-hit { r: 31px; }
 }
 
+@media (max-width: 400px) {
+  .stage-bar { gap: 8px; }
+  .stage-actions .button { padding: 0 7px; }
+  .metrics { gap: 8px; }
+}
+
 @media (max-width: 380px) {
-  .metrics { gap: 9px; }
   .metrics dt { font-size: 9px; }
+  .rate-label { display: none; }
+  .rate-short { display: inline; }
 }
