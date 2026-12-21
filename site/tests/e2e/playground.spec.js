@@ -130,7 +130,10 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.locator("#choose-action").click();
   await page.keyboard.press("Escape");
   await expect(page.locator("#operations")).toBeHidden();
-  const viewports = [[320, 640], [390, 844], [768, 1024], [1024, 768], [1152, 864], [1280, 800], [1440, 1000]];
+  const viewports = [
+    [320, 640], [360, 800], [375, 740], [390, 844], [768, 1024],
+    [1024, 768], [1152, 864], [1280, 800], [1440, 1000],
+  ];
   for (const [width, height] of viewports) {
     await page.setViewportSize({ width, height });
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -159,7 +162,8 @@ test("playground runs real Kadex nodes", async ({ page }) => {
       const field = await page.locator(".field").first().boundingBox();
       expect(heights[0]).toBe(34);
       expect(field.height).toBe(heights[0]);
-      expect(metrics.x + metrics.width).toBeLessThan(actions.x);
+      expect(metrics.x + metrics.width, `cluster controls at ${width}px`).toBeLessThan(actions.x);
+      await expect(page.getByRole("button", { name: "Reset" })).toBeVisible();
       expect(Math.abs(metrics.y + metrics.height / 2 - actions.y - actions.height / 2)).toBeLessThan(1);
       expect(field.y).toBeGreaterThan(actions.y + actions.height);
     }

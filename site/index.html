@@ -64,7 +64,10 @@
             </label>
           </div>
           <div class="stage-actions">
-            <button class="button button-quiet" id="reset" type="button" aria-describedby="settings-note" title="Start a fresh cluster and clear stored data" disabled>Reset</button>
+            <button class="button button-quiet" id="reset" type="button" aria-label="Reset" aria-describedby="settings-note" title="Reset the cluster and clear stored data" disabled>
+              <span>Reset</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1 7"/></svg>
+            </button>
             <button class="button button-quiet" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
           </div>
           <form class="store-form" id="store-form" autocomplete="off">

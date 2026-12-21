@@ -263,6 +263,16 @@ code {
   color: var(--accent-bright);
 }
 
+#reset svg {
+  display: none;
+  width: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* Buttons */
 
 .button {
@@ -1412,10 +1422,12 @@ code {
   .legend li { gap: 4px; }
 }
 
-@media (max-width: 350px) {
+@media (max-width: 360px) {
   .site-shell { width: calc(100% - 24px); }
   .metrics { gap: 4px; }
-  .stage-actions .button { padding: 0 5px; }
+  #reset { width: var(--control-height); padding: 0; }
+  #reset span { display: none; }
+  #reset svg { display: block; }
   .legend { font-size: 10px; }
   .log-row:not(.log-system) { grid-template-columns: var(--time-width) 1fr 1fr 50px; }
   .log-detail { display: none; }
