@@ -192,7 +192,8 @@ export function createRing(container, { onSelect }) {
       tabindex: "0",
       "data-key": node.key,
       "aria-label": `Inspect node ${node.label}, identifier ${node.id}`,
-      "aria-pressed": "false",
+      "aria-expanded": "false",
+      "aria-controls": "inspector",
     });
     const body = svg("g", { class: "node-body" });
     body.append(
@@ -224,7 +225,8 @@ export function createRing(container, { onSelect }) {
     entry.group.classList.add("is-ghost");
     entry.group.removeAttribute("role");
     entry.group.removeAttribute("tabindex");
-    entry.group.removeAttribute("aria-pressed");
+    entry.group.removeAttribute("aria-expanded");
+    entry.group.removeAttribute("aria-controls");
     entry.group.setAttribute("aria-hidden", "true");
     entry.group.querySelector("title").textContent = `Node ${entry.label} · stopped`;
     entry.ghost = true;
@@ -270,7 +272,7 @@ export function createRing(container, { onSelect }) {
     for (const entry of nodes.values()) {
       const isSelected = entry.key === key;
       entry.group.classList.toggle("is-selected", isSelected);
-      if (!entry.ghost) entry.group.setAttribute("aria-pressed", String(isSelected));
+      if (!entry.ghost) entry.group.setAttribute("aria-expanded", String(isSelected));
     }
   }
 

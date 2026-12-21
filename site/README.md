@@ -30,12 +30,14 @@ stay in the browser. Reloading clears the network.
 - **The ring.** Nodes sit at their 160-bit identifiers. Messages travel between
   them as packets: lookups (`find_node`, `nodes`) in violet, liveness checks
   (`ping`, `pong`) in amber and data messages in pink. Replies are hollow.
-- **Inspector.** Select a node to see its keys and routing table. Select
-  a key in the inspector to prepare a Get. A deleted key stays in the
+- **[Node inspector](docs/playground-inspector.png).** Click or tap a node
+  to open a compact table beside the ring, or below it on smaller screens.
+  Hover over a bucket to highlight its arc or a contact to locate the node.
+  Select a key in the inspector to prepare a Get. A deleted key stays in the
   inspector until its tombstone expires and does not count towards the badge.
   Bucket arcs halve in size towards the node, and a chord connects it to each
-  contact. Select the same node again, close the inspector or press Escape to
-  return to the full ring.
+  contact. Select the same node again, click the empty canvas or press
+  Escape to close the table.
 - **Live traffic.** Every few seconds a random node looks up a random
   identifier. After a store operation, the playground waits at least five
   seconds before starting another background lookup so you can read the result.

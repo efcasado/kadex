@@ -1,6 +1,6 @@
 import { createStore, describeCopies, describeResult, liveKeysByNode } from "./store.js";
 import { Popcorn } from "@swmansion/popcorn";
-import { createRing, labelForKey, messageFamily, isReply, randomId, shortId } from "./ring.js";
+import { createRing, idFraction, labelForKey, messageFamily, isReply, randomId, shortId } from "./ring.js";
 
 const INITIAL_NODES = 5;
 const JOIN_STAGGER_MS = 450;
@@ -25,9 +25,7 @@ const elements = {
   closeInspector: byId("close-inspector"),
   inspectorNodeLabel: byId("inspector-node-label"),
   statContacts: byId("stat-contacts"),
-  statBuckets: byId("stat-buckets"),
-  statWaiting: byId("stat-waiting"),
-  kNote: byId("k-note"),
+  inspectorId: byId("inspector-id"),
   routingTable: byId("routing-table"),
 };
 
@@ -149,14 +147,23 @@ function renderInspectorHeader() {
   const node = nodeByKey(state.selected);
   if (!node) return;
   elements.inspectorNodeLabel.textContent = node.label;
-  elements.inspectorNodeLabel.title = node.id;
+  elements.inspectorId.textContent = shortId(node.id);
+  elements.inspectorId.title = node.id;
+  elements.inspector.dataset.side = idFraction(node.id) < 0.5 ? "right" : "left";
 }
 
 function renderInspectorPlaceholder() {
   renderInspectorHeader();
-  for (const stat of [elements.statContacts, elements.statBuckets, elements.statWaiting]) stat.textContent = "–";
-  elements.kNote.textContent = "";
-  elements.routingTable.replaceChildren(element("p", "routing-empty", "Reading the routing table…"));
+  elements.statContacts.textContent = "";
+  elements.routingTable.replaceChildren(emptyRow("Reading the routing table…"));
+}
+
+function emptyRow(message) {
+  const row = document.createElement("tr");
+  const cell = element("td", "routing-empty", message);
+  cell.colSpan = 2;
+  row.append(cell);
+  return row;
 }
 
 function linkToRing(target, key) {
@@ -172,24 +179,22 @@ function contactChip(contact, { waiting = false, fresh = false } = {}) {
   chip.classList.toggle("is-new", fresh);
   const health = contact.stale ? " · stale" : contact.failures > 0 ? ` · ${contact.failures} failed` : "";
   chip.title = `Node ${contact.label} · ${contact.id}${contact.online ? "" : " · stopped"}${health}${waiting ? " · in the replacement cache" : ""}`;
-  chip.append(
-    element("strong", "", contact.label),
-    contact.stale ? element("span", "chip-flag", "stale") : element("code", "", contact.short_id.slice(0, 4)),
-  );
+  chip.append(element("strong", "", contact.label));
+  if (contact.stale || contact.failures > 0) {
+    chip.append(element("span", "chip-flag", contact.stale ? "!" : String(contact.failures)));
+  }
   if (contact.key !== null) linkToRing(chip, contact.key);
   return chip;
 }
 
 function bucketShare(index) {
-  return index === 0 ? "½ of the ring" : `1/${2 ** (index + 1)}`;
+  return index === 0 ? "½" : `1/${2 ** (index + 1)}`;
 }
 
 function renderInspection(inspection) {
   renderInspectorHeader();
   elements.statContacts.textContent = String(inspection.contact_count);
-  elements.statBuckets.textContent = String(inspection.buckets.length);
-  elements.statWaiting.textContent = String(inspection.replacement_count);
-  elements.kNote.textContent = `up to k = ${inspection.k} each`;
+  elements.statContacts.title = `Up to ${inspection.k} per bucket · ${inspection.replacement_count} waiting`;
 
   const previous = state.knownContacts;
   const known = new Set();
@@ -198,7 +203,7 @@ function renderInspection(inspection) {
 
   for (const bucket of inspection.buckets) {
     const signature = JSON.stringify(bucket);
-    const row = element("div", "bucket-row");
+    const row = element("tr", "bucket-row");
     row.dataset.index = String(bucket.index);
     row.style.setProperty("--bucket", `var(--bucket-${Math.min(bucket.index, 5)})`);
     if (state.bucketSignatures.has(bucket.index) && state.bucketSignatures.get(bucket.index) !== signature) {
@@ -206,7 +211,8 @@ function renderInspection(inspection) {
     }
     signatures.set(bucket.index, signature);
 
-    const heading = element("div", "bucket-heading");
+    const heading = element("th", "bucket-heading");
+    heading.scope = "row";
     heading.append(element("span", "bucket-index", `#${bucket.index}`), element("span", "bucket-share", bucketShare(bucket.index)));
 
     const slots = element("div", "bucket-slots");
@@ -218,13 +224,15 @@ function renderInspection(inspection) {
       slots.append(element("span", "slot-empty"));
     }
 
-    row.append(heading, slots);
+    const cell = document.createElement("td");
+    cell.append(slots);
+    row.append(heading, cell);
 
     if (bucket.replacements.length > 0) {
       const waiting = element("div", "bucket-waiting");
       waiting.append(element("span", "", "waiting"));
       for (const contact of bucket.replacements) waiting.append(contactChip(contact, { waiting: true }));
-      row.append(waiting);
+      cell.append(waiting);
     }
 
     row.addEventListener("mouseenter", () => ring.highlight({ index: bucket.index }));
@@ -233,7 +241,7 @@ function renderInspection(inspection) {
   }
 
   if (rows.length === 0) {
-    rows.push(element("p", "routing-empty", "No contacts yet. Add a node to give it some."));
+    rows.push(emptyRow("No contacts yet."));
   }
 
   elements.routingTable.replaceChildren(...rows);
@@ -407,7 +415,9 @@ async function selectNode(key) {
   updateSelection();
   updateControls();
   renderInspectorPlaceholder();
+  elements.closeInspector.focus({ preventScroll: true });
   await refreshInspection({ quiet: false });
+  if (state.selected === key) elements.inspector.scrollIntoView({ block: "nearest" });
 }
 
 async function runAction(action) {
@@ -524,12 +534,21 @@ async function boot() {
   }
 }
 
+function dismissInspector() {
+  const node = byId("ring").querySelector(".node.is-selected");
+  closeInspector();
+  node?.focus({ preventScroll: true });
+}
+
 elements.addNode.addEventListener("click", addNode);
 elements.removeNode.addEventListener("click", removeNode);
 elements.reset.addEventListener("click", resetNetwork);
-elements.closeInspector.addEventListener("click", closeInspector);
+elements.closeInspector.addEventListener("click", dismissInspector);
+byId("ring").addEventListener("click", (event) => {
+  if (state.selected !== null && !event.target.closest(".node")) dismissInspector();
+});
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && state.selected !== null) closeInspector();
+  if (event.key === "Escape" && state.selected !== null) dismissInspector();
 });
 
 window.setInterval(trafficTick, TRAFFIC_INTERVAL_MS);

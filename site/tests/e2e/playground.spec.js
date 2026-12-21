@@ -36,7 +36,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#log .log-row")).toHaveCount(6);
 
   await page.locator('.node[data-key="1"]').click();
-  await expect(page.locator("#inspector-content")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Live routing table" })).toBeVisible();
   await expect(page.locator("#inspector")).toBeVisible();
   await expect(page.locator("#inspector-node-label")).toHaveText("A");
   await expect(page.locator("#routing-table .bucket-row").first()).toBeVisible();
@@ -70,6 +70,11 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await firstNode.click();
   await expect(page.locator("#node-keys .value")).toHaveText("city");
   await expect(page.locator("#inspector")).toBeVisible();
+  if (process.env.CAPTURE === "1") {
+    await expect(page.locator("#routing-table .bucket-row").first()).toBeVisible();
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: "docs/playground-inspector.png", fullPage: true });
+  }
   await page.locator("#node-keys .value").click();
   await expect(page.locator("#run")).toHaveText("Get");
   await expect(page.locator("#store-key")).toHaveValue("city");
@@ -77,8 +82,11 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await firstNode.click();
   await firstNode.click();
   await expect(page.locator("#inspector")).toBeHidden();
-  await firstNode.click();
+  await firstNode.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#close-inspector")).toBeFocused();
   await page.keyboard.press("Escape");
+  await expect(firstNode).toBeFocused();
   await expect(page.locator("#inspector")).toBeHidden();
 
   await page.locator("#store-key").fill("language");
@@ -121,12 +129,29 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const ring = await page.locator(".stage").boundingBox();
     const events = await page.locator(".log-panel").boundingBox();
+    const canvas = await page.locator(".stage-canvas").boundingBox();
+    if (width === 1440) {
+      expect(canvas.width).toBeGreaterThan(700);
+      expect(events.width).toBeGreaterThan(680);
+    }
     expect(events.y).toBeGreaterThanOrEqual(ring.y + ring.height);
     expect(Math.abs(events.x + events.width / 2 - ring.x - ring.width / 2)).toBeLessThan(1);
     const heights = await page.locator(".stage-bar .button").evaluateAll((buttons) =>
       buttons.map((button) => button.offsetHeight),
     );
     expect(new Set(heights).size).toBe(1);
+    await firstNode.click();
+    const table = await page.locator("#inspector").boundingBox();
+    const inspectedCanvas = await page.locator(".stage-canvas").boundingBox();
+    const track = await page.locator(".ring-track").boundingBox();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    if (width > 1100) {
+      expect(table.x + table.width).toBeLessThan(track.x);
+      expect((await page.locator(".log-panel").boundingBox()).y - inspectedCanvas.y).toBe(events.y - canvas.y);
+    } else {
+      expect(table.y, `inspector at ${width}px`).toBeGreaterThanOrEqual(inspectedCanvas.y + inspectedCanvas.height);
+    }
+    await page.locator("#close-inspector").click();
   }
   await run("get");
   await expect(result).toContainText("city = Madrid");
