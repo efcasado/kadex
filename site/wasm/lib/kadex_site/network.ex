@@ -3,9 +3,7 @@ defmodule KadexSite.Network do
 
   use GenServer
 
-  import Bitwise, only: [<<<: 2]
-
-  alias Kadex.{Contact, ID, RoutingTable}
+  alias Kadex.RoutingTable
   alias KadexSite.{Events, Transport}
   alias Popcorn.JS
 
@@ -13,20 +11,27 @@ defmodule KadexSite.Network do
   @node_supervisor KadexSite.NodeSupervisor
   @default_k 4
   @default_ttl 86_400
-  @max_nodes 10
+  @max_nodes 20
+  @max_k 10
   @operation_timeout 15_000
   @default_latency {160, 420}
-  @id_space 1 <<< 160
+  # The first 21 golden-angle positions leave room for every node and its halo.
+  # Keep a spare position so a stopped node can fade out before we reuse it.
+  @slots Enum.to_list(1..21)
   @id_step 0x9E3779B97F4A7C15F39CC0605CEDC8834321ABF3
 
-  defstruct nodes: %{}, next_key: 1, k: @default_k, ttl_seconds: @default_ttl
+  defstruct nodes: %{}, next_key: 1, slots: @slots, k: @default_k, ttl_seconds: @default_ttl
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: @name)
   end
 
-  @doc false
-  def id_for_key(key), do: <<rem(key * @id_step, @id_space)::160>>
+  # Keep the position within a third of an SVG unit while giving each
+  # successive occupant a distinct identifier, even in old routing tables.
+  defp node_id(slot, key) do
+    <<position::12, _::148>> = <<slot * @id_step::160>>
+    <<position::12, key * @id_step::148>>
+  end
 
   @impl true
   def init(opts) do
@@ -60,26 +65,25 @@ defmodule KadexSite.Network do
   end
 
   def handle_call(["reset", count, k, ttl_seconds], _from, state)
-      when count in 0..@max_nodes and k in 1..@max_nodes and ttl_seconds in 1..86_400 do
+      when count in 0..@max_nodes and k in 1..@max_k and ttl_seconds in 1..86_400 do
     state = stop_all(state)
     state = %{state | k: k, ttl_seconds: ttl_seconds}
     {state, reply} = reset_nodes(state, count)
     {:reply, reply, state}
   end
 
-  def handle_call(["add_node"], from, state) do
+  def handle_call(["add_node"], _from, state) do
     case start_node(state) do
-      {:ok, state, node, nil} ->
-        {:reply, ok(joined(state, node, nil)), state}
-
       {:ok, state, node, bootstrap} ->
-        network = self()
+        if bootstrap do
+          network = self()
 
-        Task.start(fn ->
-          send(network, {:joined, from, node, bootstrap, join_node(node, bootstrap)})
-        end)
+          Task.start(fn ->
+            send(network, {:joined, node, bootstrap.key, join_node(node, bootstrap)})
+          end)
+        end
 
-        {:noreply, state}
+        {:reply, ok(%{node: node_summary(node)}), state}
 
       {:error, message, state} ->
         {:reply, error(message), state}
@@ -90,7 +94,7 @@ defmodule KadexSite.Network do
     case Map.fetch(state.nodes, key) do
       {:ok, node} ->
         state = stop_node(state, node)
-        {:reply, ok(%{node: node_summary(node), snapshot: snapshot(state)}), state}
+        {:reply, ok(%{node: node_summary(node)}), state}
 
       :error ->
         {:reply, error("Choose an existing node to remove."), state}
@@ -105,32 +109,19 @@ defmodule KadexSite.Network do
     end
   end
 
-  def handle_call(["lookup", from_key, target], from, state) do
-    with {:ok, source} <- fetch_node(state, from_key),
-         {:ok, target} <- parse_target(state, target) do
-      network = self()
-
-      Task.start(fn ->
-        send(network, {:looked_up, from, source, target, find_node(source, target)})
-      end)
-
-      {:noreply, state}
-    else
-      {:error, message} -> {:reply, error(message), state}
-    end
-  end
-
   def handle_call([action, name | args], from, state)
       when action in ["put", "get", "delete"] and is_binary(name) and byte_size(name) in 1..160 do
+    ready = ready_nodes(state)
+
     cond do
-      map_size(state.nodes) == 0 ->
+      ready == [] ->
         {:reply, error("Add a node first."), state}
 
       String.trim(name) == "" or not valid_args?(action, args) ->
         {:reply, error("Check the key and value."), state}
 
       true ->
-        source = Enum.random(Map.values(state.nodes))
+        source = Enum.random(ready)
         <<key::binary-size(20), _::binary>> = :crypto.hash(:sha256, name)
         notify(%{type: "operation", action: action, name: name, id: hex(key), key: source.key})
 
@@ -148,38 +139,18 @@ defmodule KadexSite.Network do
   end
 
   @impl true
-  def handle_info({:joined, from, node, bootstrap, result}, state) do
-    current? = Map.get(state.nodes, node.key) == node
+  # Reset can reuse a key while the previous node's join is still finishing.
+  def handle_info({:joined, node, bootstrap, result}, state) do
+    case {Map.get(state.nodes, node.key), result} do
+      {^node, :ok} ->
+        {:noreply, mark_joined(state, node, bootstrap)}
 
-    case result do
-      :ok when current? ->
-        GenServer.reply(from, ok(joined(state, node, bootstrap)))
+      {^node, {:error, message}} ->
+        {:noreply, stop_node(state, node, message)}
+
+      _removed_or_reset ->
         {:noreply, state}
-
-      :ok ->
-        GenServer.reply(
-          from,
-          error("The network was reset before Node #{label(node.key)} joined.")
-        )
-
-        {:noreply, state}
-
-      {:error, message} ->
-        GenServer.reply(from, error(message))
-        {:noreply, if(current?, do: stop_node(state, node), else: state)}
     end
-  end
-
-  def handle_info({:looked_up, from, source, target, contacts}, state) do
-    reply = %{
-      from: node_summary(source),
-      target_id: hex(target),
-      contacts: Enum.map(contacts, &contact_summary(&1, state, target)),
-      snapshot: snapshot(state)
-    }
-
-    GenServer.reply(from, ok(reply))
-    {:noreply, state}
   end
 
   defp valid_args?("put", [value]), do: is_binary(value) and byte_size(value) in 1..1_000
@@ -212,6 +183,7 @@ defmodule KadexSite.Network do
   defp reset_nodes(state, remaining) do
     with {:ok, state, node, bootstrap} <- start_node(state),
          :ok <- join_node(node, bootstrap) do
+      state = if bootstrap, do: mark_joined(state, node, bootstrap.key), else: state
       reset_nodes(state, remaining - 1)
     else
       {:error, message} -> {stop_all(state), error(message)}
@@ -220,33 +192,46 @@ defmodule KadexSite.Network do
   end
 
   defp start_node(state) when map_size(state.nodes) >= @max_nodes do
-    {:error, "The demo supports up to #{@max_nodes} nodes. Reset to start over.", state}
+    {:error, "The demo supports up to #{@max_nodes} nodes. Stop a node to add another.", state}
   end
 
   defp start_node(state) do
     key = state.next_key
+    [slot | slots] = state.slots
+    id = node_id(slot, key)
     latency = Application.get_env(:kadex_site, :latency, @default_latency)
 
     opts = [
       store: KadexSite.Store,
       transport: Transport,
-      transport_opts: [key: key, latency: latency],
-      id: id_for_key(key),
+      transport_opts: [key: key, id: id, latency: latency],
+      id: id,
       k: state.k,
       expire_after: :timer.seconds(state.ttl_seconds),
       expire_interval: :timer.seconds(1),
       alpha: 2,
       stale_after: 2,
+      refresh_interval: :timer.seconds(30),
+      check_after: 7_500,
       request_timeout: request_timeout(latency)
     ]
 
     case DynamicSupervisor.start_child(@node_supervisor, {Kadex, opts}) do
       {:ok, pid} ->
-        node = %{key: key, pid: pid, id: id_for_key(key), latency: latency}
-        bootstrap = bootstrap_node(state)
+        bootstrap = Enum.min_by(Map.values(state.nodes), &{&1.joining, &1.key}, fn -> nil end)
+
+        node = %{
+          key: key,
+          pid: pid,
+          id: id,
+          slot: slot,
+          latency: latency,
+          joining: bootstrap != nil
+        }
+
         notify(%{type: "node", change: "started", node: node_summary(node)})
 
-        state = %{state | nodes: Map.put(state.nodes, key, node), next_key: key + 1}
+        state = %{state | nodes: Map.put(state.nodes, key, node), next_key: key + 1, slots: slots}
         {:ok, state, node, bootstrap}
 
       {:error, reason} ->
@@ -257,8 +242,12 @@ defmodule KadexSite.Network do
   # A request must outlive the slowest round trip.
   defp request_timeout({base, span}), do: 2 * (base + span) + 300
 
-  defp joined(state, node, bootstrap) do
-    %{node: node_summary(node), bootstrap: bootstrap && bootstrap.key, snapshot: snapshot(state)}
+  defp ready_nodes(state), do: Enum.reject(Map.values(state.nodes), & &1.joining)
+
+  defp mark_joined(state, node, bootstrap) do
+    node = %{node | joining: false}
+    notify(%{type: "node", change: "joined", node: node_summary(node), bootstrap: bootstrap})
+    put_in(state.nodes[node.key], node)
   end
 
   defp join_node(_node, nil), do: :ok
@@ -274,23 +263,10 @@ defmodule KadexSite.Network do
     :exit, _reason -> {:error, "Node #{label(node.key)} stopped before it joined."}
   end
 
-  defp find_node(source, target) do
-    Kadex.find_node(source.pid, target, timeout: @operation_timeout)
-  catch
-    :exit, _reason -> []
-  end
-
-  defp bootstrap_node(state) do
-    case Map.values(state.nodes) do
-      [] -> nil
-      nodes -> Enum.min_by(nodes, & &1.key)
-    end
-  end
-
-  defp stop_node(state, node) do
+  defp stop_node(state, node, error \\ nil) do
     DynamicSupervisor.terminate_child(@node_supervisor, node.pid)
-    notify(%{type: "node", change: "stopped", node: node_summary(node)})
-    %{state | nodes: Map.delete(state.nodes, node.key)}
+    notify(%{type: "node", change: "stopped", node: node_summary(node), error: error})
+    %{state | nodes: Map.delete(state.nodes, node.key), slots: state.slots ++ [node.slot]}
   end
 
   defp stop_all(state) do
@@ -298,7 +274,7 @@ defmodule KadexSite.Network do
       DynamicSupervisor.terminate_child(@node_supervisor, node.pid)
     end)
 
-    %{state | nodes: %{}, next_key: 1}
+    %__MODULE__{k: state.k, ttl_seconds: state.ttl_seconds}
   end
 
   defp notify(event) do
@@ -317,26 +293,6 @@ defmodule KadexSite.Network do
   end
 
   defp fetch_node(_state, _key), do: {:error, "Choose an existing source node."}
-
-  defp parse_target(state, key) when is_integer(key) do
-    case fetch_node(state, key) do
-      {:ok, node} -> {:ok, node.id}
-      {:error, _message} -> {:error, "Choose an existing target node."}
-    end
-  end
-
-  defp parse_target(_state, target) when is_binary(target) and byte_size(target) == 40 do
-    case Integer.parse(target, 16) do
-      {value, ""} when value >= 0 and value < @id_space ->
-        {:ok, <<value::160>>}
-
-      _invalid ->
-        {:error, "Target IDs must contain exactly 40 hexadecimal characters."}
-    end
-  end
-
-  defp parse_target(_state, _target),
-    do: {:error, "Target IDs must contain exactly 40 hexadecimal characters."}
 
   defp inspect_node(node, state) do
     table = Kadex.routing_table(node.pid)
@@ -360,14 +316,13 @@ defmodule KadexSite.Network do
   end
 
   defp route_contact(contact, state, table) do
-    summary = contact_summary(contact, state)
+    {key, _id, pid} = contact.endpoint
 
     %{
-      key: summary.key,
-      label: summary.label,
-      id: summary.id,
-      short_id: summary.short_id,
-      online: summary.online,
+      key: key,
+      label: label(key),
+      id: hex(contact.id),
+      online: match?(%{pid: ^pid}, Map.get(state.nodes, key)),
       failures: RoutingTable.failures(table, contact),
       stale: RoutingTable.stale?(table, contact)
     }
@@ -390,39 +345,12 @@ defmodule KadexSite.Network do
   end
 
   defp node_summary(node) do
-    %{key: node.key, label: label(node.key), id: hex(node.id), short_id: short_id(node.id)}
-  end
-
-  defp contact_summary(%Contact{} = contact, state, target \\ nil) do
-    {key, online} =
-      case contact.endpoint do
-        {key, _pid} when is_integer(key) -> {key, Map.has_key?(state.nodes, key)}
-        _endpoint -> {nil, false}
-      end
-
-    %{
-      key: key,
-      label: if(key, do: label(key), else: "Unknown"),
-      id: hex(contact.id),
-      short_id: short_id(contact.id),
-      online: online,
-      prefix: target && ID.common_prefix_length(target, contact.id),
-      distance: target && distance_hex(target, contact.id)
-    }
-  end
-
-  defp distance_hex(target, id) do
-    target
-    |> ID.distance(id)
-    |> :binary.encode_unsigned()
-    |> Base.encode16(case: :lower)
-    |> String.pad_leading(40, "0")
+    %{key: node.key, label: label(node.key), id: hex(node.id), joining: node.joining}
   end
 
   defp label(key) when key in 1..26, do: <<64 + key>>
   defp label(key), do: label(div(key - 1, 26)) <> <<65 + rem(key - 1, 26)>>
 
-  defp short_id(id), do: id |> hex() |> binary_part(0, 8)
   defp hex(value), do: Base.encode16(value, case: :lower)
   defp ok(details), do: Map.merge(%{ok: true}, details)
   defp error(message), do: %{ok: false, error: message}

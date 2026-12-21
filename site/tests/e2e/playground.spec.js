@@ -37,7 +37,8 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
-  await expect(page.locator("#log .log-row.kind-lookup").first()).toBeVisible();
+  await expect(page.locator("#log")).toContainText("Join lookup", { timeout: 30_000 });
+  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator("#log .log-row")).toHaveCount(6);
 
   await page.locator('.node[data-key="1"]').click();
@@ -51,7 +52,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.locator("#add-node").click();
   await expect(page.locator("#node-count")).toHaveText("6");
   await expect(page.locator("#routing-table .contact-chip").getByText("F", { exact: true })).toBeVisible();
-  await expect(page.locator("#log")).toContainText("Node F joined", { timeout: 20_000 });
+  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator("#inspector-node-label")).toHaveText("A");
 
   async function run(action, value) {
@@ -231,6 +232,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(k).toHaveValue("2");
   await expect(ttl).toHaveValue("5");
   await expect(page.locator("#node-count")).toHaveText("5");
+  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator(".node-count:visible")).toHaveCount(0);
   await expect(page.locator(".node.has-copy, .node.has-tombstone")).toHaveCount(0);
   await firstNode.click();
@@ -242,4 +244,46 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await run("get");
   await expect(result).toContainText("not found");
   expect(errors).toEqual([]);
+});
+
+test("joins overlap, respect the cap and cannot leak across reset", async ({ page }) => {
+  await page.goto("/");
+  const add = page.locator("#add-node");
+  const count = page.locator("#node-count");
+  const joining = page.locator(".node.is-joining");
+  const run = page.locator("#run");
+  const reset = page.locator("#reset");
+  await expect(add).toBeEnabled({ timeout: 90_000 });
+  await expect(joining).toHaveCount(0, { timeout: 30_000 });
+  await add.click();
+  await add.click();
+  await expect(count).toHaveText("7");
+  await expect(joining).toHaveCount(2);
+  await expect(reset).toBeEnabled();
+  await expect(page.locator("#cluster-k")).toBeEnabled();
+  await expect(run).toBeEnabled();
+  await run.click();
+  await expect(page.locator("#announcement")).toContainText(/PUT via Node [A-E] /);
+  await expect(page.locator("#announcement")).toContainText("stored", { timeout: 20_000 });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (let n = 8; n <= 20; n += 1) {
+    await add.click();
+    await expect(count).toHaveText(String(n));
+  }
+  await expect(add).toBeDisabled();
+  await expect(page.locator(".node")).toHaveCount(20);
+  await expect(page.locator("#ring")).toHaveClass(/is-dense/);
+  await expect(joining.first()).toBeVisible();
+  await page.locator('.node[data-key="20"]').click();
+  await page.locator("#remove-node").click();
+  await expect(count).toHaveText("19");
+  await expect(add).toBeEnabled();
+  await reset.click();
+  await expect(count).toHaveText("5");
+  await expect(joining).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.locator(".node")).toHaveCount(5);
+  await expect(page.locator("#log")).toContainText("Bucket refresh", { timeout: 45_000 });
+  await expect(page.locator("#announcement")).toBeEmpty();
+  await expect(page.locator(".node")).toHaveCount(5);
 });

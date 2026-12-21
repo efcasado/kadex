@@ -83,12 +83,6 @@ export function messageFamily(kind) {
   return "other";
 }
 
-export function randomId(random = globalThis.crypto) {
-  const bytes = new Uint8Array(20);
-  random.getRandomValues(bytes);
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 function svg(name, attributes = {}, text = null) {
   const element = document.createElementNS(SVG_NS, name);
 
@@ -219,6 +213,7 @@ export function createRing(container, { onSelect }) {
   }
 
   function retire(entry) {
+    entry.group.classList.remove("is-joining");
     entry.group.classList.add("is-ghost");
     entry.group.removeAttribute("role");
     entry.group.removeAttribute("tabindex");
@@ -243,10 +238,22 @@ export function createRing(container, { onSelect }) {
 
     for (const node of snapshot.nodes) {
       if (!nodes.has(node.key)) nodes.set(node.key, createNode(node));
+      nodes.get(node.key).group.classList.toggle("is-joining", node.joining);
     }
+
+    const points = snapshot.nodes.map((node) => nodes.get(node.key).point);
+    const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    // Nodes are in identifier order, including the pair across the zero mark.
+    const dense = points.length > 1 && points.some((point, i) => distance(point, points[(i + 1) % points.length]) < 66);
+    container.classList.toggle("is-dense", dense);
 
     for (const entry of nodes.values()) {
       if (!entry.ghost && !live.has(entry.key)) retire(entry);
+      if (entry.ghost && points.some((point) => distance(point, entry.point) < 40)) {
+        window.clearTimeout(entry.ghostTimer);
+        entry.group.remove();
+        nodes.delete(entry.key);
+      }
     }
   }
 
@@ -398,11 +405,12 @@ export function createRing(container, { onSelect }) {
         entry.badge.removeAttribute("display");
       }
       if (entry.ghost) continue;
-      const hint = `Node ${entry.label} · ${entry.id}${names ? " · " + names.join(", ") : ""}`;
+      const joining = entry.group.classList.contains("is-joining") ? ", joining" : "";
+      const hint = `Node ${entry.label}${joining} · ${entry.id}${names ? " · " + names.join(", ") : ""}`;
       entry.group.querySelector("title").textContent = hint;
       const count = names?.length ?? 0;
       const status = kind === "value" ? ", holds selected key" : kind === "tombstone" ? ", deletion marker" : "";
-      entry.group.setAttribute("aria-label", `Inspect node ${entry.label}, ${count} ${count === 1 ? "key" : "keys"}${status}`);
+      entry.group.setAttribute("aria-label", `Inspect node ${entry.label}${joining}, ${count} ${count === 1 ? "key" : "keys"}${status}`);
     }
   }
 

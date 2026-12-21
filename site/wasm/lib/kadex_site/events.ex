@@ -7,14 +7,14 @@ defmodule KadexSite.Events do
     %{type: "entry", key: node.key, id: hex(meta.key), kind: Atom.to_string(meta.kind)}
   end
 
-  def format(node, [:kadex, :message, :sent], _, %{result: :ok, endpoint: {to, _}} = meta) do
+  def format(node, [:kadex, :message, :sent], _, %{result: :ok, endpoint: {to, id, _}} = meta) do
     %{
       type: "message",
       kind: meta.type |> Atom.to_string() |> String.upcase(),
       request_id: hex(meta.request_id),
       from: node.key,
       to: to,
-      latency: Transport.latency(node.latency, node.key, to)
+      latency: Transport.latency(node.latency, node.id, id)
     }
     |> Map.merge(details(meta.message))
   end
@@ -25,15 +25,14 @@ defmodule KadexSite.Events do
 
   def format(node, [:kadex, :lookup, :stop], measurements, %{
         kind: :find_node,
-        reason: :caller,
-        target: target,
+        reason: reason,
         result: contacts
       })
-      when is_list(contacts) do
+      when reason in [:join, :refresh] and is_list(contacts) do
     %{
       type: "lookup",
       key: node.key,
-      target_id: hex(target),
+      reason: Atom.to_string(reason),
       queries: measurements.queries,
       duration: milliseconds(measurements.duration)
     }

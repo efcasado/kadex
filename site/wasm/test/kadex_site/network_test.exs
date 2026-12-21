@@ -27,14 +27,15 @@ defmodule KadexSite.NetworkTest do
 
     for node <- nodes do
       assert String.length(node.id) == 40
-      assert String.length(node.short_id) == 8
+      refute node.joining
     end
 
     assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1, request_id: ping}}
     assert_receive {:kadex_trace, %{kind: "PONG", from: 1, to: 2, request_id: ^ping}}
     assert_receive {:kadex_trace, %{kind: "FIND_NODE", request_id: query, target_id: _}}
     assert_receive {:kadex_trace, %{kind: "NODES", request_id: ^query, contact_count: _}}
-    refute_received {:kadex_trace, %{type: "lookup"}}
+    assert_receive {:kadex_trace, %{type: "lookup", reason: "join", queries: queries}}
+    assert queries > 0
   end
 
   test "inspector exposes live non-empty routing buckets" do
@@ -45,7 +46,7 @@ defmodule KadexSite.NetworkTest do
     assert before_join.contact_count > 0
     assert before_join.buckets != []
 
-    assert %{ok: true, node: added} = call(["add_node"])
+    added = add_and_wait()
     assert %{ok: true, inspection: after_join} = call(["inspect", first.key])
     assert after_join.contact_count > before_join.contact_count
 
@@ -55,33 +56,59 @@ defmodule KadexSite.NetworkTest do
     refute contact.stale
   end
 
-  test "lookup returns responsive contacts nearest first" do
-    assert %{snapshot: %{nodes: [source, target | _]}} = call(["reset", 4])
+  test "multiple joins can run while the seed serves store requests" do
+    assert %{ok: true} = call(["reset", 1])
+    Application.put_env(:kadex_site, :latency, {200, 0})
+    assert %{node: %{key: 2, joining: true}} = call(["add_node"])
+    assert %{node: %{key: 3, joining: true}} = call(["add_node"])
+    assert %{snapshot: %{nodes: nodes}} = call(["snapshot"])
+    assert Enum.count(nodes, & &1.joining) == 2
 
-    assert %{ok: true, target_id: target_id, contacts: contacts} =
-             call(["lookup", source.key, target.key])
-
-    assert target_id == target.id
-    key = source.key
-
-    assert_receive {:kadex_trace,
-                    %{
-                      type: "lookup",
-                      key: ^key,
-                      target_id: ^target_id,
-                      queries: queries,
-                      duration: duration
-                    }}
-
-    assert queries > 0
-    assert duration >= 0
-    assert contacts != []
-    assert Enum.map(contacts, & &1.distance) == contacts |> Enum.map(& &1.distance) |> Enum.sort()
-
-    for contact <- contacts do
-      assert String.length(contact.id) == 40
-      assert is_integer(contact.prefix)
+    for _ <- 1..10 do
+      assert %{source: 1, missing: true} = call(["get", "missing"])
     end
+
+    for key <- [2, 3] do
+      assert_receive {:kadex_trace,
+                      %{change: "joined", node: %{key: ^key, joining: false}, bootstrap: 1}},
+                     3_000
+    end
+  end
+
+  test "stopping or resetting a joining node discards its late completion" do
+    assert %{ok: true} = call(["reset", 1])
+    Application.put_env(:kadex_site, :latency, {100, 0})
+    assert %{node: %{key: 2}} = call(["add_node"])
+    assert %{ok: true} = call(["remove_node", 2])
+    assert %{node: %{key: 3}} = call(["add_node"])
+    Application.put_env(:kadex_site, :latency, {0, 0})
+    assert %{snapshot: %{count: 3}} = call(["reset", 3])
+    flush_traces()
+    refute_receive {:kadex_trace, %{type: "node"}}, 300
+    assert %{snapshot: %{count: 3}} = call(["snapshot"])
+  end
+
+  test "joining nodes count towards the limit independently of K" do
+    assert %{snapshot: %{count: 19, max_nodes: 20, k: 4}} = call(["reset", 19])
+    Application.put_env(:kadex_site, :latency, {200, 0})
+    assert %{node: %{key: 20, joining: true}} = call(["add_node"])
+    assert {:error, message} = call(["add_node"])
+    assert message =~ "20 nodes"
+    assert %{ok: true} = call(["remove_node", 20])
+    assert %{node: %{key: 21, joining: true}} = call(["add_node"])
+    assert {:error, _} = call(["reset", 21])
+    assert %{snapshot: %{count: 20}} = call(["snapshot"])
+  end
+
+  test "replacements reuse free positions with distinct identifiers" do
+    assert %{snapshot: %{nodes: initial}} = call(["reset", 20])
+    assert %{ok: true} = call(["remove_node", 1])
+    add_and_wait()
+    assert %{ok: true} = call(["remove_node", 2])
+    replacement = add_and_wait()
+    assert %{snapshot: %{nodes: nodes}} = call(["snapshot"])
+    refute Enum.any?(initial, &(&1.id == replacement.id))
+    assert nodes |> Enum.map(&String.slice(&1.id, 0, 3)) |> Enum.uniq() |> length() == 20
   end
 
   test "a timeout identifies the original request and updates the inspected contact" do
@@ -89,19 +116,18 @@ defmodule KadexSite.NetworkTest do
     assert %{ok: true} = call(["remove_node", target.key])
     source_key = source.key
     target_key = target.key
-    target_id = target.id
     flush_traces()
 
     for failures <- 1..2 do
-      assert %{ok: true, contacts: []} = call(["lookup", source_key, target_id])
+      assert %{missing: true} = call(["get", "missing"])
 
       assert_receive {:kadex_trace,
                       %{
-                        kind: "FIND_NODE",
+                        kind: "FIND_VALUE",
                         from: ^source_key,
                         to: ^target_key,
                         request_id: request_id,
-                        target_id: ^target_id
+                        target_id: _
                       }}
 
       assert_receive {:kadex_trace,
@@ -122,8 +148,8 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "only the current network can publish events, even when node IDs are reused" do
-    assert %{ok: true} = call(["reset", 1])
-    id = KadexSite.Network.id_for_key(1)
+    assert %{snapshot: %{nodes: [node]}} = call(["reset", 1])
+    id = Base.decode16!(node.id, case: :lower)
     :telemetry.execute([:kadex, :routing_table, :changed], %{}, %{node_id: id})
     assert %{ok: true} = call(["snapshot"])
     refute_received {:kadex_trace, %{type: "routing"}}
@@ -134,13 +160,11 @@ defmodule KadexSite.NetworkTest do
 
   test "removed nodes remain as offline contacts until Kadex evicts them" do
     assert %{snapshot: %{nodes: [first | _]}} = call(["reset", 2])
-    assert %{ok: true, node: added} = call(["add_node"])
+    added = add_and_wait()
     assert %{ok: true, node: ^added} = call(["remove_node", added.key])
     assert {:error, _message} = call(["inspect", added.key])
     assert %{ok: true, inspection: inspection} = call(["inspect", first.key])
     refute first_contact(inspection, added.key).online
-
-    assert %{ok: true, contacts: _contacts} = call(["lookup", first.key, added.id])
   end
 
   test "messages take longer between nodes farther apart on the ring" do
@@ -196,7 +220,7 @@ defmodule KadexSite.NetworkTest do
 
   test "reset configures both initial nodes and nodes added later" do
     assert %{snapshot: %{k: 2, ttl_seconds: 1}} = call(["reset", 3, 2, 1])
-    assert %{node: %{key: key}} = call(["add_node"])
+    %{key: key} = add_and_wait()
     assert %{inspection: %{k: 2}} = call(["inspect", key])
     assert %{count: 2} = call(["put", "city", "Madrid"])
     assert %{count: 2} = call(["delete", "city"])
@@ -226,10 +250,15 @@ defmodule KadexSite.NetworkTest do
     assert {:error, _} = call(["delete", "city", "Madrid"])
     assert %{ok: true} = call(["reset", 0])
     assert {:error, _message} = call(["inspect", 999])
-    assert {:error, _message} = call(["lookup", 999, 1])
-    assert {:error, _message} = call(["lookup", 1, "not-an-id"])
+    assert {:error, _message} = call(["lookup", 1, 2])
     assert {:error, _message} = call(["unknown"])
     assert %{ok: true, snapshot: %{count: 0}} = call(["snapshot"])
+  end
+
+  defp add_and_wait do
+    assert %{node: %{key: key, joining: true}} = call(["add_node"])
+    assert_receive {:kadex_trace, %{change: "joined", node: %{key: ^key} = node}}, 2_000
+    node
   end
 
   defp call(request) do

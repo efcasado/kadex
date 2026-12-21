@@ -31,6 +31,12 @@ Choose **K** and **TTL** in the toolbar. Edits leave the current nodes and
 their data intact until you press **Reset**. Reset clears the data and starts
 five nodes with the selected settings. Nodes added later inherit them too.
 
+**Add node** starts a join in the background. A dashed node border marks
+a join in progress. You can add more nodes, inspect or stop them, reset the
+cluster or run a store operation while nodes join. The playground chooses a
+random node that has finished joining to start each store operation.
+The limit of 20 nodes includes joins in progress.
+
 - **K** sets the number of contacts per routing bucket and the maximum
   number of copies targeted by a write. It ranges from 1 to 10 and defaults to 4.
 - **TTL** sets how long values and deletion markers live. It defaults to
@@ -52,10 +58,16 @@ outlines disappear as the copies expire. **Get** will then report a miss.
   Bucket arcs halve in size towards the node, and a chord connects it to each
   contact. Select the same node again, click the empty canvas or press
   Escape to close the table.
-- **Live traffic.** Every few seconds a random node looks up a random
-  identifier. After a store operation, the playground waits at least five
-  seconds before starting another background lookup so you can read the result.
-- **Events.** The six most recent events appear below the ring, newest first.
+- **Maintenance.** After joins finish, the only traffic comes from Kadex
+  maintenance and your store operations. A quiet ring is normal. Nodes check
+  every 7.5 seconds for buckets idle for 30 seconds and refresh them with
+  `find_node`. Pings are conditional. Try reducing K to 2, resetting and
+  adding nodes to put pressure on full buckets. A contact that replied in
+  the past 7.5 seconds is spared a full-bucket probe.
+- **Events.** Up to six recent events appear below the ring, newest first.
+  **Join lookup** and **Bucket refresh** identify completed lookups by their
+  telemetry reason. The latest result stays in the feed for at least
+  five seconds during bursts of maintenance.
   Look here for returned values, write counts and errors. Hover over a
   message to highlight its nodes and pair it with its reply.
   A timeout brings the request back to the top or adds a notice if the
@@ -79,10 +91,10 @@ contains the stored value.
 
 The playground transport delays each message by 160 to 580 ms. Nodes farther
 apart on the ring take longer to reach each other. The animation uses the
-same delay. The demo supports up to ten nodes (`k: 4` by default,
-`alpha: 2`, a request timeout above the slowest round trip and
-`stale_after: 2`). IDs are deterministic only to keep the picture stable across
-resets.
+same delay. The demo uses `alpha: 2`, `stale_after: 2` and a request timeout
+above the slowest round trip. Only the demo shortens `refresh_interval`
+and `check_after` from their library defaults of one hour and 15 minutes.
+IDs are deterministic to keep the picture stable across resets.
 
 ## Local development
 

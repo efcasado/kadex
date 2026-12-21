@@ -1,10 +1,9 @@
 import { createStore, describeCopies, describeResult, liveKeysByNode } from "./store.js";
 import { Popcorn } from "@swmansion/popcorn";
-import { createRing, idFraction, labelForKey, messageFamily, isReply, randomId, shortId } from "./ring.js";
+import { createRing, idFraction, labelForKey, messageFamily, isReply, shortId } from "./ring.js";
 
 const INITIAL_NODES = 5;
 const JOIN_STAGGER_MS = 450;
-const TRAFFIC_INTERVAL_MS = 2_600;
 const LOG_SIZE = 6;
 
 const byId = (id) => document.getElementById(id);
@@ -30,13 +29,12 @@ const elements = {
 
 const state = {
   popcorn: null,
-  snapshot: { nodes: [], count: 0, max_nodes: 10 },
+  snapshot: { nodes: [], count: 0, max_nodes: 0 },
   selected: null,
   busy: true,
   ready: false,
   failed: false,
-  trafficInFlight: false,
-  resumeTrafficAt: 0,
+  adding: false,
   startedAt: performance.now(),
   inspectionSequence: 0,
   inspectionFrame: null,
@@ -67,10 +65,12 @@ function setBusy(busy) {
 function updateControls() {
   const hasSelection = state.selected !== null;
   const unavailable = state.busy || state.failed || !state.ready;
-  elements.addNode.disabled = unavailable || state.snapshot.count >= state.snapshot.max_nodes;
+  const full = state.snapshot.count >= state.snapshot.max_nodes;
+  elements.addNode.disabled = unavailable || state.adding || full;
+  elements.addNode.title = full && state.ready ? "Stop a node to add another" : "";
   elements.reset.disabled = elements.k.disabled = elements.ttl.disabled = unavailable;
   elements.removeNode.disabled = unavailable || !hasSelection;
-  store.disable(unavailable || state.snapshot.count === 0);
+  store.disable(unavailable || !state.snapshot.nodes.some((node) => !node.joining));
 }
 
 function updateSettings() {
@@ -301,7 +301,9 @@ function stamp() {
 function appendLog(row) {
   elements.log.prepend(row);
   if (elements.log.childElementCount > LOG_SIZE) {
-    const oldest = elements.log.lastElementChild;
+    // A burst of maintenance packets can fill the feed in under a second.
+    let oldest = elements.log.lastElementChild;
+    if (Number(oldest.dataset.keepUntil) > performance.now()) oldest = oldest.previousElementSibling;
     if (oldest.matches(":hover")) ring.highlight();
     oldest.remove();
   }
@@ -313,13 +315,14 @@ function logSystem(text, extra) {
   row.title = text;
   row.append(element("time", "log-time", stamp()), element("span", "log-text", text));
   appendLog(row);
+  return row;
 }
 
 function logResult(text, isError = false) {
-  logSystem(text, isError ? "is-error" : "is-result");
+  elements.log.querySelector("[data-keep-until]")?.removeAttribute("data-keep-until");
+  const row = logSystem(text, isError ? "is-error" : "is-result");
+  row.dataset.keepUntil = String(performance.now() + 5_000);
   elements.announcement.textContent = text;
-  // Leave time to read the result before the next background lookup.
-  state.resumeTrafficAt = performance.now() + 5_000;
 }
 
 function pairRows(requestId, on) {
@@ -371,17 +374,20 @@ function handleTimeout(event) {
 
 function handleLookup(event) {
   const queries = event.queries === 1 ? "1 query" : `${event.queries} queries`;
-  logSystem(`Lookup ${labelForKey(event.key)} · ${queries} · ${event.duration} ms`);
+  const reason = event.reason === "refresh" ? "Bucket refresh" : "Join lookup";
+  logSystem(`${reason} · Node ${labelForKey(event.key)} · ${queries} · ${event.duration} ms`);
   scheduleInspection(event.key);
 }
 
-function handleNodeEvent({ change, node }) {
+function handleNodeEvent({ change, node, bootstrap, error }) {
   const nodes = state.snapshot.nodes.filter((other) => other.key !== node.key);
-  if (change === "started") nodes.push(node);
-  else store.remove(node.key);
+  if (change === "stopped") store.remove(node.key);
+  else nodes.push(node);
   nodes.sort((left, right) => left.id.localeCompare(right.id));
   applySnapshot({ ...state.snapshot, nodes, count: nodes.length });
-  logSystem(`Node ${node.label} ${change}`);
+  if (error) return logResult(error, true);
+  const through = bootstrap ? ` through Node ${labelForKey(bootstrap)}` : "";
+  logSystem(`Node ${node.label} ${change}${through}`);
 }
 
 function handleProtocolEvent(event) {
@@ -433,37 +439,34 @@ async function runAction(action) {
   }
 }
 
-async function joinNode() {
-  const payload = await callNetwork(["add_node"]);
-  applySnapshot(payload.snapshot);
-  const through = payload.bootstrap ? ` through Node ${labelForKey(payload.bootstrap)}` : "";
-  logSystem(`Node ${payload.node.label} joined${through}`);
-  return payload;
-}
-
 async function buildNetwork(count) {
   const { snapshot } = await callNetwork(["reset", 0, Number(elements.k.value), Number(elements.ttl.value)]);
   closeInspector();
   ring.clear();
   elements.log.replaceChildren();
   elements.announcement.textContent = "";
-  state.resumeTrafficAt = 0;
   state.startedAt = performance.now();
   store.reset();
   applySnapshot(snapshot);
   updateSettings();
-  await joinNode();
-
-  const joins = [];
-  for (let index = 1; index < count; index += 1) {
-    joins.push(joinNode());
-    if (index < count - 1) await sleep(JOIN_STAGGER_MS);
+  for (let index = 0; index < count; index += 1) {
+    if (index > 0) await sleep(JOIN_STAGGER_MS);
+    await callNetwork(["add_node"]);
   }
-  await Promise.all(joins);
 }
 
-function addNode() {
-  return runAction(joinNode);
+async function addNode() {
+  // Only wait for the VM to accept the node. Its join finishes via events.
+  state.adding = true;
+  updateControls();
+  try {
+    await callNetwork(["add_node"]);
+  } catch (error) {
+    logResult(error.message, true);
+  } finally {
+    state.adding = false;
+    updateControls();
+  }
 }
 
 function removeNode() {
@@ -471,8 +474,7 @@ function removeNode() {
   if (key === null) return;
 
   return runAction(async () => {
-    const payload = await callNetwork(["remove_node", key]);
-    applySnapshot(payload.snapshot);
+    await callNetwork(["remove_node", key]);
   });
 }
 
@@ -488,23 +490,6 @@ function runStore(action, name, value) {
     const route = `${action.toUpperCase()} via Node ${labelForKey(result.source)}`;
     logResult(`${route} · ${summary}`, Boolean(result.conflict));
   });
-}
-
-async function trafficTick() {
-  if (!state.ready || state.failed || state.busy || state.trafficInFlight) return;
-  if (document.visibilityState !== "visible" || performance.now() < state.resumeTrafficAt) return;
-  const nodes = state.snapshot.nodes;
-  if (nodes.length < 2) return;
-
-  state.trafficInFlight = true;
-  try {
-    const source = nodes[Math.floor(Math.random() * nodes.length)];
-    await callNetwork(["lookup", source.key, randomId()]);
-  } catch {
-    // Background traffic is best effort: a node may stop mid-lookup.
-  } finally {
-    state.trafficInFlight = false;
-  }
 }
 
 async function boot() {
@@ -548,8 +533,6 @@ byId("ring").addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.selected !== null) dismissInspector();
 });
-
-window.setInterval(trafficTick, TRAFFIC_INTERVAL_MS);
 
 updateControls();
 boot();

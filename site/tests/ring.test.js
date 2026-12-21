@@ -10,7 +10,6 @@ import {
   messageFamily,
   normalizeId,
   pointForId,
-  randomId,
   shortId,
 } from "../src/ring.js";
 
@@ -44,18 +43,6 @@ test("draws requests and replies on different curves", () => {
   assert.match(reply, /^M /);
   assert.notEqual(request, reply);
   assert.throws(() => curvePath(from, from, "PING"), /identical points/);
-});
-
-test("creates random 20-byte identifiers", () => {
-  const fakeRandom = {
-    getRandomValues(bytes) {
-      bytes.forEach((_, index) => { bytes[index] = index; });
-      return bytes;
-    },
-  };
-
-  assert.equal(randomId(fakeRandom), "000102030405060708090a0b0c0d0e0f10111213");
-  assert.equal(randomId(fakeRandom).length, 40);
 });
 
 test("partitions the ring into buckets that halve towards the node", () => {

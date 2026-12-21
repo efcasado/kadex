@@ -638,6 +638,11 @@ code {
   pointer-events: none;
 }
 
+.node.is-joining .node-core {
+  stroke: var(--accent-bright);
+  stroke-dasharray: 4 3;
+}
+
 .node:focus-visible .node-halo {
   stroke: var(--accent-bright);
 }
@@ -1344,6 +1349,15 @@ code {
   .center-title { font-size: 35px; }
   .center-caption { font-size: 20px; }
   .ring-scale-label, .band-label { font-size: 17px; }
+}
+
+/* Leave room for halos when adjacent nodes are only 46 SVG units apart. */
+.is-dense .node-hit { r: 23px; }
+.is-dense .node-halo { r: 21px; }
+
+@container (max-width: 580px) {
+  .is-dense .node-core { r: 17px; }
+  .is-dense .node-label { font-size: 16px; }
 }
 
 @media (min-width: 721px) and (max-height: 880px) {
