@@ -6,6 +6,7 @@ import {
   curvePath,
   idFraction,
   isReply,
+  keyPoint,
   labelForKey,
   messageFamily,
   normalizeId,
@@ -44,6 +45,18 @@ test("draws requests and replies on different curves", () => {
   assert.match(reply, /^M /);
   assert.notEqual(request, reply);
   assert.throws(() => curvePath(from, from, "PING"), /identical points/);
+});
+
+test("keys share the node track and leave space for nearby nodes and keys", () => {
+  const node = pointForId(ZERO_ID);
+  assert.deepEqual(keyPoint(ZERO_ID, [], []), node);
+  const first = keyPoint(ZERO_ID, [node], []);
+  const second = keyPoint(ZERO_ID, [node], [first]);
+  for (const point of [first, second]) {
+    assert.ok(Math.abs(Math.hypot(point.x - 320, point.y - 320) - 214) < 1e-8);
+    assert.ok(Math.hypot(point.x - node.x, point.y - node.y) >= 41);
+  }
+  assert.notDeepEqual(first, second);
 });
 
 test("creates random 20-byte identifiers", () => {

@@ -8,8 +8,9 @@ Tap **Show all** to see the last 25 events.
 
 ## Try it
 
-1. Press **Put** to store `Madrid` under `city`. The diamond marks the key.
-   Pink rings show the nodes holding copies. Kadex chooses up to four nodes
+1. Press **Put** to store `Madrid` under `city`. Diamonds mark keys on the
+   same track as the nodes. Select a diamond or a row in **Keys** to see
+   which nodes hold copies. Kadex chooses up to four nodes
    by XOR distance, so they can be far apart on the circle.
 2. Pick **Get** from the arrow beside **Put**, then press **Get**. Each
    operation starts at a random live node. A node with a local copy can
@@ -28,10 +29,13 @@ stay in the browser. Reloading clears the network.
 - **The ring.** Nodes sit at their 160-bit identifiers. Messages travel between
   them as packets: lookups (`find_node`, `nodes`) in violet, liveness checks
   (`ping`, `pong`) in amber and data messages in pink. Replies are hollow.
-- **Routing tables.** Selecting a node splits the ring into its buckets, arcs
-  that halve in size towards the node, and draws a chord to each contact. The
-  inspector shows the same buckets as `k` slots that fill, go stale and get
-  replaced live.
+- **Routing tables.** Select a node to replace **Keys** with its inspector.
+  Bucket arcs halve in size towards the node, and a chord connects it to each
+  contact. Select the same node again, close the inspector or press Escape to
+  return to **Keys**.
+- **Key placement.** Nearby diamonds shift slightly along the track to keep
+  symbols distinct. If a cluster is too crowded, select a key in **Keys** to
+  give it priority. The stored identifiers and routing decisions stay the same.
 - **Live traffic.** Every few seconds a random node looks up a random
   identifier, so tables keep changing and a stopped node's contacts turn stale.
 - **Events.** New events appear at the top. Hover over a message to highlight

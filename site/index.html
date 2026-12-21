@@ -105,19 +105,13 @@
           </section>
 
           <aside class="side">
-            <section class="panel keys-panel" aria-label="Network keys">
+            <section class="panel keys-panel" id="keys-panel" aria-label="Network keys">
               <div class="section-head"><h2>Keys</h2><span class="section-note" id="key-count">0 keys</span></div>
               <div id="keys"></div>
               <p id="keys-empty">Put a value to see which nodes store it. Each operation starts at a random node.</p>
             </section>
-            <section class="panel inspector" aria-label="Node inspector">
-              <div class="inspector-empty" id="inspector-empty">
-                <div class="section-head"><h2>Nodes</h2><span class="section-note">routing tables</span></div>
-                <p>Select a node to explore its contacts and buckets.</p>
-                <div class="node-picker" id="node-picker" aria-label="Nodes"></div>
-              </div>
-
-              <div class="inspector-content" id="inspector-content" hidden>
+            <section class="panel inspector" id="inspector" aria-label="Node inspector" hidden>
+              <div class="inspector-content" id="inspector-content">
                 <div class="inspector-header">
                   <div>
                     <p class="panel-kicker">Inspecting</p>

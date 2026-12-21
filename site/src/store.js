@@ -112,21 +112,23 @@ export function createStore({ run, focus }) {
       }
       row.append(name, id, holders);
       row.setAttribute("aria-label", `${record.name}, ${labels.join(", ")}`);
-      row.addEventListener("click", () => {
-        if (submit.disabled) return;
-        active = record;
-        key.value = record.name;
-        key.setCustomValidity("");
-        select("get");
-        focus(record);
-        render();
-        submit.focus({ preventScroll: true });
-      });
+      row.addEventListener("click", () => selectKey(record));
       rows.push(row);
     }
     list.replaceChildren(...rows);
     document.getElementById("keys-empty").hidden = rows.length > 0;
     document.getElementById("key-count").textContent = rows.length ? "copies by node" : "0 keys";
+  }
+
+  function selectKey(record) {
+    if (submit.disabled) return;
+    active = record;
+    key.value = record.name;
+    key.setCustomValidity("");
+    select("get");
+    focus(record);
+    render();
+    submit.focus({ preventScroll: true });
   }
 
   function start(event) {
@@ -166,5 +168,9 @@ export function createStore({ run, focus }) {
     if (disabled) setMenu(false);
   }
 
-  return { start, entry, remove, reset, disable, get active() { return active; } };
+  return {
+    start, entry, remove, reset, disable, selectKey,
+    get active() { return active; },
+    get records() { return records.values(); },
+  };
 }

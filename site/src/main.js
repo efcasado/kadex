@@ -20,9 +20,8 @@ const elements = {
   bootMessage: byId("boot-message"),
   log: byId("log"),
   actionStatus: byId("action-status"),
-  inspectorEmpty: byId("inspector-empty"),
-  inspectorContent: byId("inspector-content"),
-  nodePicker: byId("node-picker"),
+  keysPanel: byId("keys-panel"),
+  inspector: byId("inspector"),
   closeInspector: byId("close-inspector"),
   inspectorNodeLabel: byId("inspector-node-label"),
   statContacts: byId("stat-contacts"),
@@ -49,7 +48,10 @@ const state = {
   bucketSignatures: new Map(),
 };
 
-const ring = createRing(byId("ring"), { onSelect: selectNode });
+const ring = createRing(byId("ring"), {
+  onSelect: selectNode,
+  onKey: (record) => store.selectKey(record),
+});
 const store = createStore({
   run: runStore,
   focus(record) {
@@ -101,7 +103,7 @@ function updateSelection() {
   const node = nodeByKey(state.selected);
   const record = store.active;
   ring.updateSelection(state.selected);
-  ring.setData(record);
+  ring.setData(record, store.records);
   if (node) {
     ring.setCenter(`Node ${node.label}`, shortId(node.id));
   } else if (record) {
@@ -115,8 +117,8 @@ function updateSelection() {
 
 function updateInspectorVisibility() {
   const hasSelection = state.selected !== null;
-  elements.inspectorEmpty.hidden = hasSelection;
-  elements.inspectorContent.hidden = !hasSelection;
+  elements.keysPanel.hidden = hasSelection;
+  elements.inspector.hidden = !hasSelection;
 }
 
 function closeInspector() {
@@ -140,25 +142,9 @@ function applySnapshot(snapshot) {
     closeInspector();
   }
 
-  renderNodePicker();
   updateInspectorVisibility();
   updateSelection();
   updateControls();
-}
-
-function renderNodePicker() {
-  elements.nodePicker.replaceChildren();
-
-  for (const node of [...state.snapshot.nodes].sort((left, right) => left.key - right.key)) {
-    const button = element("button", "picker-node");
-    button.type = "button";
-    button.title = node.id;
-    button.append(element("strong", "", node.label), element("code", "", node.short_id));
-    button.addEventListener("click", () => selectNode(node.key));
-    button.addEventListener("mouseenter", () => ring.highlight({ key: node.key }));
-    button.addEventListener("mouseleave", () => ring.highlight());
-    elements.nodePicker.append(button);
-  }
 }
 
 function renderInspectorHeader() {
@@ -401,7 +387,7 @@ function handleProtocolEvent(event) {
 
 async function selectNode(key) {
   if (key === state.selected) {
-    await refreshInspection({ quiet: false });
+    closeInspector();
     return;
   }
 

@@ -125,7 +125,21 @@ function replicaPath(from, to) {
 
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
-export function createRing(container, { onSelect }) {
+// Project onto the same track as the nodes. If symbols would overlap,
+// nudge the diamond along the track by the smallest whole degree that fits.
+export function keyPoint(id, nodePoints, keyPoints) {
+  const fraction = idFraction(id);
+  for (let step = 0; step <= 24; step += 1) {
+    const degrees = step % 2 ? (step + 1) / 2 : -step / 2;
+    const point = pointAt(fraction + degrees / 360, NODE_RADIUS);
+    const distance = (other) => Math.hypot(point.x - other.x, point.y - other.y);
+    if (nodePoints.every((node) => distance(node) >= 41) &&
+        keyPoints.every((key) => distance(key) >= 31)) return point;
+  }
+  return null;
+}
+
+export function createRing(container, { onSelect, onKey }) {
   container.innerHTML = `
     <svg class="topology" viewBox="0 0 640 640" role="group" aria-label="Kadex identifier ring">
       <defs>
@@ -148,13 +162,14 @@ export function createRing(container, { onSelect }) {
       <circle class="ring-track" cx="320" cy="320" r="${NODE_RADIUS}" />
       <g class="band-layer" aria-hidden="true"></g>
       <g class="route-layer" aria-hidden="true"></g>
-      <g class="target-layer" aria-hidden="true"></g>
+      <g class="replica-layer" aria-hidden="true"></g>
       <g class="ring-center" aria-hidden="true">
         <circle cx="320" cy="320" r="92" fill="url(#center-fade)" />
         <text class="center-title" x="320" y="314" text-anchor="middle"></text>
         <text class="center-caption" x="320" y="342" text-anchor="middle"></text>
       </g>
       <g class="message-layer" aria-hidden="true"></g>
+      <g class="key-layer"></g>
       <g class="node-layer"></g>
     </svg>
   `;
@@ -164,7 +179,8 @@ export function createRing(container, { onSelect }) {
   const messageLayer = layer("message-layer");
   const routeLayer = layer("route-layer");
   const bandLayer = layer("band-layer");
-  const targetLayer = layer("target-layer");
+  const replicaLayer = layer("replica-layer");
+  const keyLayer = layer("key-layer");
   const centerTitle = layer("center-title");
   const centerCaption = layer("center-caption");
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -388,37 +404,61 @@ export function createRing(container, { onSelect }) {
     }
   }
 
-  function setData(record) {
-    targetLayer.replaceChildren();
+  function drawKey(record, point, active) {
+    const marker = svg("g", {
+      class: active ? "key-marker is-active" : "key-marker",
+      transform: `translate(${point.x} ${point.y})`,
+      role: "button",
+      tabindex: "0",
+      "aria-label": `Show key ${record.name}`,
+      "aria-pressed": active,
+    });
+    marker.append(
+      svg("title", {}, `${record.name} · ${record.id}`),
+      svg("circle", { class: "key-hit", r: 16 }),
+      svg("circle", { class: "key-disc", r: active ? 14 : 11 }),
+      svg("path", { d: active ? "M0 -7 7 0 0 7 -7 0Z" : "M0 -6 6 0 0 6 -6 0Z" }),
+    );
+    marker.addEventListener("click", () => onKey(record));
+    marker.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onKey(record);
+      }
+    });
+    keyLayer.append(marker);
+  }
+
+  function setData(active, records = []) {
+    replicaLayer.replaceChildren();
+    keyLayer.replaceChildren();
+    const nodePoints = [];
     for (const entry of nodes.values()) {
-      const kind = record?.holders.get(entry.key);
+      if (!entry.ghost) nodePoints.push(entry.point);
+      const kind = selected === null && active?.holders.get(entry.key);
       entry.group.classList.toggle("has-copy", kind === "value");
       entry.group.classList.toggle("has-tombstone", kind === "tombstone");
     }
-    if (!record) return;
+    if (!active) return;
 
-    // Keep the key inside the track so a nearby node can never obscure it.
-    const point = pointAt(idFraction(record.id), NODE_RADIUS - 44);
-    const tick = pointForId(record.id);
-    if (selected === null) {
+    // Give the active key priority. Dense clusters remain selectable in Keys.
+    const points = [];
+    for (const record of new Set([active, ...records])) {
+      if (!record.holders.size && record !== active) continue;
+      const point = keyPoint(record.id, nodePoints, points);
+      if (!point) continue;
+      points.push(point);
+      drawKey(record, point, record === active && selected === null);
+      if (record !== active || selected !== null) continue;
       for (const [key, kind] of record.holders) {
         const node = nodes.get(key);
         if (!node || node.ghost) continue;
-        targetLayer.append(svg("path", {
+        replicaLayer.append(svg("path", {
           class: `replica-link ${kind}`,
           d: replicaPath(point, node.point),
         }));
       }
     }
-
-    const marker = svg("g", { class: "key-marker", transform: `translate(${point.x} ${point.y})` });
-    marker.append(
-      svg("title", {}, `${record.name} · ${record.id}`),
-      svg("line", { x2: tick.x - point.x, y2: tick.y - point.y }),
-      svg("circle", { r: 15 }),
-      svg("path", { d: "M0 -8 8 0 0 8 -8 0Z" }),
-    );
-    targetLayer.append(marker);
   }
 
   function flash(entry, className) {
