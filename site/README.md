@@ -8,13 +8,14 @@ events together, just like the desktop view.
 
 ## Try it
 
-1. Press **Put** to store `Madrid` under `city`. Diamonds mark keys on the
-   same track as the nodes. Select a diamond or a row in **Keys** to see
-   which nodes hold copies. Kadex chooses up to four nodes
-   by XOR distance, so they can be far apart on the circle.
-2. Pick **Get** from the arrow beside **Put**, then press **Get**. Each
-   operation starts at a random live node. A node with a local copy can
-   answer immediately, without sending a packet.
+1. Press **Put** to store `Madrid` under `city`. A pink outline marks each
+   node holding a copy of `city`. The badge counts all live keys on that node.
+   Kadex chooses up to four nodes by XOR distance, so they can be far apart
+   on the circle.
+2. Pick **Get** from the arrow beside **Put**, then press **Get**. The
+   random node that starts the operation pulses. Look in **Events** for the
+   value. The outlines show every holder, even when a node answers from its
+   local store without sending a packet.
 3. Use **Delete** and watch the rings turn dashed. These nodes now hold
    deletion markers (tombstones). Try **Get** again. A delete is best
    effort, so a former holder outside the closest four may still have a copy.
@@ -29,17 +30,18 @@ stay in the browser. Reloading clears the network.
 - **The ring.** Nodes sit at their 160-bit identifiers. Messages travel between
   them as packets: lookups (`find_node`, `nodes`) in violet, liveness checks
   (`ping`, `pong`) in amber and data messages in pink. Replies are hollow.
-- **Routing tables.** Select a node to replace **Keys** with its inspector.
+- **Inspector.** Select a node to see its keys and routing table. Select
+  a key in the inspector to prepare a Get. A deleted key stays in the
+  inspector until its tombstone expires and does not count towards the badge.
   Bucket arcs halve in size towards the node, and a chord connects it to each
   contact. Select the same node again, close the inspector or press Escape to
-  return to **Keys**.
-- **Key placement.** Nearby diamonds shift slightly along the track to keep
-  symbols distinct. If a cluster is too crowded, select a key in **Keys** to
-  give it priority. The stored identifiers and routing decisions stay the same.
+  return to the full ring.
 - **Live traffic.** Every few seconds a random node looks up a random
-  identifier, so tables keep changing and a stopped node's contacts turn stale.
+  identifier. After a store operation, the playground waits at least five
+  seconds before starting another background lookup so you can read the result.
 - **Events.** The six most recent events appear below the ring, newest first.
-  Hover over a message to highlight its nodes and pair it with its reply.
+  Look here for returned values, write counts and errors. Hover over a
+  message to highlight its nodes and pair it with its reply.
   A timeout brings the request back to the top or adds a notice if the
   original request has already left the feed.
 

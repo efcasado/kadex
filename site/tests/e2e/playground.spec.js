@@ -37,7 +37,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
 
   await page.locator('.node[data-key="1"]').click();
   await expect(page.locator("#inspector-content")).toBeVisible();
-  await expect(page.locator("#keys-panel")).toBeHidden();
+  await expect(page.locator("#inspector")).toBeVisible();
   await expect(page.locator("#inspector-node-label")).toHaveText("A");
   await expect(page.locator("#routing-table .bucket-row").first()).toBeVisible();
   await expect(page.locator(".band.is-filled").first()).toBeVisible();
@@ -46,7 +46,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.locator("#add-node").click();
   await expect(page.locator("#node-count")).toHaveText("6");
   await expect(page.locator("#routing-table .contact-chip").getByText("F", { exact: true })).toBeVisible();
-  await expect(page.locator("#action-status")).toContainText("Node F joined", { timeout: 20_000 });
+  await expect(page.locator("#log")).toContainText("Node F joined", { timeout: 20_000 });
   await expect(page.locator("#inspector-node-label")).toHaveText("A");
 
   async function run(action, value) {
@@ -57,31 +57,38 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
   }
 
-  const status = page.locator("#action-status");
+  await expect(page.locator("#action-status")).toHaveCount(0);
+  const result = page.locator("#log .is-result, #log .is-error").first();
   await run("put");
-  await expect(status).toContainText("stored");
+  await expect(result).toContainText("stored");
   await expect(page.locator(".node.has-copy")).toHaveCount(4);
-  await expect(page.locator(".replica-link.value")).toHaveCount(4);
-  await expect(page.locator("#keys .holders .value")).toHaveCount(4);
-  const radius = await page.locator(".key-marker").evaluate((marker) => {
-    const { e, f } = marker.transform.baseVal.getItem(0).matrix;
-    return Math.hypot(e - 320, f - 320);
-  });
-  expect(radius).toBeCloseTo(214);
-  await expect(page.locator("#keys-panel")).toBeVisible();
+  const holderIds = () => page.locator(".node.has-copy").evaluateAll((nodes) => nodes.map((node) => node.dataset.key));
+  const cityHolders = await holderIds();
+  await expect(page.locator(".node-count:visible")).toHaveCount(4);
   await expect(page.locator("#inspector")).toBeHidden();
   const firstNode = page.locator('.node[data-key="1"]');
   await firstNode.click();
-  await expect(page.locator("#keys-panel")).toBeHidden();
+  await expect(page.locator("#node-keys .value")).toHaveText("city");
+  await expect(page.locator("#inspector")).toBeVisible();
+  await page.locator("#node-keys .value").click();
+  await expect(page.locator("#run")).toHaveText("Get");
+  await expect(page.locator("#store-key")).toHaveValue("city");
+  await expect(page.locator("#inspector")).toBeHidden();
   await firstNode.click();
-  await expect(page.locator("#keys-panel")).toBeVisible();
+  await firstNode.click();
+  await expect(page.locator("#inspector")).toBeHidden();
   await firstNode.click();
   await page.keyboard.press("Escape");
-  await expect(page.locator("#keys-panel")).toBeVisible();
+  await expect(page.locator("#inspector")).toBeHidden();
 
   await page.locator("#store-key").fill("language");
   await run("put", "Elixir");
-  await expect(page.locator(".key-marker")).toHaveCount(2);
+  await expect(page.locator(".key-marker, .replica-link")).toHaveCount(0);
+  await expect(firstNode.locator(".node-count")).toHaveText("2");
+  await expect(page.locator("#keys-panel")).toHaveCount(0);
+  await run("get");
+  await expect(result).toContainText("language = Elixir");
+  await expect(page.locator(".node.has-copy")).toHaveCount(4);
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(600);
     await page.screenshot({ path: "docs/playground.png", fullPage: true });
@@ -89,10 +96,21 @@ test("playground runs real Kadex nodes", async ({ page }) => {
 
   await page.setViewportSize({ width: 390, height: 844 });
   if (process.env.CAPTURE === "1") {
-    await page.screenshot({ path: "docs/playground-mobile.png", fullPage: true });
+    const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    await page.setViewportSize({ width: 390, height });
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.screenshot({ path: "docs/playground-mobile.png" });
+    await page.setViewportSize({ width: 390, height: 844 });
   }
   await expect(page.getByRole("button", { name: "Show all" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Show key city" }).click();
+  const longValue = "a".repeat(250);
+  await page.locator("#store-key").fill("long");
+  await run("put", longValue);
+  await run("get");
+  await expect(result).toContainText(longValue);
+  const text = result.locator(".log-text");
+  expect(await text.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  await page.locator("#store-key").fill("city");
   await expect(page.locator("#run")).toHaveText("Get");
   await expect(page.locator("#store-key")).toHaveValue("city");
   await page.locator("#choose-action").click();
@@ -111,32 +129,39 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     expect(new Set(heights).size).toBe(1);
   }
   await run("get");
-  await expect(status).toContainText("city = Madrid");
+  await expect(result).toContainText("city = Madrid");
+  expect(await holderIds()).toEqual(cityHolders);
   await expect(page.locator("#value-field")).toBeHidden();
   await run("put", "London");
-  await expect(status).toContainText("Another value already exists");
+  await expect(result).toContainText("Another value already exists");
+  const held = Number(await firstNode.locator(".node-count").textContent());
   await run("delete");
-  await expect(status).toContainText("marked");
+  await expect(result).toContainText("marked");
+  await expect(firstNode.locator(".node-count")).toHaveText(String(held - 1));
   await expect(page.locator(".node.has-tombstone")).toHaveCount(4);
   await run("get");
-  await expect(status).toContainText("not found");
-  await page.locator('.node[data-key="1"]').click();
+  await expect(result).toContainText("not found");
+  await firstNode.click();
+  await expect(page.locator("#node-keys .tombstone")).toHaveText("city · deleted");
   await page.locator("#remove-node").click();
   await expect(page.locator("#node-count")).toHaveText("5");
-  await expect(page.locator("#keys-panel")).toBeVisible();
+  await expect(page.locator("#inspector")).toBeHidden();
 
-  // Leave fewer than k live peers so a lookup must try a stopped contact.
-  await page.locator('.node[data-key="6"]').click();
-  await page.locator("#remove-node").click();
-  await expect(page.locator("#node-count")).toHaveText("4");
+  // Leave one live node so fresh replies cannot push timeouts out of the feed.
+  for (const key of [6, 5, 4, 3]) {
+    await page.locator(`.node[data-key="${key}"]`).click();
+    await page.locator("#remove-node").click();
+    await expect(page.locator("#inspector")).toBeHidden();
+  }
+  await expect(page.locator("#node-count")).toHaveText("1");
   await page.locator("#store-key").fill("unknown");
   await run("get");
-  await expect(status).toContainText("not found");
+  await expect(result).toContainText("“unknown” was not found");
   const timeout = page.locator("#log .is-lost").first();
   await expect(timeout).toHaveAttribute("title", /timed out after \d+ ms/);
   await expect(page.locator("#log .log-row")).toHaveCount(6);
   await page.locator("#reset").click();
-  await expect(page.locator("#keys-empty")).toBeVisible();
-  await expect(page.locator(".key-marker")).toHaveCount(0);
+  await expect(page.locator(".node-count:visible")).toHaveCount(0);
+  await expect(page.locator(".node.has-copy, .node.has-tombstone")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

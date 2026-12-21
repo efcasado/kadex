@@ -113,33 +113,9 @@ function chordPath(from, to) {
   return `M ${from.x} ${from.y} Q ${controlX} ${controlY} ${to.x} ${to.y}`;
 }
 
-// Bend each link by a fraction of its length. A key can sit close to
-// a holder, where pulling the curve toward the center would fold it back.
-function replicaPath(from, to) {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const x = from.x + dx / 2 - dy * 0.14;
-  const y = from.y + dy / 2 + dx * 0.14;
-  return `M ${from.x} ${from.y} Q ${x} ${y} ${to.x} ${to.y}`;
-}
-
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
-// Project onto the same track as the nodes. If symbols would overlap,
-// nudge the diamond along the track by the smallest whole degree that fits.
-export function keyPoint(id, nodePoints, keyPoints) {
-  const fraction = idFraction(id);
-  for (let step = 0; step <= 24; step += 1) {
-    const degrees = step % 2 ? (step + 1) / 2 : -step / 2;
-    const point = pointAt(fraction + degrees / 360, NODE_RADIUS);
-    const distance = (other) => Math.hypot(point.x - other.x, point.y - other.y);
-    if (nodePoints.every((node) => distance(node) >= 41) &&
-        keyPoints.every((key) => distance(key) >= 31)) return point;
-  }
-  return null;
-}
-
-export function createRing(container, { onSelect, onKey }) {
+export function createRing(container, { onSelect }) {
   container.innerHTML = `
     <svg class="topology" viewBox="0 0 640 640" role="group" aria-label="Kadex identifier ring">
       <defs>
@@ -162,14 +138,12 @@ export function createRing(container, { onSelect, onKey }) {
       <circle class="ring-track" cx="320" cy="320" r="${NODE_RADIUS}" />
       <g class="band-layer" aria-hidden="true"></g>
       <g class="route-layer" aria-hidden="true"></g>
-      <g class="replica-layer" aria-hidden="true"></g>
       <g class="ring-center" aria-hidden="true">
         <circle cx="320" cy="320" r="92" fill="url(#center-fade)" />
         <text class="center-title" x="320" y="314" text-anchor="middle"></text>
         <text class="center-caption" x="320" y="342" text-anchor="middle"></text>
       </g>
       <g class="message-layer" aria-hidden="true"></g>
-      <g class="key-layer"></g>
       <g class="node-layer"></g>
     </svg>
   `;
@@ -179,8 +153,6 @@ export function createRing(container, { onSelect, onKey }) {
   const messageLayer = layer("message-layer");
   const routeLayer = layer("route-layer");
   const bandLayer = layer("band-layer");
-  const replicaLayer = layer("replica-layer");
-  const keyLayer = layer("key-layer");
   const centerTitle = layer("center-title");
   const centerCaption = layer("center-caption");
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -229,7 +201,13 @@ export function createRing(container, { onSelect, onKey }) {
       svg("circle", { class: "node-core", r: 15 }),
       svg("text", { class: "node-label", y: 4.5, "text-anchor": "middle" }, node.label),
     );
-    group.append(svg("title", {}, `Node ${node.label} · ${node.id}`), body);
+    // Place the count outside the track, away from the node label.
+    const x = (point.x - CENTER) * 26 / NODE_RADIUS;
+    const y = (point.y - CENTER) * 26 / NODE_RADIUS;
+    const badge = svg("g", { class: "node-count", transform: `translate(${x} ${y})`, display: "none" });
+    const count = svg("text", { "text-anchor": "middle", dy: "0.35em" });
+    badge.append(svg("circle", { r: 10 }), count);
+    group.append(svg("title", {}, `Node ${node.label} · ${node.id}`), body, badge);
     group.addEventListener("click", () => onSelect(node.key));
     group.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
@@ -239,7 +217,7 @@ export function createRing(container, { onSelect, onKey }) {
     });
     group.addEventListener("animationend", () => group.classList.remove("is-entering"), { once: true });
     nodeLayer.append(group);
-    return { key: node.key, id: node.id, label: node.label, point, group, ghostTimer: null };
+    return { key: node.key, id: node.id, label: node.label, point, group, badge, count, ghostTimer: null };
   }
 
   function retire(entry) {
@@ -279,7 +257,6 @@ export function createRing(container, { onSelect, onKey }) {
     nodeLayer.replaceChildren();
     clearMessages();
     setRoutes(null, []);
-    setData(null);
   }
 
   function setCenter(title, caption) {
@@ -404,61 +381,29 @@ export function createRing(container, { onSelect, onKey }) {
     }
   }
 
-  function drawKey(record, point, active) {
-    const marker = svg("g", {
-      class: active ? "key-marker is-active" : "key-marker",
-      transform: `translate(${point.x} ${point.y})`,
-      role: "button",
-      tabindex: "0",
-      "aria-label": `Show key ${record.name}`,
-      "aria-pressed": active,
-    });
-    marker.append(
-      svg("title", {}, `${record.name} · ${record.id}`),
-      svg("circle", { class: "key-hit", r: 16 }),
-      svg("circle", { class: "key-disc", r: active ? 14 : 11 }),
-      svg("path", { d: active ? "M0 -7 7 0 0 7 -7 0Z" : "M0 -6 6 0 0 6 -6 0Z" }),
-    );
-    marker.addEventListener("click", () => onKey(record));
-    marker.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        onKey(record);
-      }
-    });
-    keyLayer.append(marker);
-  }
-
-  function setData(active, records = []) {
-    replicaLayer.replaceChildren();
-    keyLayer.replaceChildren();
-    const nodePoints = [];
+  function setData(active, liveKeys) {
     for (const entry of nodes.values()) {
-      if (!entry.ghost) nodePoints.push(entry.point);
-      const kind = selected === null && active?.holders.get(entry.key);
+      const kind = !entry.ghost && selected === null && active?.holders.get(entry.key);
       entry.group.classList.toggle("has-copy", kind === "value");
       entry.group.classList.toggle("has-tombstone", kind === "tombstone");
-    }
-    if (!active) return;
-
-    // Give the active key priority. Dense clusters remain selectable in Keys.
-    const points = [];
-    for (const record of new Set([active, ...records])) {
-      if (!record.holders.size && record !== active) continue;
-      const point = keyPoint(record.id, nodePoints, points);
-      if (!point) continue;
-      points.push(point);
-      drawKey(record, point, record === active && selected === null);
-      if (record !== active || selected !== null) continue;
-      for (const [key, kind] of record.holders) {
-        const node = nodes.get(key);
-        if (!node || node.ghost) continue;
-        replicaLayer.append(svg("path", {
-          class: `replica-link ${kind}`,
-          d: replicaPath(point, node.point),
-        }));
+      const names = liveKeys.get(entry.key);
+      if (entry.ghost || !names) {
+        entry.badge.setAttribute("display", "none");
+      } else {
+        entry.count.textContent = names.length > 99 ? "99+" : String(names.length);
+        entry.badge.removeAttribute("display");
       }
+      if (entry.ghost) continue;
+      const hint = `Node ${entry.label} · ${entry.id}${names ? " · " + names.join(", ") : ""}`;
+      entry.group.querySelector("title").textContent = hint;
+      entry.group.setAttribute("aria-label", `Inspect ${hint}`);
     }
+  }
+
+  // Local reads may finish without sending a single packet.
+  function showOperation(key) {
+    const source = nodes.get(key);
+    if (source && !source.ghost && !reducedMotion.matches) ripple(source, "data");
   }
 
   function flash(entry, className) {
@@ -468,8 +413,8 @@ export function createRing(container, { onSelect, onKey }) {
     body.classList.add(className);
   }
 
-  function ripple(entry, kind) {
-    const circle = svg("circle", { class: `ripple kind-${messageFamily(kind)}`, r: 16 });
+  function ripple(entry, family) {
+    const circle = svg("circle", { class: `ripple kind-${family}`, r: 16 });
     entry.group.insertBefore(circle, entry.group.querySelector(".node-body"));
     circle.addEventListener("animationend", () => circle.remove(), { once: true });
   }
@@ -527,7 +472,7 @@ export function createRing(container, { onSelect, onKey }) {
         window.setTimeout(() => packet.group.remove(), 320);
         if (!packet.to.ghost) {
           flash(packet.to, "is-receiving");
-          ripple(packet.to, packet.kind);
+          ripple(packet.to, messageFamily(packet.kind));
         }
       }
     }
@@ -542,5 +487,5 @@ export function createRing(container, { onSelect, onKey }) {
     frame = null;
   }
 
-  return { render, clear, setCenter, updateSelection, setRoutes, highlight, setData, showMessage, clearMessages };
+  return { render, clear, setCenter, updateSelection, setRoutes, highlight, setData, showOperation, showMessage, clearMessages };
 }

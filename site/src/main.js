@@ -1,4 +1,4 @@
-import { createStore, describeCopies, describeResult } from "./store.js";
+import { createStore, describeCopies, describeResult, liveKeysByNode } from "./store.js";
 import { Popcorn } from "@swmansion/popcorn";
 import { createRing, labelForKey, messageFamily, isReply, randomId, shortId } from "./ring.js";
 
@@ -19,8 +19,8 @@ const elements = {
   vmStatusText: byId("vm-status-text"),
   bootMessage: byId("boot-message"),
   log: byId("log"),
-  actionStatus: byId("action-status"),
-  keysPanel: byId("keys-panel"),
+  announcement: byId("announcement"),
+  nodeKeys: byId("node-keys"),
   inspector: byId("inspector"),
   closeInspector: byId("close-inspector"),
   inspectorNodeLabel: byId("inspector-node-label"),
@@ -39,6 +39,7 @@ const state = {
   ready: false,
   failed: false,
   trafficInFlight: false,
+  resumeTrafficAt: 0,
   startedAt: performance.now(),
   messageCount: 0,
   recent: [],
@@ -48,17 +49,8 @@ const state = {
   bucketSignatures: new Map(),
 };
 
-const ring = createRing(byId("ring"), {
-  onSelect: selectNode,
-  onKey: (record) => store.selectKey(record),
-});
-const store = createStore({
-  run: runStore,
-  focus(record) {
-    closeInspector();
-    setStatus(`“${record.name}” · ${describeCopies(record)}. Get reads from a random node.`);
-  },
-});
+const ring = createRing(byId("ring"), { onSelect: selectNode });
+const store = createStore({ run: runStore, focus: closeInspector });
 const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 function element(tag, className, text) {
@@ -75,11 +67,6 @@ function nodeByKey(key) {
 function setVmStatus(status, text) {
   elements.vmStatus.dataset.state = status;
   elements.vmStatusText.textContent = text;
-}
-
-function setStatus(message, isError = false) {
-  elements.actionStatus.textContent = message;
-  elements.actionStatus.classList.toggle("is-error", isError);
 }
 
 function setBusy(busy) {
@@ -103,7 +90,8 @@ function updateSelection() {
   const node = nodeByKey(state.selected);
   const record = store.active;
   ring.updateSelection(state.selected);
-  ring.setData(record, store.records);
+  ring.setData(record, liveKeysByNode(store.records));
+  renderNodeKeys();
   if (node) {
     ring.setCenter(`Node ${node.label}`, shortId(node.id));
   } else if (record) {
@@ -115,10 +103,22 @@ function updateSelection() {
   }
 }
 
-function updateInspectorVisibility() {
-  const hasSelection = state.selected !== null;
-  elements.keysPanel.hidden = hasSelection;
-  elements.inspector.hidden = !hasSelection;
+function renderNodeKeys() {
+  elements.inspector.hidden = state.selected === null;
+  if (state.selected === null) return;
+
+  const chips = [];
+  for (const record of store.records) {
+    const kind = record.holders.get(state.selected);
+    if (!kind) continue;
+    const label = kind === "value" ? record.name : `${record.name} · deleted`;
+    const chip = element("button", `node-key ${kind}`, label);
+    chip.type = "button";
+    chip.title = `Select ${record.name} for Get`;
+    chip.addEventListener("click", () => store.selectKey(record));
+    chips.push(chip);
+  }
+  elements.nodeKeys.replaceChildren(...chips);
 }
 
 function closeInspector() {
@@ -128,7 +128,6 @@ function closeInspector() {
   state.bucketSignatures = new Map();
   ring.setRoutes(null, []);
   ring.highlight();
-  updateInspectorVisibility();
   updateSelection();
   updateControls();
 }
@@ -142,7 +141,6 @@ function applySnapshot(snapshot) {
     closeInspector();
   }
 
-  updateInspectorVisibility();
   updateSelection();
   updateControls();
 }
@@ -265,7 +263,7 @@ async function refreshInspection({ quiet = true } = {}) {
     if (sequence !== state.inspectionSequence || key !== state.selected) return;
     renderInspection(payload.inspection);
   } catch (error) {
-    if (!quiet && sequence === state.inspectionSequence) setStatus(error.message, true);
+    if (!quiet && sequence === state.inspectionSequence) logResult(error.message, true);
   }
 }
 
@@ -305,6 +303,13 @@ function logSystem(text, extra) {
   row.title = text;
   row.append(element("time", "log-time", stamp()), element("span", "log-text", text));
   appendLog(row);
+}
+
+function logResult(text, isError = false) {
+  logSystem(text, isError ? "is-error" : "is-result");
+  elements.announcement.textContent = text;
+  // Leave time to read the result before the next background lookup.
+  state.resumeTrafficAt = performance.now() + 5_000;
 }
 
 function pairRows(requestId, on) {
@@ -375,10 +380,8 @@ function handleNodeEvent({ change, node }) {
 function handleProtocolEvent(event) {
   if (event?.type === "operation") {
     store.start(event);
+    ring.showOperation(event.key);
     closeInspector();
-    const source = `${event.action.toUpperCase()} via Node ${labelForKey(event.key)}`;
-    setStatus(`${source} · ${event.name}…`);
-    logSystem(`${source} · ${event.name}`);
   }
   if (event?.type === "entry") {
     store.entry(event);
@@ -401,22 +404,20 @@ async function selectNode(key) {
   state.knownContacts = null;
   state.bucketSignatures = new Map();
   ring.setRoutes(null, []);
-  updateInspectorVisibility();
   updateSelection();
   updateControls();
   renderInspectorPlaceholder();
   await refreshInspection({ quiet: false });
 }
 
-async function runAction(pendingMessage, action) {
+async function runAction(action) {
   if (state.busy || state.failed) return;
   setBusy(true);
-  setStatus(pendingMessage);
 
   try {
     await action();
   } catch (error) {
-    setStatus(error.message, true);
+    logResult(error.message, true);
   } finally {
     setBusy(false);
   }
@@ -426,7 +427,6 @@ async function joinNode() {
   const payload = await callNetwork(["add_node"]);
   applySnapshot(payload.snapshot);
   const through = payload.bootstrap ? ` through Node ${labelForKey(payload.bootstrap)}` : "";
-  setStatus(`Node ${payload.node.label} joined${through}.`);
   logSystem(`Node ${payload.node.label} joined${through}`);
   return payload;
 }
@@ -435,6 +435,7 @@ async function buildNetwork(count) {
   closeInspector();
   ring.clear();
   elements.log.replaceChildren();
+  elements.announcement.textContent = "";
   store.reset();
   applySnapshot((await callNetwork(["reset", 0])).snapshot);
   await joinNode();
@@ -445,44 +446,39 @@ async function buildNetwork(count) {
     if (index < count - 1) await sleep(JOIN_STAGGER_MS);
   }
   await Promise.all(joins);
-
-  setStatus("Put a value on the ring or select a node to inspect it.");
 }
 
 function addNode() {
-  return runAction("A new node is joining…", joinNode);
+  return runAction(joinNode);
 }
 
 function removeNode() {
   const key = state.selected;
   if (key === null) return;
-  const label = labelForKey(key);
 
-  return runAction(`Stopping Node ${label}…`, async () => {
+  return runAction(async () => {
     const payload = await callNetwork(["remove_node", key]);
     applySnapshot(payload.snapshot);
-    setStatus(`Node ${label} stopped. Peers mark it stale once requests to it fail, and replace it when a new contact needs its slot.`);
   });
 }
 
 function resetNetwork() {
-  return runAction("Starting a fresh network…", () => buildNetwork(INITIAL_NODES));
+  return runAction(() => buildNetwork(INITIAL_NODES));
 }
 
 function runStore(action, name, value) {
-  return runAction("Choosing a random node…", async () => {
+  return runAction(async () => {
     const request = action === "put" ? [action, name, value] : [action, name];
     const result = await callNetwork(request);
     const summary = describeResult(action, name, result);
     const route = `${action.toUpperCase()} via Node ${labelForKey(result.source)}`;
-    setStatus(`${route} · ${summary}`, Boolean(result.conflict));
-    logSystem(`${route} · ${result.missing ? "not found" : result.conflict ?? "complete"}`);
+    logResult(`${route} · ${summary}`, Boolean(result.conflict));
   });
 }
 
 async function trafficTick() {
   if (!state.ready || state.failed || state.busy || state.trafficInFlight) return;
-  if (document.visibilityState !== "visible") return;
+  if (document.visibilityState !== "visible" || performance.now() < state.resumeTrafficAt) return;
   const nodes = state.snapshot.nodes;
   if (nodes.length < 2) return;
 
@@ -519,7 +515,6 @@ async function boot() {
   } catch (error) {
     state.failed = true;
     setVmStatus("error", "VM unavailable");
-    setStatus(error.message, true);
     elements.bootMessage.hidden = false;
     elements.bootMessage.querySelector("strong").textContent = "Couldn’t start the VM";
     elements.bootMessage.querySelector("span:last-child").textContent = error.message;

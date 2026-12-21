@@ -1,4 +1,14 @@
-import { labelForKey, shortId } from "./ring.js";
+export function liveKeysByNode(records) {
+  const keys = new Map();
+  for (const { name, holders } of records) {
+    for (const [node, kind] of holders) {
+      if (kind !== "value") continue;
+      if (!keys.has(node)) keys.set(node, []);
+      keys.get(node).push(name);
+    }
+  }
+  return keys;
+}
 
 export function describeCopies(record) {
   const count = [...record.holders.values()].filter((kind) => kind === "value").length;
@@ -30,7 +40,6 @@ export function createStore({ run, focus }) {
   const submit = document.getElementById("run");
   const choose = document.getElementById("choose-action");
   const menu = document.getElementById("operations");
-  const list = document.getElementById("keys");
   const records = new Map();
   let action = "put";
   let active = null;
@@ -87,47 +96,13 @@ export function createStore({ run, focus }) {
     run(action, key.value, value.value);
   });
 
-  function render() {
-    const rows = [];
-    for (const record of records.values()) {
-      if (!record.holders.size) continue;
-      const row = document.createElement("button");
-      row.className = "key-row";
-      row.title = record.id;
-      row.setAttribute("aria-pressed", String(active === record));
-      const name = document.createElement("strong");
-      name.textContent = record.name;
-      const id = document.createElement("code");
-      id.textContent = shortId(record.id);
-      const holders = document.createElement("span");
-      holders.className = "holders";
-      const labels = [];
-      for (const [node, kind] of [...record.holders].sort(([a], [b]) => a - b)) {
-        const badge = document.createElement("span");
-        badge.className = kind;
-        badge.textContent = labelForKey(node);
-        badge.title = `Node ${badge.textContent} · ${kind === "value" ? "stored" : "deleted"}`;
-        labels.push(badge.title);
-        holders.append(badge);
-      }
-      row.append(name, id, holders);
-      row.setAttribute("aria-label", `${record.name}, ${labels.join(", ")}`);
-      row.addEventListener("click", () => selectKey(record));
-      rows.push(row);
-    }
-    list.replaceChildren(...rows);
-    document.getElementById("keys-empty").hidden = rows.length > 0;
-    document.getElementById("key-count").textContent = rows.length ? "copies by node" : "0 keys";
-  }
-
   function selectKey(record) {
     if (submit.disabled) return;
     active = record;
     key.value = record.name;
     key.setCustomValidity("");
     select("get");
-    focus(record);
-    render();
+    focus();
     submit.focus({ preventScroll: true });
   }
 
@@ -135,7 +110,6 @@ export function createStore({ run, focus }) {
     if (active && !active.holders.size) records.delete(active.id);
     active = records.get(event.id) ?? { name: event.name, id: event.id, holders: new Map() };
     records.set(event.id, active);
-    render();
   }
 
   function entry({ id, kind, key: node }) {
@@ -143,7 +117,6 @@ export function createStore({ run, focus }) {
     if (!record) return;
     if (kind === "removed") record.holders.delete(node);
     else record.holders.set(node, kind);
-    render();
   }
 
   function remove(node) {
@@ -151,7 +124,6 @@ export function createStore({ run, focus }) {
       record.holders.delete(node);
       if (!record.holders.size && active !== record) records.delete(record.id);
     }
-    render();
   }
 
   function reset() {
@@ -160,7 +132,6 @@ export function createStore({ run, focus }) {
     form.reset();
     key.setCustomValidity("");
     select("put");
-    render();
   }
 
   function disable(disabled) {

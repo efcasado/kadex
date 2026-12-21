@@ -78,7 +78,6 @@
 
         <div class="workspace">
           <section class="stage" aria-label="Identifier ring">
-            <p class="action-status" id="action-status" role="status"></p>
             <div class="stage-canvas">
               <div id="ring" class="ring-container"></div>
               <div class="boot-message" id="boot-message" role="status">
@@ -91,6 +90,7 @@
               <li class="kind-lookup"><i></i>lookup</li>
               <li class="kind-liveness"><i></i>ping</li>
               <li class="kind-data"><i></i>data</li>
+              <li class="kind-data"><b aria-hidden="true">#</b>keys held</li>
               <li class="kind-route"><i></i>contact</li>
             </ul>
           </section>
@@ -101,15 +101,11 @@
               <span class="section-note">newest first</span>
             </div>
             <ol class="log" id="log"></ol>
+            <span class="sr-only" id="announcement" role="status"></span>
           </section>
 
-          <aside class="side">
-            <section class="panel keys-panel" id="keys-panel" aria-label="Network keys">
-              <div class="section-head"><h2>Keys</h2><span class="section-note" id="key-count">0 keys</span></div>
-              <div id="keys"></div>
-              <p id="keys-empty">Put a value to see which nodes store it. Each operation starts at a random node.</p>
-            </section>
-            <section class="panel inspector" id="inspector" aria-label="Node inspector" hidden>
+          <aside class="side" id="inspector" aria-label="Node inspector" hidden>
+            <section class="panel inspector">
               <div class="inspector-content" id="inspector-content">
                 <div class="inspector-header">
                   <div>
@@ -120,6 +116,7 @@
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" /></svg>
                   </button>
                 </div>
+                <div id="node-keys" aria-label="Keys on this node"></div>
                 <dl class="inspector-stats" id="inspector-summary">
                   <div><dt>Contacts</dt><dd id="stat-contacts">–</dd></div>
                   <div><dt>Buckets</dt><dd id="stat-buckets">–</dd></div>
