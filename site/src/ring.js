@@ -79,6 +79,7 @@ export function isReply(kind) {
 export function messageFamily(kind) {
   if (kind === "FIND_NODE" || kind === "NODES") return "lookup";
   if (kind === "PING" || kind === "PONG") return "liveness";
+  if (["STORE", "DELETE", "ACCEPTED", "REFUSED", "EXISTS", "DELETED", "FIND_VALUE", "VALUE"].includes(kind)) return "data";
   return "other";
 }
 
@@ -112,6 +113,16 @@ function chordPath(from, to) {
   return `M ${from.x} ${from.y} Q ${controlX} ${controlY} ${to.x} ${to.y}`;
 }
 
+// Bend each link by a fraction of its length. A key can sit close to
+// a holder, where pulling the curve toward the center would fold it back.
+function replicaPath(from, to) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const x = from.x + dx / 2 - dy * 0.14;
+  const y = from.y + dy / 2 + dx * 0.14;
+  return `M ${from.x} ${from.y} Q ${x} ${y} ${to.x} ${to.y}`;
+}
+
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 export function createRing(container, { onSelect }) {
@@ -137,13 +148,13 @@ export function createRing(container, { onSelect }) {
       <circle class="ring-track" cx="320" cy="320" r="${NODE_RADIUS}" />
       <g class="band-layer" aria-hidden="true"></g>
       <g class="route-layer" aria-hidden="true"></g>
+      <g class="target-layer" aria-hidden="true"></g>
       <g class="ring-center" aria-hidden="true">
         <circle cx="320" cy="320" r="92" fill="url(#center-fade)" />
         <text class="center-title" x="320" y="314" text-anchor="middle"></text>
         <text class="center-caption" x="320" y="342" text-anchor="middle"></text>
       </g>
       <g class="message-layer" aria-hidden="true"></g>
-      <g class="target-layer" aria-hidden="true"></g>
       <g class="node-layer"></g>
     </svg>
   `;
@@ -252,7 +263,7 @@ export function createRing(container, { onSelect }) {
     nodeLayer.replaceChildren();
     clearMessages();
     setRoutes(null, []);
-    setTarget(null);
+    setData(null);
   }
 
   function setCenter(title, caption) {
@@ -260,14 +271,12 @@ export function createRing(container, { onSelect }) {
     centerCaption.textContent = caption;
   }
 
-  function updateSelection({ selected: key, results = [] }) {
+  function updateSelection(key) {
     selected = key;
-    const resultKeys = new Set(results);
 
     for (const entry of nodes.values()) {
       const isSelected = entry.key === key;
       entry.group.classList.toggle("is-selected", isSelected);
-      entry.group.classList.toggle("is-result", resultKeys.has(entry.key));
       if (!entry.ghost) entry.group.setAttribute("aria-pressed", String(isSelected));
     }
   }
@@ -379,17 +388,37 @@ export function createRing(container, { onSelect }) {
     }
   }
 
-  function setTarget(targetId) {
+  function setData(record) {
     targetLayer.replaceChildren();
-    if (!targetId) return;
+    for (const entry of nodes.values()) {
+      const kind = record?.holders.get(entry.key);
+      entry.group.classList.toggle("has-copy", kind === "value");
+      entry.group.classList.toggle("has-tombstone", kind === "tombstone");
+    }
+    if (!record) return;
 
-    const point = pointForId(targetId);
-    const group = svg("g", { class: "target-marker", transform: `translate(${point.x} ${point.y})` });
-    group.append(
-      svg("circle", { r: 9 }),
-      svg("path", { d: "M -17 0 H -11 M 11 0 H 17 M 0 -17 V -11 M 0 11 V 17" }),
+    // Keep the key inside the track so a nearby node can never obscure it.
+    const point = pointAt(idFraction(record.id), NODE_RADIUS - 44);
+    const tick = pointForId(record.id);
+    if (selected === null) {
+      for (const [key, kind] of record.holders) {
+        const node = nodes.get(key);
+        if (!node || node.ghost) continue;
+        targetLayer.append(svg("path", {
+          class: `replica-link ${kind}`,
+          d: replicaPath(point, node.point),
+        }));
+      }
+    }
+
+    const marker = svg("g", { class: "key-marker", transform: `translate(${point.x} ${point.y})` });
+    marker.append(
+      svg("title", {}, `${record.name} · ${record.id}`),
+      svg("line", { x2: tick.x - point.x, y2: tick.y - point.y }),
+      svg("circle", { r: 15 }),
+      svg("path", { d: "M0 -8 8 0 0 8 -8 0Z" }),
     );
-    targetLayer.append(group);
+    targetLayer.append(marker);
   }
 
   function flash(entry, className) {
@@ -473,5 +502,5 @@ export function createRing(container, { onSelect }) {
     frame = null;
   }
 
-  return { render, clear, setCenter, updateSelection, setRoutes, highlight, setTarget, showMessage, clearMessages };
+  return { render, clear, setCenter, updateSelection, setRoutes, highlight, setData, showMessage, clearMessages };
 }

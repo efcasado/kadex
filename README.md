@@ -110,8 +110,8 @@ ignored.
 ## Interactive playground
 
 The playground runs real Kadex nodes in the browser on Popcorn VM. Add and
-stop nodes, run lookups and watch telemetry events animate the messages
-between nodes. Select a node to inspect its routing table.
+stop nodes, store a value and see which nodes hold a copy. Select a node
+to inspect its routing table or follow the latest telemetry events.
 See the [playground guide](https://github.com/efcasado/kadex/tree/main/site#local-development)
 for local development and deployment.
 

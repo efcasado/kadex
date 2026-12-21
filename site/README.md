@@ -2,21 +2,41 @@
 
 ![Live Kadex playground](docs/playground.png)
 
-A live Kademlia playground. Real `Kadex` nodes run in the browser on Popcorn's
-OTP/WebAssembly VM, and the page draws what they do:
+Real `Kadex` nodes run in the browser on Popcorn's OTP/WebAssembly VM.
+The [mobile view](docs/playground-mobile.png) shows a short event stream.
+Tap **Show all** to see the last 25 events.
+
+## Try it
+
+1. Press **Put** to store `Madrid` under `city`. The diamond marks the key.
+   Pink rings show the nodes holding copies. Kadex chooses up to four nodes
+   by XOR distance, so they can be far apart on the circle.
+2. Pick **Get** from the arrow beside **Put**, then press **Get**. Each
+   operation starts at a random live node. A node with a local copy can
+   answer immediately, without sending a packet.
+3. Use **Delete** and watch the rings turn dashed. These nodes now hold
+   deletion markers (tombstones). Try **Get** again. A delete is best
+   effort, so a former holder outside the closest four may still have a copy.
+
+Values are immutable. Repeating a put with the same value renews it.
+A different value or a tombstone blocks a write at that node until expiry.
+Use another key or **Reset** to start with a fresh network. Keys and values
+stay in the browser. Reloading clears the network.
+
+## Explore the network
 
 - **The ring.** Nodes sit at their 160-bit identifiers. Messages travel between
   them as packets: lookups (`find_node`, `nodes`) in violet, liveness checks
-  (`ping`, `pong`) in amber, with replies drawn hollow.
+  (`ping`, `pong`) in amber and data messages in pink. Replies are hollow.
 - **Routing tables.** Selecting a node splits the ring into its buckets, arcs
   that halve in size towards the node, and draws a chord to each contact. The
   inspector shows the same buckets as `k` slots that fill, go stale and get
   replaced live.
 - **Live traffic.** Every few seconds a random node looks up a random
   identifier, so tables keep changing and a stopped node's contacts turn stale.
-- **Message log.** Hover over a message to highlight both nodes and pair a
-  request with its reply. A timeout marks the original request. Each manual
-  or background lookup logs its query count and elapsed time.
+- **Events.** New events appear at the top. Hover over a message to highlight
+  both nodes and pair a request with its reply. A timeout marks the original
+  request while it is visible.
 
 ## How it works
 
@@ -27,12 +47,19 @@ changes and completed lookups on the selected node refresh the inspector
 from a `Kadex.routing_table/1` snapshot. Changes in last-seen order alone
 appear on the next snapshot.
 
+The playground takes the first 160 bits of the SHA-256 digest of a key's
+UTF-8 text. It passes that identifier to `Kadex.put/4`, `Kadex.get/3` or
+`Kadex.delete/3`. Its `Kadex.Store` backend delegates to `Kadex.Store.Map`
+and reports entry changes through a site-local telemetry event. The ring
+therefore includes local writes, evictions and tombstones. The event never
+contains the stored value.
+
 The playground transport delays each message by 160 to 580 ms. Nodes farther
 apart on the ring take longer to reach each other. The animation uses the
 same delay. The demo uses small settings for a ten-node network (`k: 4`,
 `alpha: 2`, a request timeout above the slowest round trip and
 `stale_after: 2`). IDs are deterministic only to keep the picture stable across
-resets. Values (`put`, `get`, `delete`) aren't shown yet.
+resets.
 
 ## Local development
 
@@ -65,4 +92,6 @@ npm run test:e2e
 npm run capture
 ```
 
-The browser test and Wrangler server use loopback only. `npm run capture` writes `docs/playground.png` after exercising join, inspect, lookup, and removal.
+The browser test and Wrangler server use loopback only. `npm run capture`
+writes `docs/playground.png` and `docs/playground-mobile.png` after storing
+two keys.

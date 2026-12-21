@@ -3,6 +3,10 @@ defmodule KadexSite.Events do
 
   alias KadexSite.Transport
 
+  def format(node, [:kadex_site, :entry], _, meta) do
+    %{type: "entry", key: node.key, id: hex(meta.key), kind: Atom.to_string(meta.kind)}
+  end
+
   def format(node, [:kadex, :message, :sent], _, %{result: :ok, endpoint: {to, _}} = meta) do
     %{
       type: "message",
@@ -47,6 +51,9 @@ defmodule KadexSite.Events do
   def format(_node, _event, _measurements, _metadata), do: nil
 
   defp details({:find_node, _, _, target}), do: %{target_id: hex(target)}
+  defp details({:find_value, _, _, key}), do: %{target_id: hex(key)}
+  defp details({:store, _, _, key, _, _}), do: %{target_id: hex(key)}
+  defp details({:delete, _, _, key, _}), do: %{target_id: hex(key)}
   defp details({:nodes, _, _, contacts}), do: %{contact_count: length(contacts)}
   defp details(_message), do: %{}
 

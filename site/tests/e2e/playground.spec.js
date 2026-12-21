@@ -33,7 +33,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
   await expect(page.locator("#log .log-row.kind-lookup").first()).toBeVisible();
-  await expect(page.locator("#log .log-system").first()).toContainText("Node A started");
+  await expect(page.locator("#log .log-row")).toHaveCount(25);
 
   await page.locator('.node[data-key="1"]').click();
   await expect(page.locator("#inspector-content")).toBeVisible();
@@ -45,20 +45,67 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.locator("#add-node").click();
   await expect(page.locator("#node-count")).toHaveText("6");
   await expect(page.locator("#routing-table .contact-chip").getByText("F", { exact: true })).toBeVisible();
-  await expect(page.locator("#log").getByText("Node F joined through Node A")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("#action-status")).toContainText("Node F joined", { timeout: 20_000 });
   await expect(page.locator("#inspector-node-label")).toHaveText("A");
 
-  await page.locator("#lookup-target").selectOption("random");
-  await page.locator("#lookup").click();
-  await expect(page.locator("#lookup-result")).toBeVisible();
-  await expect(page.locator("#action-status")).toContainText("Lookup complete", { timeout: 20_000 });
-  await expect(page.getByText(/Node A looked up .* · \d+ quer(y|ies) · \d+ ms/).last()).toBeVisible();
-
-  if (process.env.CAPTURE === "1") {
-    await page.waitForTimeout(1_200);
-    await page.screenshot({ path: "docs/playground.png" });
+  async function run(action, value) {
+    await page.locator("#choose-action").click();
+    await page.locator(`[data-action="${action}"]`).click();
+    if (value) await page.locator("#store-value").fill(value);
+    await page.locator("#run").click();
+    await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
   }
 
+  const status = page.locator("#action-status");
+  await run("put");
+  await expect(status).toContainText("stored");
+  await expect(page.locator(".node.has-copy")).toHaveCount(4);
+  await expect(page.locator(".replica-link.value")).toHaveCount(4);
+  await expect(page.locator("#keys .holders .value")).toHaveCount(4);
+  const radius = await page.locator(".key-marker").evaluate((marker) => {
+    const { e, f } = marker.transform.baseVal.getItem(0).matrix;
+    return Math.hypot(e - 320, f - 320);
+  });
+  expect(radius).toBeCloseTo(170);
+
+  if (process.env.CAPTURE === "1") {
+    await page.locator("#store-key").fill("language");
+    await page.locator("#store-value").fill("Elixir");
+    await run("put");
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: "docs/playground.png", fullPage: true });
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (process.env.CAPTURE === "1") {
+    await page.screenshot({ path: "docs/playground-mobile.png", fullPage: true });
+  }
+  await expect(page.locator("#toggle-log")).toBeVisible();
+  await page.locator("#toggle-log").click();
+  await expect(page.locator("#toggle-log")).toHaveAttribute("aria-expanded", "true");
+  expect(await page.locator("#log").evaluate((log) => log.scrollHeight <= log.clientHeight)).toBe(true);
+  await page.locator("#toggle-log").click();
+  await page.locator(".key-row").filter({ hasText: "city" }).click();
+  await expect(page.locator("#run")).toHaveText("Get");
+  await expect(page.locator("#store-key")).toHaveValue("city");
+  await page.locator("#choose-action").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#operations")).toBeHidden();
+  for (const width of [320, 390, 768, 1024, 1152, 1280, 1440]) {
+    await page.setViewportSize({ width, height: width < 720 ? 844 : 1000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await run("get");
+  await expect(status).toContainText("city = Madrid");
+  await expect(page.locator("#value-field")).toBeHidden();
+  await run("put", "London");
+  await expect(status).toContainText("Another value already exists");
+  await run("delete");
+  await expect(status).toContainText("marked");
+  await expect(page.locator(".node.has-tombstone")).toHaveCount(4);
+  await run("get");
+  await expect(status).toContainText("not found");
+  await page.locator('.node[data-key="1"]').click();
   await page.locator("#remove-node").click();
   await expect(page.locator("#node-count")).toHaveText("5");
   await expect(page.locator("#inspector-empty")).toBeVisible();
@@ -67,12 +114,14 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.locator('.node[data-key="6"]').click();
   await page.locator("#remove-node").click();
   await expect(page.locator("#node-count")).toHaveText("4");
-  await page.locator('.node[data-key="2"]').click();
-  await page.locator("#lookup").click();
-  const timeout = page.locator("#log .is-lost").filter({ hasText: "B →" }).first();
-  await expect(timeout).toContainText("timed out", { timeout: 15_000 });
+  await page.locator("#store-key").fill("unknown");
+  await run("get");
+  await expect(status).toContainText("not found");
+  const timeout = page.locator("#log .is-lost").first();
   await expect(timeout).toHaveAttribute("title", /timed out after \d+ ms/);
-  const failed = page.locator("#routing-table .contact-chip.is-offline[title*='failed'], #routing-table .is-stale");
-  await expect(failed.first()).toBeVisible();
+  await expect(page.locator("#log .log-row")).toHaveCount(25);
+  await page.locator("#reset").click();
+  await expect(page.locator("#keys-empty")).toBeVisible();
+  await expect(page.locator(".key-marker")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

@@ -76,7 +76,7 @@ test("groups messages into lookup and liveness families", () => {
   assert.equal(messageFamily("FIND_NODE"), "lookup");
   assert.equal(messageFamily("NODES"), "lookup");
   assert.equal(messageFamily("PONG"), "liveness");
-  assert.equal(messageFamily("STORE"), "other");
+  assert.equal(messageFamily("STORE"), "data");
   assert.ok(isReply("NODES"));
   assert.ok(!isReply("PING"));
 });

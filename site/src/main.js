@@ -1,10 +1,11 @@
+import { createStore, describeCopies, describeResult } from "./store.js";
 import { Popcorn } from "@swmansion/popcorn";
 import { createRing, labelForKey, messageFamily, isReply, randomId, shortId } from "./ring.js";
 
 const INITIAL_NODES = 5;
 const JOIN_STAGGER_MS = 450;
 const TRAFFIC_INTERVAL_MS = 2_600;
-const LOG_SIZE = 200;
+const LOG_SIZE = 25;
 
 const byId = (id) => document.getElementById(id);
 const elements = {
@@ -17,38 +18,28 @@ const elements = {
   vmStatus: byId("vm-status"),
   vmStatusText: byId("vm-status-text"),
   bootMessage: byId("boot-message"),
-  selectionHint: byId("selection-hint"),
   log: byId("log"),
-  logJump: byId("log-jump"),
   actionStatus: byId("action-status"),
   inspectorEmpty: byId("inspector-empty"),
   inspectorContent: byId("inspector-content"),
   nodePicker: byId("node-picker"),
   closeInspector: byId("close-inspector"),
   inspectorNodeLabel: byId("inspector-node-label"),
-  inspectorNodeId: byId("inspector-node-id"),
   statContacts: byId("stat-contacts"),
   statBuckets: byId("stat-buckets"),
   statWaiting: byId("stat-waiting"),
   kNote: byId("k-note"),
   routingTable: byId("routing-table"),
-  lookupForm: byId("lookup-form"),
-  lookupTarget: byId("lookup-target"),
-  lookup: byId("lookup"),
-  lookupResult: byId("lookup-result"),
 };
 
 const state = {
   popcorn: null,
   snapshot: { nodes: [], count: 0, max_nodes: 10 },
   selected: null,
-  results: [],
-  targetId: null,
   busy: true,
   ready: false,
   failed: false,
   trafficInFlight: false,
-  followLog: true,
   startedAt: performance.now(),
   messageCount: 0,
   recent: [],
@@ -59,6 +50,13 @@ const state = {
 };
 
 const ring = createRing(byId("ring"), { onSelect: selectNode });
+const store = createStore({
+  run: runStore,
+  focus(record) {
+    closeInspector();
+    setStatus(`“${record.name}” · ${describeCopies(record)}. Get reads from a random node.`);
+  },
+});
 const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 function element(tag, className, text) {
@@ -70,10 +68,6 @@ function element(tag, className, text) {
 
 function nodeByKey(key) {
   return state.snapshot.nodes.find((node) => node.key === key);
-}
-
-function groupedId(id) {
-  return id.match(/.{8}/g).join(" ");
 }
 
 function setVmStatus(status, text) {
@@ -100,37 +94,23 @@ function updateControls() {
   elements.addNode.disabled = unavailable || state.snapshot.count >= state.snapshot.max_nodes;
   elements.reset.disabled = unavailable;
   elements.removeNode.disabled = unavailable || !hasSelection;
-  elements.lookup.disabled = unavailable || !hasSelection;
-  elements.lookupTarget.disabled = unavailable || !hasSelection;
-}
-
-function updateHint() {
-  if (state.selected === null) {
-    elements.selectionHint.textContent = "Click a node to see its routing table.";
-  } else if (state.results.length > 0) {
-    elements.selectionHint.textContent = "The closest nodes to the target are ringed in pink.";
-  } else {
-    elements.selectionHint.textContent = `Arcs show Node ${labelForKey(state.selected)}’s buckets; chords, its contacts.`;
-  }
-}
-
-function updateCenter() {
-  const node = nodeByKey(state.selected);
-
-  if (state.targetId) {
-    ring.setCenter(shortId(state.targetId), `${state.results.length} closest found`);
-  } else if (node) {
-    ring.setCenter(`Node ${node.label}`, shortId(node.id));
-  } else {
-    ring.setCenter(String(state.snapshot.count), state.snapshot.count === 1 ? "node" : "nodes");
-  }
+  store.disable(unavailable || state.snapshot.count === 0);
 }
 
 function updateSelection() {
-  ring.updateSelection({ selected: state.selected, results: state.results });
-  ring.setTarget(state.targetId);
-  updateHint();
-  updateCenter();
+  const node = nodeByKey(state.selected);
+  const record = store.active;
+  ring.updateSelection(state.selected);
+  ring.setData(record);
+  if (node) {
+    ring.setCenter(`Node ${node.label}`, shortId(node.id));
+  } else if (record) {
+    const letters = Array.from(record.name);
+    const title = letters.length > 10 ? letters.slice(0, 9).join("") + "…" : record.name;
+    ring.setCenter(title, describeCopies(record));
+  } else {
+    ring.setCenter(String(state.snapshot.count), state.snapshot.count === 1 ? "node" : "nodes");
+  }
 }
 
 function updateInspectorVisibility() {
@@ -139,24 +119,15 @@ function updateInspectorVisibility() {
   elements.inspectorContent.hidden = !hasSelection;
 }
 
-function clearLookup() {
-  state.targetId = null;
-  state.results = [];
-  elements.lookupResult.hidden = true;
-  elements.lookupResult.replaceChildren();
-}
-
 function closeInspector() {
   state.selected = null;
   state.inspectionSequence += 1;
   state.knownContacts = null;
   state.bucketSignatures = new Map();
-  clearLookup();
   ring.setRoutes(null, []);
   ring.highlight();
   updateInspectorVisibility();
   updateSelection();
-  renderTargetOptions();
   updateControls();
 }
 
@@ -169,7 +140,6 @@ function applySnapshot(snapshot) {
     closeInspector();
   }
 
-  renderTargetOptions();
   renderNodePicker();
   updateInspectorVisibility();
   updateSelection();
@@ -191,31 +161,11 @@ function renderNodePicker() {
   }
 }
 
-function renderTargetOptions() {
-  const previous = elements.lookupTarget.value;
-  const options = state.snapshot.nodes
-    .filter((node) => node.key !== state.selected)
-    .map((node) => ({ value: String(node.key), label: `Node ${node.label} · ${node.short_id}` }));
-  options.push({ value: "random", label: "A random identifier" });
-  elements.lookupTarget.replaceChildren();
-
-  for (const option of options) {
-    const optionElement = element("option", "", option.label);
-    optionElement.value = option.value;
-    elements.lookupTarget.append(optionElement);
-  }
-
-  if (options.some((option) => option.value === previous)) {
-    elements.lookupTarget.value = previous;
-  }
-}
-
 function renderInspectorHeader() {
   const node = nodeByKey(state.selected);
   if (!node) return;
   elements.inspectorNodeLabel.textContent = node.label;
-  elements.inspectorNodeId.textContent = groupedId(node.id);
-  elements.inspectorNodeId.title = node.id;
+  elements.inspectorNodeLabel.title = node.id;
 }
 
 function renderInspectorPlaceholder() {
@@ -309,7 +259,7 @@ function renderInspection(inspection) {
 }
 
 async function callNetwork(request) {
-  const response = await state.popcorn.tryCall("kadex_network", request, { timeoutMs: 15_000 });
+  const response = await state.popcorn.tryCall("kadex_network", request, { timeoutMs: 18_000 });
   if (!response.ok) {
     throw new Error(response.error?.message ?? "The VM request failed.");
   }
@@ -343,7 +293,7 @@ function scheduleInspection(key) {
 }
 
 function messageDetail(event) {
-  if (event.kind === "FIND_NODE" && event.target_id) return `target ${shortId(event.target_id, 6)}`;
+  if (event.target_id) return `target ${shortId(event.target_id, 6)}`;
   if (event.kind === "NODES") return `${event.contact_count} contact${event.contact_count === 1 ? "" : "s"}`;
   return "";
 }
@@ -354,30 +304,18 @@ function stamp() {
   return `${String(minutes).padStart(2, "0")}:${(seconds % 60).toFixed(3).padStart(6, "0")}`;
 }
 
-function atLogEnd() {
-  const log = elements.log;
-  return log.scrollHeight - log.scrollTop - log.clientHeight < 28;
-}
-
-function followLog() {
-  state.followLog = true;
-  elements.logJump.hidden = true;
-  elements.log.scrollTop = elements.log.scrollHeight;
-}
-
 function appendLog(row) {
-  elements.log.append(row);
-
-  if (state.followLog) {
-    while (elements.log.childElementCount > LOG_SIZE) elements.log.firstElementChild.remove();
-    elements.log.scrollTop = elements.log.scrollHeight;
-  } else {
-    elements.logJump.hidden = false;
+  elements.log.prepend(row);
+  if (elements.log.childElementCount > LOG_SIZE) {
+    const oldest = elements.log.lastElementChild;
+    if (oldest.matches(":hover")) ring.highlight();
+    oldest.remove();
   }
 }
 
 function logSystem(text) {
   const row = element("li", "log-row log-system");
+  row.title = text;
   row.append(element("time", "log-time", stamp()), element("span", "log-text", text));
   appendLog(row);
 }
@@ -392,6 +330,7 @@ function logMessage(event) {
   const row = element("li", `log-row kind-${messageFamily(event.kind)}`);
   row.classList.toggle("is-reply", isReply(event.kind));
   row.title = `${event.kind} from Node ${labelForKey(event.from)} to Node ${labelForKey(event.to)}, ${event.latency} ms in flight`;
+  if (messageDetail(event)) row.title += ` · ${messageDetail(event)}`;
   row.append(
     element("time", "log-time", stamp()),
     element("span", "log-kind", event.kind.toLowerCase()),
@@ -422,25 +361,37 @@ function handleTimeout(event) {
   const row = elements.log.querySelector(`[data-request="${event.request_id}"]:not(.is-reply)`);
   if (!row) return;
   row.classList.add("is-lost");
-  row.querySelector(".log-detail").textContent = "timed out";
+  row.querySelector(".log-latency").textContent = "timeout";
   row.title += ` · timed out after ${event.duration} ms`;
 }
 
 function handleLookup(event) {
   const queries = event.queries === 1 ? "1 query" : `${event.queries} queries`;
-  logSystem(`Node ${labelForKey(event.key)} looked up ${shortId(event.target_id, 6)} · ${queries} · ${event.duration} ms`);
+  logSystem(`Lookup ${labelForKey(event.key)} · ${queries} · ${event.duration} ms`);
   scheduleInspection(event.key);
 }
 
 function handleNodeEvent({ change, node }) {
   const nodes = state.snapshot.nodes.filter((other) => other.key !== node.key);
   if (change === "started") nodes.push(node);
+  else store.remove(node.key);
   nodes.sort((left, right) => left.id.localeCompare(right.id));
   applySnapshot({ ...state.snapshot, nodes, count: nodes.length });
   logSystem(`Node ${node.label} ${change}`);
 }
 
 function handleProtocolEvent(event) {
+  if (event?.type === "operation") {
+    store.start(event);
+    closeInspector();
+    const source = `${event.action.toUpperCase()} via Node ${labelForKey(event.key)}`;
+    setStatus(`${source} · ${event.name}…`);
+    logSystem(`${source} · ${event.name}`);
+  }
+  if (event?.type === "entry") {
+    store.entry(event);
+    updateSelection();
+  }
   if (event?.type === "message") handleMessage(event);
   if (event?.type === "timeout") handleTimeout(event);
   if (event?.type === "lookup") handleLookup(event);
@@ -457,9 +408,7 @@ async function selectNode(key) {
   state.selected = key;
   state.knownContacts = null;
   state.bucketSignatures = new Map();
-  clearLookup();
   ring.setRoutes(null, []);
-  renderTargetOptions();
   updateInspectorVisibility();
   updateSelection();
   updateControls();
@@ -494,7 +443,7 @@ async function buildNetwork(count) {
   closeInspector();
   ring.clear();
   elements.log.replaceChildren();
-  followLog();
+  store.reset();
   applySnapshot((await callNetwork(["reset", 0])).snapshot);
   await joinNode();
 
@@ -505,18 +454,11 @@ async function buildNetwork(count) {
   }
   await Promise.all(joins);
 
-  setStatus(`${count} Kadex nodes joined. Pick one to see its routing table.`);
+  setStatus("Put a value on the ring or select a node to inspect it.");
 }
 
-async function addNode() {
-  if (state.busy || state.failed) return;
-  setStatus("A new node is joining…");
-
-  try {
-    await joinNode();
-  } catch (error) {
-    setStatus(error.message, true);
-  }
+function addNode() {
+  return runAction("A new node is joining…", joinNode);
 }
 
 function removeNode() {
@@ -535,43 +477,14 @@ function resetNetwork() {
   return runAction("Starting a fresh network…", () => buildNetwork(INITIAL_NODES));
 }
 
-function renderLookupResult(payload) {
-  const count = payload.contacts.length;
-  elements.lookupResult.hidden = false;
-  elements.lookupResult.replaceChildren(
-    element("p", "lookup-summary", count === 0 ? "No peers answered." : `${count} closest to ${shortId(payload.target_id)}`),
-  );
-
-  const list = element("ol", "lookup-list");
-  for (const contact of payload.contacts) {
-    const item = element("li");
-    item.append(
-      element("strong", "", contact.label),
-      element("code", "", contact.short_id),
-      element("span", "lookup-prefix", `${contact.prefix} shared bit${contact.prefix === 1 ? "" : "s"}`),
-    );
-    item.title = `${contact.id}\nXOR distance ${contact.distance}`;
-    if (contact.key !== null) linkToRing(item, contact.key);
-    list.append(item);
-  }
-  elements.lookupResult.append(list);
-}
-
-function lookup(event) {
-  event.preventDefault();
-  const source = state.selected;
-  if (source === null) return;
-  const choice = elements.lookupTarget.value;
-  const targetNode = choice === "random" ? null : nodeByKey(Number(choice));
-  const target = targetNode ? targetNode.key : randomId();
-
-  return runAction("Running an iterative FIND_NODE lookup…", async () => {
-    const payload = await callNetwork(["lookup", source, target]);
-    state.targetId = payload.target_id;
-    state.results = payload.contacts.map((contact) => contact.key).filter(Number.isInteger);
-    applySnapshot(payload.snapshot);
-    renderLookupResult(payload);
-    setStatus(`Lookup complete: Node ${labelForKey(source)} found ${payload.contacts.length} nodes closest to ${shortId(payload.target_id)}.`);
+function runStore(action, name, value) {
+  return runAction("Choosing a random node…", async () => {
+    const request = action === "put" ? [action, name, value] : [action, name];
+    const result = await callNetwork(request);
+    const summary = describeResult(action, name, result);
+    const route = `${action.toUpperCase()} via Node ${labelForKey(result.source)}`;
+    setStatus(`${route} · ${summary}`, Boolean(result.conflict));
+    logSystem(`${route} · ${result.missing ? "not found" : result.conflict ?? "complete"}`);
   });
 }
 
@@ -627,20 +540,12 @@ async function boot() {
 elements.addNode.addEventListener("click", addNode);
 elements.removeNode.addEventListener("click", removeNode);
 elements.reset.addEventListener("click", resetNetwork);
-elements.logJump.addEventListener("click", followLog);
-elements.log.addEventListener("scroll", () => {
-  state.followLog = atLogEnd();
-  if (state.followLog) elements.logJump.hidden = true;
+byId("toggle-log").addEventListener("click", (event) => {
+  const expanded = elements.log.classList.toggle("expanded");
+  event.target.setAttribute("aria-expanded", String(expanded));
+  event.target.textContent = expanded ? "Show less" : "Show all";
 });
-new ResizeObserver(() => {
-  if (state.followLog) elements.log.scrollTop = elements.log.scrollHeight;
-}).observe(elements.log);
 elements.closeInspector.addEventListener("click", closeInspector);
-elements.lookupForm.addEventListener("submit", lookup);
-elements.lookupTarget.addEventListener("change", () => {
-  clearLookup();
-  updateSelection();
-});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.selected !== null) closeInspector();
 });

@@ -153,7 +153,54 @@ defmodule KadexSite.NetworkTest do
     assert first > second
   end
 
+  test "a local write, get and delete need no packets and preserve the tombstone" do
+    assert %{ok: true} = call(["reset", 1])
+    assert %{source: 1, count: 1} = call(["put", "city", "Madrid"])
+    assert_receive {:kadex_trace, %{type: "operation", id: id, name: "city", key: 1}}
+    assert byte_size(id) == 40
+    assert_receive {:kadex_trace, %{type: "entry", id: ^id, kind: "value", key: 1}}
+    assert %{conflict: "exists", count: 0} = call(["put", "city", "London"])
+    assert %{value: "Madrid"} = call(["get", "city"])
+    assert %{count: 1} = call(["delete", "city"])
+    assert_receive {:kadex_trace, %{type: "entry", id: ^id, kind: "tombstone", key: 1}}
+    assert %{missing: true} = call(["get", "city"])
+    assert %{conflict: "deleted", count: 0} = call(["put", "city", "Madrid"])
+    refute_received {:kadex_trace, %{type: "message"}}
+    assert %{ok: true} = call(["reset", 1])
+    assert %{missing: true} = call(["get", "city"])
+  end
+
+  test "the ring reports the four real holders in a larger network" do
+    assert %{snapshot: %{nodes: nodes}} = call(["reset", 6])
+    assert %{source: source, count: 4} = call(["put", "city", "Madrid"])
+    assert_receive {:kadex_trace, %{type: "operation", id: id, key: ^source}}
+    assert_receive {:kadex_trace, %{kind: "STORE", target_id: ^id}}
+
+    holders =
+      for _ <- 1..4 do
+        assert_receive {:kadex_trace, %{type: "entry", id: ^id, kind: "value", key: node}}
+        node
+      end
+
+    expected =
+      nodes
+      |> Enum.sort_by(&Bitwise.bxor(String.to_integer(&1.id, 16), String.to_integer(id, 16)))
+      |> Enum.take(4)
+      |> Enum.map(& &1.key)
+
+    assert Enum.sort(holders) == Enum.sort(expected)
+    assert %{value: "Madrid"} = call(["get", "city"])
+    assert %{count: 4} = call(["delete", "city"])
+    assert %{missing: true} = call(["get", "city"])
+  end
+
   test "invalid requests return errors without stopping the network" do
+    assert {:error, _} = call(["get", "city"])
+    assert %{ok: true} = call(["reset", 1])
+    assert {:error, _} = call(["put", "", "Madrid"])
+    assert {:error, _} = call(["put", "city", String.duplicate("x", 1_001)])
+    assert {:error, _} = call(["delete", "city", "Madrid"])
+    assert %{ok: true} = call(["reset", 0])
     assert {:error, _message} = call(["inspect", 999])
     assert {:error, _message} = call(["lookup", 999, 1])
     assert {:error, _message} = call(["lookup", 1, "not-an-id"])

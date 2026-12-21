@@ -6,6 +6,7 @@ defmodule KadexSite.Application do
   alias KadexSite.Network
 
   @events [
+    [:kadex_site, :entry],
     [:kadex, :message, :sent],
     [:kadex, :routing_table, :changed],
     [:kadex, :lookup, :stop],

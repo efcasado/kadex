@@ -114,6 +114,29 @@ defmodule KadexSite.Network do
     end
   end
 
+  def handle_call([action, name | args], from, state)
+      when action in ["put", "get", "delete"] and is_binary(name) and byte_size(name) in 1..160 do
+    cond do
+      map_size(state.nodes) == 0 ->
+        {:reply, error("Add a node first."), state}
+
+      String.trim(name) == "" or not valid_args?(action, args) ->
+        {:reply, error("Check the key and value."), state}
+
+      true ->
+        source = Enum.random(Map.values(state.nodes))
+        <<key::binary-size(20), _::binary>> = :crypto.hash(:sha256, name)
+        notify(%{type: "operation", action: action, name: name, id: hex(key), key: source.key})
+
+        Task.start(fn ->
+          result = operate(source.pid, action, key, args)
+          GenServer.reply(from, Map.put(result, :source, source.key))
+        end)
+
+        {:noreply, state}
+    end
+  end
+
   def handle_call(_request, _from, state) do
     {:reply, error("Invalid network request."), state}
   end
@@ -153,6 +176,31 @@ defmodule KadexSite.Network do
     {:noreply, state}
   end
 
+  defp valid_args?("put", [value]), do: is_binary(value) and byte_size(value) in 1..1_000
+  defp valid_args?(action, []), do: action in ["get", "delete"]
+  defp valid_args?(_, _), do: false
+
+  defp operate(pid, action, key, args) do
+    opts = [timeout: @operation_timeout]
+
+    result =
+      case {action, args} do
+        {"put", [value]} -> Kadex.put(pid, key, value, opts)
+        {"get", []} -> Kadex.get(pid, key, opts)
+        {"delete", []} -> Kadex.delete(pid, key, opts)
+      end
+
+    case result do
+      {:ok, value} when is_binary(value) -> ok(%{value: value})
+      {:ok, count} -> ok(%{count: count})
+      {:error, {reason, count}} -> ok(%{conflict: Atom.to_string(reason), count: count})
+      {:error, :not_found} -> ok(%{missing: true})
+      {:error, _reason} -> error("No node accepted the write.")
+    end
+  catch
+    :exit, _reason -> error("The starting node stopped responding.")
+  end
+
   defp reset_nodes(state, 0), do: {state, ok(%{snapshot: snapshot(state)})}
 
   defp reset_nodes(state, remaining) do
@@ -174,6 +222,7 @@ defmodule KadexSite.Network do
     latency = Application.get_env(:kadex_site, :latency, @default_latency)
 
     opts = [
+      store: KadexSite.Store,
       transport: Transport,
       transport_opts: [key: key, latency: latency],
       id: id_for_key(key),
