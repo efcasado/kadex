@@ -11,14 +11,15 @@ defmodule KadexSite.Network do
 
   @name :kadex_network
   @node_supervisor KadexSite.NodeSupervisor
-  @k 4
+  @default_k 4
+  @default_ttl 86_400
   @max_nodes 10
   @operation_timeout 15_000
   @default_latency {160, 420}
   @id_space 1 <<< 160
   @id_step 0x9E3779B97F4A7C15F39CC0605CEDC8834321ABF3
 
-  defstruct nodes: %{}, next_key: 1
+  defstruct nodes: %{}, next_key: 1, k: @default_k, ttl_seconds: @default_ttl
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: @name)
@@ -54,9 +55,14 @@ defmodule KadexSite.Network do
     {:reply, ok(%{snapshot: snapshot(state)}), state}
   end
 
-  def handle_call(["reset", count], _from, state)
-      when is_integer(count) and count in 0..@max_nodes do
+  def handle_call(["reset", count], from, state) do
+    handle_call(["reset", count, @default_k, @default_ttl], from, state)
+  end
+
+  def handle_call(["reset", count, k, ttl_seconds], _from, state)
+      when count in 0..@max_nodes and k in 1..@max_nodes and ttl_seconds in 1..86_400 do
     state = stop_all(state)
+    state = %{state | k: k, ttl_seconds: ttl_seconds}
     {state, reply} = reset_nodes(state, count)
     {:reply, reply, state}
   end
@@ -226,7 +232,9 @@ defmodule KadexSite.Network do
       transport: Transport,
       transport_opts: [key: key, latency: latency],
       id: id_for_key(key),
-      k: @k,
+      k: state.k,
+      expire_after: :timer.seconds(state.ttl_seconds),
+      expire_interval: :timer.seconds(1),
       alpha: 2,
       stale_after: 2,
       request_timeout: request_timeout(latency)
@@ -344,7 +352,7 @@ defmodule KadexSite.Network do
 
     %{
       node: node_summary(node),
-      k: @k,
+      k: state.k,
       contact_count: Enum.sum_by(buckets, &length(&1.contacts)),
       replacement_count: Enum.sum_by(buckets, &length(&1.replacements)),
       buckets: buckets
@@ -372,7 +380,13 @@ defmodule KadexSite.Network do
       |> Enum.sort_by(& &1.id)
       |> Enum.map(&node_summary/1)
 
-    %{nodes: nodes, count: length(nodes), max_nodes: @max_nodes}
+    %{
+      nodes: nodes,
+      count: length(nodes),
+      max_nodes: @max_nodes,
+      k: state.k,
+      ttl_seconds: state.ttl_seconds
+    }
   end
 
   defp node_summary(node) do

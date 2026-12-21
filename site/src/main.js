@@ -13,8 +13,9 @@ const elements = {
   removeNode: byId("remove-node"),
   reset: byId("reset"),
   nodeCount: byId("node-count"),
-  messageCount: byId("message-count"),
-  messageRate: byId("message-rate"),
+  k: byId("cluster-k"),
+  ttl: byId("cluster-ttl"),
+  settingsNote: byId("settings-note"),
   bootMessage: byId("boot-message"),
   log: byId("log"),
   announcement: byId("announcement"),
@@ -37,8 +38,6 @@ const state = {
   trafficInFlight: false,
   resumeTrafficAt: 0,
   startedAt: performance.now(),
-  messageCount: 0,
-  recent: [],
   inspectionSequence: 0,
   inspectionFrame: null,
   knownContacts: null,
@@ -69,9 +68,19 @@ function updateControls() {
   const hasSelection = state.selected !== null;
   const unavailable = state.busy || state.failed || !state.ready;
   elements.addNode.disabled = unavailable || state.snapshot.count >= state.snapshot.max_nodes;
-  elements.reset.disabled = unavailable;
+  elements.reset.disabled = elements.k.disabled = elements.ttl.disabled = unavailable;
   elements.removeNode.disabled = unavailable || !hasSelection;
   store.disable(unavailable || state.snapshot.count === 0);
+}
+
+function updateSettings() {
+  const { k, ttl_seconds: seconds } = state.snapshot;
+  const changed = Number(elements.k.value) !== k || Number(elements.ttl.value) !== seconds;
+  elements.reset.classList.toggle("is-pending", changed);
+  const ttl = elements.ttl.querySelector(`option[value="${seconds}"]`).textContent;
+  elements.settingsNote.textContent = changed
+    ? `Active K ${k} · TTL ${ttl}. Reset to apply changes and clear data.`
+    : "";
 }
 
 function updateSelection() {
@@ -86,8 +95,11 @@ function updateSelection() {
     const letters = Array.from(record.name);
     const title = letters.length > 10 ? letters.slice(0, 9).join("") + "…" : record.name;
     ring.setCenter(title, describeCopies(record));
+  } else if (state.snapshot.count) {
+    const count = state.snapshot.count;
+    ring.setCenter(count === 1 ? "1 node" : `${count} nodes`, "Select a node to inspect");
   } else {
-    ring.setCenter(String(state.snapshot.count), state.snapshot.count === 1 ? "node" : "nodes");
+    ring.setCenter("No nodes", "Add a node to start");
   }
 }
 
@@ -342,9 +354,6 @@ function logMessage(event) {
 function handleMessage(event) {
   ring.showMessage(event);
   logMessage(event);
-  state.messageCount += 1;
-  state.recent.push(performance.now());
-  elements.messageCount.textContent = state.messageCount.toLocaleString("en");
 }
 
 function handleTimeout(event) {
@@ -433,12 +442,16 @@ async function joinNode() {
 }
 
 async function buildNetwork(count) {
+  const { snapshot } = await callNetwork(["reset", 0, Number(elements.k.value), Number(elements.ttl.value)]);
   closeInspector();
   ring.clear();
   elements.log.replaceChildren();
   elements.announcement.textContent = "";
+  state.resumeTrafficAt = 0;
+  state.startedAt = performance.now();
   store.reset();
-  applySnapshot((await callNetwork(["reset", 0])).snapshot);
+  applySnapshot(snapshot);
+  updateSettings();
   await joinNode();
 
   const joins = [];
@@ -494,12 +507,6 @@ async function trafficTick() {
   }
 }
 
-function updateRate() {
-  const now = performance.now();
-  state.recent = state.recent.filter((time) => now - time < 4_000);
-  elements.messageRate.textContent = (state.recent.length / 4).toFixed(1);
-}
-
 async function boot() {
   setBusy(true);
 
@@ -530,6 +537,8 @@ function dismissInspector() {
 }
 
 elements.addNode.addEventListener("click", addNode);
+elements.k.addEventListener("change", updateSettings);
+elements.ttl.addEventListener("change", updateSettings);
 elements.removeNode.addEventListener("click", removeNode);
 elements.reset.addEventListener("click", resetNetwork);
 elements.closeInspector.addEventListener("click", dismissInspector);
@@ -541,7 +550,6 @@ document.addEventListener("keydown", (event) => {
 });
 
 window.setInterval(trafficTick, TRAFFIC_INTERVAL_MS);
-window.setInterval(updateRate, 500);
 
 updateControls();
 boot();

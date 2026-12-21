@@ -40,11 +40,33 @@
 
       <main id="playground" aria-label="Interactive Kadex network">
         <div class="stage-bar">
-          <dl class="metrics">
-            <div><dt>Nodes</dt><dd id="node-count">0</dd></div>
-            <div><dt>Messages</dt><dd id="message-count">0</dd></div>
-            <div><dt><span class="rate-label">Per second</span><span class="rate-short">Msg/s</span></dt><dd id="message-rate">0.0</dd></div>
-          </dl>
+          <div class="metrics" role="group" aria-label="Cluster">
+            <div><span>Nodes</span><strong id="node-count">0</strong></div>
+            <label title="Bucket capacity and maximum copies per write">
+              <span>K</span>
+              <select id="cluster-k" aria-label="K, bucket capacity and maximum copies" disabled>
+                <option>1</option><option>2</option><option>3</option><option selected>4</option>
+                <option>5</option><option>6</option><option>7</option><option>8</option>
+                <option>9</option><option>10</option>
+              </select>
+            </label>
+            <label title="Lifetime of values and deletion markers">
+              <span>TTL</span>
+              <select id="cluster-ttl" aria-label="Data TTL" disabled>
+                <option value="5">5s</option>
+                <option value="15">15s</option>
+                <option value="30">30s</option>
+                <option value="60">1m</option>
+                <option value="300">5m</option>
+                <option value="3600">1h</option>
+                <option value="86400" selected>24h</option>
+              </select>
+            </label>
+          </div>
+          <div class="stage-actions">
+            <button class="button button-quiet" id="reset" type="button" aria-describedby="settings-note" title="Start a fresh cluster and clear stored data" disabled>Reset</button>
+            <button class="button button-quiet" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
+          </div>
           <form class="store-form" id="store-form" autocomplete="off">
             <label class="field">
               <span>Key</span>
@@ -66,12 +88,9 @@
               </div>
             </div>
           </form>
-          <div class="stage-actions">
-            <button class="button button-quiet" id="reset" type="button" disabled>Reset</button>
-            <button class="button button-primary" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
-          </div>
         </div>
 
+        <p id="settings-note" role="status"></p>
         <div class="workspace">
           <section class="stage" aria-label="Identifier ring">
             <div class="stage-canvas">
@@ -86,7 +105,7 @@
               <li class="kind-lookup"><i></i>lookup</li>
               <li class="kind-liveness"><i></i>ping</li>
               <li class="kind-data"><i></i>data</li>
-              <li class="kind-data"><b aria-hidden="true">#</b>keys held</li>
+              <li class="kind-data"><b aria-hidden="true">#</b>keys</li>
               <li class="kind-route"><i></i>contact</li>
             </ul>
 

@@ -194,6 +194,30 @@ defmodule KadexSite.NetworkTest do
     assert %{missing: true} = call(["get", "city"])
   end
 
+  test "reset configures both initial nodes and nodes added later" do
+    assert %{snapshot: %{k: 2, ttl_seconds: 1}} = call(["reset", 3, 2, 1])
+    assert %{node: %{key: key}} = call(["add_node"])
+    assert %{inspection: %{k: 2}} = call(["inspect", key])
+    assert %{count: 2} = call(["put", "city", "Madrid"])
+    assert %{count: 2} = call(["delete", "city"])
+    assert_receive {:kadex_trace, %{type: "entry", kind: "removed", key: first}}, 3_000
+    assert_receive {:kadex_trace, %{type: "entry", kind: "removed", key: second}}, 3_000
+    refute first == second
+    assert %{count: 2} = call(["put", "city", "London"])
+  end
+
+  test "invalid reset settings leave the current cluster and data intact" do
+    assert %{ok: true} = call(["reset", 1])
+    assert %{count: 1} = call(["put", "city", "Madrid"])
+
+    for {k, ttl} <- [{0, 60}, {11, 60}, {1.5, 60}, {4, 0}, {4, 86_401}, {4, "5"}] do
+      assert {:error, _} = call(["reset", 0, k, ttl])
+    end
+
+    assert %{snapshot: %{count: 1, k: 4, ttl_seconds: 86_400}} = call(["snapshot"])
+    assert %{value: "Madrid"} = call(["get", "city"])
+  end
+
   test "invalid requests return errors without stopping the network" do
     assert {:error, _} = call(["get", "city"])
     assert %{ok: true} = call(["reset", 1])

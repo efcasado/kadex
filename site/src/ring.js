@@ -141,7 +141,7 @@ export function createRing(container, { onSelect }) {
       <g class="ring-center" aria-hidden="true">
         <circle cx="320" cy="320" r="92" fill="url(#center-fade)" />
         <text class="center-title" x="320" y="314" text-anchor="middle"></text>
-        <text class="center-caption" x="320" y="342" text-anchor="middle"></text>
+        <text class="center-caption" x="320" y="348" text-anchor="middle"></text>
       </g>
       <g class="message-layer" aria-hidden="true"></g>
       <g class="node-layer"></g>
@@ -200,12 +200,9 @@ export function createRing(container, { onSelect }) {
       svg("circle", { class: "node-hit", r: 24 }),
       svg("circle", { class: "node-halo", r: 22 }),
       svg("circle", { class: "node-core", r: 15 }),
-      svg("text", { class: "node-label", y: 4.5, "text-anchor": "middle" }, node.label),
+      svg("text", { class: "node-label", dy: "0.35em", "text-anchor": "middle" }, node.label),
     );
-    // Place the count outside the track, away from the node label.
-    const x = (point.x - CENTER) * 26 / NODE_RADIUS;
-    const y = (point.y - CENTER) * 26 / NODE_RADIUS;
-    const badge = svg("g", { class: "node-count", transform: `translate(${x} ${y})`, display: "none" });
+    const badge = svg("g", { class: "node-count", display: "none" });
     const count = svg("text", { "text-anchor": "middle", dy: "0.35em" });
     badge.append(svg("circle", { r: 10 }), count);
     group.append(svg("title", {}, `Node ${node.label} · ${node.id}`), body, badge);
@@ -392,13 +389,20 @@ export function createRing(container, { onSelect }) {
       if (entry.ghost || !names) {
         entry.badge.setAttribute("display", "none");
       } else {
+        // Keep counts clear of the bucket arcs while inspecting a node.
+        const offset = (selected === null ? 27 : -27) / NODE_RADIUS;
+        const x = (entry.point.x - CENTER) * offset;
+        const y = (entry.point.y - CENTER) * offset;
+        entry.badge.setAttribute("transform", `translate(${x} ${y})`);
         entry.count.textContent = names.length > 99 ? "99+" : String(names.length);
         entry.badge.removeAttribute("display");
       }
       if (entry.ghost) continue;
       const hint = `Node ${entry.label} · ${entry.id}${names ? " · " + names.join(", ") : ""}`;
       entry.group.querySelector("title").textContent = hint;
-      entry.group.setAttribute("aria-label", `Inspect ${hint}`);
+      const count = names?.length ?? 0;
+      const status = kind === "value" ? ", holds selected key" : kind === "tombstone" ? ", deletion marker" : "";
+      entry.group.setAttribute("aria-label", `Inspect node ${entry.label}, ${count} ${count === 1 ? "key" : "keys"}${status}`);
     }
   }
 

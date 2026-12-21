@@ -30,6 +30,11 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
   await expect(page.locator("#run")).toBeEnabled({ timeout: 120_000 });
   await expect(page.locator("#node-count")).toHaveText("5");
+  const k = page.locator("#cluster-k");
+  const ttl = page.locator("#cluster-ttl");
+  const settings = page.locator("#settings-note");
+  await expect(k).toHaveValue("4");
+  await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
   await expect(page.locator("#log .log-row.kind-lookup").first()).toBeVisible();
@@ -125,8 +130,10 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.locator("#choose-action").click();
   await page.keyboard.press("Escape");
   await expect(page.locator("#operations")).toBeHidden();
-  for (const width of [320, 390, 768, 1024, 1152, 1280, 1440]) {
-    await page.setViewportSize({ width, height: width < 720 ? 844 : 1000 });
+  const viewports = [[320, 640], [390, 844], [768, 1024], [1024, 768], [1152, 864], [1280, 800], [1440, 1000]];
+  for (const [width, height] of viewports) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => window.scrollTo(0, 0));
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const ring = await page.locator(".stage").boundingBox();
     const bar = await page.locator(".stage-bar").boundingBox();
@@ -134,12 +141,15 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     const list = await page.locator("#log").boundingBox();
     const canvas = await page.locator(".stage-canvas").boundingBox();
     if (width === 1440) expect(canvas.width).toBeGreaterThan(700);
+    expect(list.y + 26).toBeLessThanOrEqual(height);
+    const legend = await page.locator(".legend").boundingBox();
+    expect(legend.height).toBeLessThan(24);
     expect(events.y).toBeGreaterThanOrEqual(ring.y + ring.height);
     for (const box of [events, list]) {
       expect(box.x).toBe(bar.x);
       expect(box.width).toBe(bar.width);
     }
-    const heights = await page.locator(".stage-bar .button").evaluateAll((buttons) =>
+    const heights = await page.locator(".stage-bar .button, .metrics select").evaluateAll((buttons) =>
       buttons.map((button) => button.offsetHeight),
     );
     expect(new Set(heights).size).toBe(1);
@@ -166,6 +176,9 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     }
     await page.locator("#close-inspector").click();
   }
+  await k.selectOption("2");
+  await ttl.selectOption("5");
+  await expect(settings).toContainText("Active K 4 · TTL 24h");
   await run("get");
   await expect(result).toContainText("city = Madrid");
   expect(await holderIds()).toEqual(cityHolders);
@@ -199,7 +212,20 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(timeout).toHaveAttribute("title", /timed out after \d+ ms/);
   await expect(page.locator("#log .log-row")).toHaveCount(6);
   await page.locator("#reset").click();
+  await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
+  await expect(settings).toBeEmpty();
+  await expect(k).toHaveValue("2");
+  await expect(ttl).toHaveValue("5");
+  await expect(page.locator("#node-count")).toHaveText("5");
   await expect(page.locator(".node-count:visible")).toHaveCount(0);
   await expect(page.locator(".node.has-copy, .node.has-tombstone")).toHaveCount(0);
+  await firstNode.click();
+  await expect(page.locator(".bucket-slots").first().locator("span.contact-chip, span.slot-empty")).toHaveCount(2);
+  await page.locator("#close-inspector").click();
+  await run("put", "Lisbon");
+  await expect(page.locator(".node.has-copy")).toHaveCount(2);
+  await expect(page.locator(".node-count:visible")).toHaveCount(0, { timeout: 8_000 });
+  await run("get");
+  await expect(result).toContainText("not found");
   expect(errors).toEqual([]);
 });

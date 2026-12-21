@@ -115,8 +115,12 @@ export function createStore({ run, focus }) {
   function entry({ id, kind, key: node }) {
     const record = records.get(id);
     if (!record) return;
-    if (kind === "removed") record.holders.delete(node);
-    else record.holders.set(node, kind);
+    if (kind === "removed") {
+      record.holders.delete(node);
+      if (!record.holders.size && active !== record) records.delete(id);
+    } else {
+      record.holders.set(node, kind);
+    }
   }
 
   function remove(node) {

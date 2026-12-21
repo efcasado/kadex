@@ -10,20 +10,34 @@ events together, just like the desktop view.
 
 1. Press **Put** to store `Madrid` under `city`. A pink outline marks each
    node holding a copy of `city`. The badge counts all live keys on that node.
-   Kadex chooses up to four nodes by XOR distance, so they can be far apart
-   on the circle.
+   By default Kadex chooses up to four nodes by XOR distance, so they can be
+   far apart on the circle.
 2. Pick **Get** from the arrow beside **Put**, then press **Get**. The
    random node that starts the operation pulses. Look in **Events** for the
    value. The outlines show every holder, even when a node answers from its
    local store without sending a packet.
 3. Use **Delete** and watch the rings turn dashed. These nodes now hold
    deletion markers (tombstones). Try **Get** again. A delete is best
-   effort, so a former holder outside the closest four may still have a copy.
+   effort, so a former holder outside the closest K may still have a copy.
 
 Values are immutable. Repeating a put with the same value renews it.
 A different value or a tombstone blocks a write at that node until expiry.
 Use another key or **Reset** to start with a fresh network. Keys and values
 stay in the browser. Reloading clears the network.
+
+## Change the cluster
+
+Choose **K** and **TTL** in the toolbar. Edits leave the current nodes and
+their data intact until you press **Reset**. Reset clears the data and starts
+five nodes with the selected settings. Nodes added later inherit them too.
+
+- **K** sets the number of contacts per routing bucket and the maximum
+  number of copies targeted by a write. It ranges from 1 to 10 and defaults to 4.
+- **TTL** sets how long values and deletion markers live. It defaults to
+  24 hours. Nodes sweep expired entries every second.
+
+Try **K 2** and **TTL 5s**, press **Reset**, then **Put**. Watch the two
+outlines disappear as the copies expire. **Get** will then report a miss.
 
 ## Explore the network
 
@@ -65,7 +79,7 @@ contains the stored value.
 
 The playground transport delays each message by 160 to 580 ms. Nodes farther
 apart on the ring take longer to reach each other. The animation uses the
-same delay. The demo uses small settings for a ten-node network (`k: 4`,
+same delay. The demo supports up to ten nodes (`k: 4` by default,
 `alpha: 2`, a request timeout above the slowest round trip and
 `stale_after: 2`). IDs are deterministic only to keep the picture stable across
 resets.
