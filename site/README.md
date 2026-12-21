@@ -106,7 +106,7 @@ After `wrangler login`, `mise run deploy` runs those checks and deploys the asse
 
 The Elixir app lives in `wasm/` and depends on the repository root through a path dependency. Its tests exercise real nodes natively; JavaScript tests cover the ring geometry and identifier helpers. Task environment limits keep Mix and Rebar within small CI containers, and setup prebuilds Brotli with two jobs because its Rebar hook otherwise uses an unbounded `make -j`.
 
-Run the real-browser smoke test and regenerate the screenshot with:
+Run the real-browser smoke test and regenerate the screenshots with:
 
 ```sh
 npm run build
@@ -116,5 +116,4 @@ npm run capture
 ```
 
 The browser test and Wrangler server use loopback only. `npm run capture`
-writes `docs/playground.png` and `docs/playground-mobile.png` after storing
-two keys.
+writes the desktop, mobile and inspector screenshots to `docs/`.
