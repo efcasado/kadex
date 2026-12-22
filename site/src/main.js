@@ -13,6 +13,7 @@ const elements = {
   reset: byId("reset"),
   nodeCount: byId("node-count"),
   toggleSettings: byId("toggle-settings"),
+  settingsPanel: byId("cluster-settings"),
   settingsNote: byId("settings-note"),
   bootMessage: byId("boot-message"),
   log: byId("log"),
@@ -583,12 +584,25 @@ function dismissInspector() {
   node?.focus({ preventScroll: true });
 }
 
+function settingsOpen() {
+  return elements.toggleSettings.getAttribute("aria-expanded") === "true";
+}
+
+function setSettingsOpen(open) {
+  elements.toggleSettings.setAttribute("aria-expanded", String(open));
+}
+
 elements.addNode.addEventListener("click", addNode);
 for (const [, , select] of settings) select.addEventListener("change", updateSettings);
-elements.toggleSettings.addEventListener("click", () => {
-  const expanded = elements.toggleSettings.getAttribute("aria-expanded") === "true";
-  elements.toggleSettings.setAttribute("aria-expanded", String(!expanded));
-});
+elements.toggleSettings.addEventListener("click", () => setSettingsOpen(!settingsOpen()));
+for (const event of ["pointerdown", "focusin"]) {
+  document.addEventListener(event, ({ target }) => {
+    if (settingsOpen() && !elements.toggleSettings.contains(target) && !elements.settingsPanel.contains(target)) {
+      setSettingsOpen(false);
+    }
+  });
+}
+window.matchMedia("(max-width: 800px)").addEventListener("change", () => setSettingsOpen(false));
 elements.removeNode.addEventListener("click", removeNode);
 elements.reset.addEventListener("click", resetNetwork);
 elements.closeInspector.addEventListener("click", dismissInspector);
@@ -597,7 +611,13 @@ byId("ring").addEventListener("click", (event) => {
   if (state.selected !== null && !event.target.closest(".node")) dismissInspector();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && state.selected !== null) dismissInspector();
+  if (event.key !== "Escape") return;
+  if (settingsOpen()) {
+    setSettingsOpen(false);
+    elements.toggleSettings.focus({ preventScroll: true });
+  } else if (state.selected !== null) {
+    dismissInspector();
+  }
 });
 
 updateControls();

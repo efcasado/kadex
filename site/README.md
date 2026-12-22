@@ -28,11 +28,12 @@ stay in the browser. Reloading clears the network.
 ## Change the cluster
 
 Choose **K**, **TTL**, **Refresh**, **Check after** and **Latency** in the
-toolbar. On phones, tap the sliders beside the node count to show
-[all five settings](docs/playground-settings.png).
-Edits leave the current network intact until you press **Reset**. Reset clears
-the data and starts five nodes with the selected settings. Nodes added later
-inherit them too.
+toolbar. On phones, tap the sliders beside the node count to open the
+[settings popover](docs/playground-settings.png) over the store controls.
+Tap outside it or press Escape to close it without losing your edits.
+Changes stay pending until you press **Reset**, which clears the data and
+starts five nodes with the selected settings. Nodes added later inherit
+them too.
 
 **Add node** starts a join in the background. A dashed node border marks
 a join in progress. You can add more nodes, inspect or stop them, reset the

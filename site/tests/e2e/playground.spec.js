@@ -142,6 +142,11 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await toggleSettings.click();
   await expect(page.locator("#cluster-settings select:visible")).toHaveCount(5);
   const valueSize = await k.evaluate((select) => parseFloat(getComputedStyle(select).fontSize));
+  if (process.env.CAPTURE === "1") {
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: "docs/playground-settings.png", fullPage: true });
+  }
+  await toggleSettings.click();
   for (const input of [page.locator("#store-key"), page.locator("#store-value")]) {
     await input.focus();
     const size = await input.evaluate((field) => {
@@ -151,11 +156,6 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     expect(size).toBeCloseTo(valueSize);
     await input.blur();
   }
-  if (process.env.CAPTURE === "1") {
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: "docs/playground-settings.png", fullPage: true });
-  }
-  await toggleSettings.click();
   if (process.env.CAPTURE === "1") {
     await page.screenshot({ path: "docs/playground-mobile.png", fullPage: true });
   }
@@ -175,9 +175,14 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await toggleSettings.click();
   await expect(toggleSettings).toHaveAttribute("aria-expanded", "true");
   await k.selectOption("10");
-  await toggleSettings.click();
+  await expect(page.locator(".settings-hint")).toBeVisible();
+  const pendingRing = await page.locator(".stage-canvas").boundingBox();
+  await page.locator("#node-count").click();
+  await expect(k).toBeHidden();
+  expect(await page.locator(".stage-canvas").boundingBox()).toEqual(pendingRing);
   await expect(toggleSettings).toHaveClass(/is-pending/);
   await toggleSettings.click();
+  await expect(k).toHaveValue("10");
   await k.selectOption("4");
   await refresh.selectOption("off");
   await checkAfter.selectOption("0");
@@ -365,10 +370,12 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   const latency = page.locator("#cluster-latency");
   await latency.selectOption("2000");
   await reset.click();
+  await expect(latency).toBeHidden();
   await expect(reset).toBeEnabled();
   await expect(page.locator(".log-latency").first()).toHaveText("2000 ms");
   await expect(page.locator(".packet").first()).toBeVisible();
   await expect(page.locator("#log")).toContainText("pong");
+  await page.locator("#toggle-settings").click();
   await latency.selectOption("50");
   await page.locator("#cluster-refresh").selectOption("15000");
   await page.locator("#cluster-check-after").selectOption("3750");
@@ -381,6 +388,46 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(page.locator("#log")).toContainText("Bucket refresh", { timeout: 45_000 });
   await expect(page.locator("#announcement")).toBeEmpty();
   await expect(page.locator(".node")).toHaveCount(5);
+});
+
+test("mobile settings overlay the store without moving the ring or closing the inspector", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const toggle = page.locator("#toggle-settings");
+  const panel = page.locator("#cluster-settings");
+  const ring = page.locator(".stage-canvas");
+  const form = page.locator("#store-form");
+  await expect(page.locator("#run")).toBeEnabled({ timeout: 90_000 });
+  for (const width of [320, 390, 510, 511, 800]) {
+    await page.setViewportSize({ width, height: 844 });
+    const before = await ring.boundingBox();
+    await toggle.click();
+    await expect(form).toBeHidden();
+    await expect(panel.locator("select:visible")).toHaveCount(5);
+    expect(await ring.boundingBox()).toEqual(before);
+    const box = await panel.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#cluster-k")).toBeFocused();
+    await page.locator("#reset").focus();
+    await expect(panel).toBeHidden();
+    await expect(form).toBeVisible();
+  }
+
+  await page.locator('.node[data-key="1"]').click();
+  await toggle.click();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await expect(page.locator("#inspector")).toBeVisible();
+  await toggle.click();
+  await page.setViewportSize({ width: 801, height: 844 });
+  await expect(toggle).toBeHidden();
+  await expect(panel).toBeVisible();
+  await expect(form).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(panel).toBeHidden();
 });
 
 test("a full ring keeps IDs legible across screen sizes and node replacements", async ({ page }) => {
