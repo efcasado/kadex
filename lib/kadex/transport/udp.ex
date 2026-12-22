@@ -19,10 +19,10 @@ defmodule Kadex.Transport.UDP do
 
   ## Wire format
 
-  Version 2 datagrams contain a version byte, a type byte, an 8-byte request
+  Version 1 datagrams contain a version byte, a type byte, an 8-byte request
   identifier and the sender's 20-byte identifier, followed by the payload.
   Integers are unsigned big-endian. Each `deadline` is a positive 64-bit
-  Unix timestamp in milliseconds. Version 1 datagrams are ignored.
+  Unix timestamp in milliseconds.
 
   | Tag | Message | Payload |
   | --- | --- | --- |

@@ -1,7 +1,7 @@
 defmodule Kadex.Transport.UDP.Codec do
   @moduledoc false
 
-  @version 2
+  @version 1
   @max_packet_size 65_507
   @max_contacts 65_535
 

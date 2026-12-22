@@ -14,13 +14,13 @@ defmodule Kadex.Transport.UDP.CodecTest do
   @ipv6 {{0, 0, 0, 0, 0, 0, 0, 1}, 4001}
 
   describe "deadline messages" do
-    test "separates absolute deadlines from v1 TTLs without growing writes" do
+    test "encodes absolute deadlines for writes and acknowledgments" do
       time = 1_900_000_000_000
       body = <<@header::binary, @target::binary, time::64>>
 
       for {type, tag} <- [store: 7, repair_value: 13, handoff_value: 15] do
         message = {type, @request_id, @from, @target, time, "abc"}
-        packet = <<2, tag, body::binary, 3::32, "abc">>
+        packet = <<1, tag, body::binary, 3::32, "abc">>
         assert Codec.encode(message) == {:ok, packet}
         assert Codec.decode(packet) == {:ok, message}
         assert Codec.decode(packet <> "x") == {:error, :malformed}
@@ -34,17 +34,16 @@ defmodule Kadex.Transport.UDP.CodecTest do
 
       for {type, tag} <- [delete: 8, repair_tombstone: 14, handoff_tombstone: 16] do
         message = {type, @request_id, @from, @target, time}
-        assert Codec.encode(message) == {:ok, <<2, tag, body::binary>>}
-        assert Codec.decode(<<2, tag, body::binary>>) == {:ok, message}
+        assert Codec.encode(message) == {:ok, <<1, tag, body::binary>>}
+        assert Codec.decode(<<1, tag, body::binary>>) == {:ok, message}
       end
 
-      assert Codec.decode(<<1, 8, body::binary>>) == {:error, :unsupported_version}
       ack = {:accepted, @request_id, @from, time}
-      assert Codec.encode(ack) == {:ok, <<2, 9, @header::binary, time::64>>}
-      assert Codec.decode(<<2, 9, @header::binary, time::64>>) == {:ok, ack}
+      assert Codec.encode(ack) == {:ok, <<1, 9, @header::binary, time::64>>}
+      assert Codec.decode(<<1, 9, @header::binary, time::64>>) == {:ok, ack}
     end
 
-    test "rejects malformed or out-of-range deadlines and cross-version tags" do
+    test "rejects malformed or out-of-range deadlines" do
       for time <- [0, -1, 1.0, 0x1_0000_0000_0000_0000] do
         assert Codec.encode({:accepted, @request_id, @from, time}) == {:error, :invalid_message}
 
@@ -52,50 +51,48 @@ defmodule Kadex.Transport.UDP.CodecTest do
                  {:error, :invalid_message}
       end
 
-      assert Codec.decode(<<2, 9, @header::binary>>) == {:error, :malformed}
-      assert Codec.decode(<<2, 9, @header::binary, 0::64>>) == {:error, :malformed}
+      assert Codec.decode(<<1, 9, @header::binary>>) == {:error, :malformed}
+      assert Codec.decode(<<1, 9, @header::binary, 0::64>>) == {:error, :malformed}
 
-      assert Codec.decode(<<2, 7, @header::binary, @target::binary, 0::64, 0::32>>) ==
+      assert Codec.decode(<<1, 7, @header::binary, @target::binary, 0::64, 0::32>>) ==
                {:error, :malformed}
 
-      assert Codec.decode(<<2, 8, @header::binary, @target::binary, 0::64>>) ==
+      assert Codec.decode(<<1, 8, @header::binary, @target::binary, 0::64>>) ==
                {:error, :malformed}
-
-      assert Codec.decode(<<1, 9, @header::binary>>) == {:error, :unsupported_version}
     end
   end
 
   describe "encode/1" do
     test "writes the version, type, request ID and sender identifier" do
       for {type, tag} <- [ping: 1, pong: 2, exists: 10, deleted: 11, refused: 12] do
-        assert Codec.encode({type, @request_id, @from}) == {:ok, <<2, tag, @header::binary>>}
+        assert Codec.encode({type, @request_id, @from}) == {:ok, <<1, tag, @header::binary>>}
       end
 
       assert Codec.encode({:find_node, @request_id, @from, @target}) ==
-               {:ok, <<2, 4, @header::binary, @target::binary>>}
+               {:ok, <<1, 4, @header::binary, @target::binary>>}
 
       assert Codec.encode({:find_value, @request_id, @from, @target}) ==
-               {:ok, <<2, 3, @header::binary, @target::binary>>}
+               {:ok, <<1, 3, @header::binary, @target::binary>>}
     end
 
     test "writes values after their size, and after the key and deadline of a store" do
       assert Codec.encode({:value, @request_id, @from, "value"}) ==
-               {:ok, <<2, 5, @header::binary, 5::32, "value">>}
+               {:ok, <<1, 5, @header::binary, 5::32, "value">>}
 
       assert Codec.encode({:store, @request_id, @from, @target, 60_000, "value"}) ==
-               {:ok, <<2, 7, @header::binary, @target::binary, 60_000::64, 5::32, "value">>}
+               {:ok, <<1, 7, @header::binary, @target::binary, 60_000::64, 5::32, "value">>}
 
       assert Codec.encode({:delete, @request_id, @from, @target, 60_000}) ==
-               {:ok, <<2, 8, @header::binary, @target::binary, 60_000::64>>}
+               {:ok, <<1, 8, @header::binary, @target::binary, 60_000::64>>}
     end
 
     test "writes contacts with numeric IP endpoints" do
       assert Codec.encode({:nodes, @request_id, @from, [{@target, @ipv4}]}) ==
-               {:ok, <<2, 6, @header::binary, 1::16, @target::binary, 4, 127, 0, 0, 1, 4000::16>>}
+               {:ok, <<1, 6, @header::binary, 1::16, @target::binary, 4, 127, 0, 0, 1, 4000::16>>}
 
       assert Codec.encode({:nodes, @request_id, @from, [{@target, @ipv6}]}) ==
                {:ok,
-                <<2, 6, @header::binary, 1::16, @target::binary, 6, 0::16, 0::16, 0::16, 0::16,
+                <<1, 6, @header::binary, 1::16, @target::binary, 6, 0::16, 0::16, 0::16, 0::16,
                   0::16, 0::16, 0::16, 1::16, 4001::16>>}
     end
 
@@ -165,44 +162,44 @@ defmodule Kadex.Transport.UDP.CodecTest do
     end
 
     test "rejects an unsupported version and an unknown type" do
-      assert Codec.decode(<<3, 1, @header::binary>>) == {:error, :unsupported_version}
-      assert Codec.decode(<<2, 99>>) == {:error, :unknown_type}
-      assert Codec.decode(<<2, 17, @header::binary>>) == {:error, :unknown_type}
+      assert Codec.decode(<<2, 1, @header::binary>>) == {:error, :unsupported_version}
+      assert Codec.decode(<<1, 99>>) == {:error, :unknown_type}
+      assert Codec.decode(<<1, 17, @header::binary>>) == {:error, :unknown_type}
     end
 
     test "rejects empty, truncated and trailing binaries" do
       assert Codec.decode(<<>>) == {:error, :malformed}
-      assert Codec.decode(<<2, 1, @request_id::binary>>) == {:error, :malformed}
-      assert Codec.decode(<<2, 1, @header::binary, 0>>) == {:error, :malformed}
-      assert Codec.decode(<<2, 3, @header::binary, 0>>) == {:error, :malformed}
+      assert Codec.decode(<<1, 1, @request_id::binary>>) == {:error, :malformed}
+      assert Codec.decode(<<1, 1, @header::binary, 0>>) == {:error, :malformed}
+      assert Codec.decode(<<1, 3, @header::binary, 0>>) == {:error, :malformed}
 
-      assert Codec.decode(<<2, 8, @header::binary, @target::binary, 1::64, 0>>) ==
+      assert Codec.decode(<<1, 8, @header::binary, @target::binary, 1::64, 0>>) ==
                {:error, :malformed}
     end
 
     test "rejects a value cut short or followed by more bytes" do
       for {prefix, tag} <- [{<<>>, 5}, {<<@target::binary, 60_000::64>>, 7}] do
-        assert Codec.decode(<<2, tag, @header::binary, prefix::binary, 5::32, "valu">>) ==
+        assert Codec.decode(<<1, tag, @header::binary, prefix::binary, 5::32, "valu">>) ==
                  {:error, :malformed}
 
-        assert Codec.decode(<<2, tag, @header::binary, prefix::binary, 5::32, "values">>) ==
+        assert Codec.decode(<<1, tag, @header::binary, prefix::binary, 5::32, "values">>) ==
                  {:error, :malformed}
 
-        assert Codec.decode(<<2, tag, @header::binary, prefix::binary>>) == {:error, :malformed}
+        assert Codec.decode(<<1, tag, @header::binary, prefix::binary>>) == {:error, :malformed}
 
-        assert Codec.decode(<<2, tag, @header::binary, prefix::binary, 0, 0>>) ==
+        assert Codec.decode(<<1, tag, @header::binary, prefix::binary, 0, 0>>) ==
                  {:error, :malformed}
 
-        assert Codec.decode(<<2, tag, @header::binary, prefix::binary, 0xFFFFFFFF::32, "value">>) ==
+        assert Codec.decode(<<1, tag, @header::binary, prefix::binary, 0xFFFFFFFF::32, "value">>) ==
                  {:error, :malformed}
       end
     end
 
     test "rejects a write with a zero deadline" do
-      assert Codec.decode(<<2, 7, @header::binary, @target::binary, 0::64, 5::32, "value">>) ==
+      assert Codec.decode(<<1, 7, @header::binary, @target::binary, 0::64, 5::32, "value">>) ==
                {:error, :malformed}
 
-      assert Codec.decode(<<2, 8, @header::binary, @target::binary, 0::64>>) ==
+      assert Codec.decode(<<1, 8, @header::binary, @target::binary, 0::64>>) ==
                {:error, :malformed}
     end
 
@@ -213,21 +210,21 @@ defmodule Kadex.Transport.UDP.CodecTest do
       assert Codec.decode(truncated) == {:error, :malformed}
 
       assert Codec.decode(
-               <<2, 6, @header::binary, 1::16, @target::binary, 4, 127, 0, 0, 1, 0::16>>
+               <<1, 6, @header::binary, 1::16, @target::binary, 4, 127, 0, 0, 1, 0::16>>
              ) == {:error, :malformed}
 
       assert Codec.decode(
-               <<2, 6, @header::binary, 1::16, @target::binary, 5, 127, 0, 0, 1, 4000::16>>
+               <<1, 6, @header::binary, 1::16, @target::binary, 5, 127, 0, 0, 1, 4000::16>>
              ) == {:error, :malformed}
 
       assert Codec.decode(<<valid::binary, 0>>) == {:error, :malformed}
 
       assert Codec.decode(
-               <<2, 6, @header::binary, 2::16, @target::binary, 4, 127, 0, 0, 1, 4000::16>>
+               <<1, 6, @header::binary, 2::16, @target::binary, 4, 127, 0, 0, 1, 4000::16>>
              ) == {:error, :malformed}
 
       assert Codec.decode(
-               <<2, 6, @header::binary, 1::16, @target::binary, 4, 224, 0, 0, 1, 4000::16>>
+               <<1, 6, @header::binary, 1::16, @target::binary, 4, 224, 0, 0, 1, 4000::16>>
              ) == {:error, :malformed}
     end
 
@@ -241,7 +238,7 @@ defmodule Kadex.Transport.UDP.CodecTest do
     end
 
     test "rejects datagrams over the UDP payload limit" do
-      packet = <<2, 5, @header::binary, 65_507::32, :binary.copy(<<0>>, 65_507)::binary>>
+      packet = <<1, 5, @header::binary, 65_507::32, :binary.copy(<<0>>, 65_507)::binary>>
 
       assert byte_size(packet) > 65_507
       assert Codec.decode(packet) == {:error, :malformed}

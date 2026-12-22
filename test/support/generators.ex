@@ -67,7 +67,7 @@ defmodule Kadex.Generators do
       {3,
        map(tuple({integer(0..17), request_id(), id(), binary()}), fn
          {type, request_id, from, rest} ->
-           <<2, type, request_id::binary, from::binary, rest::binary>>
+           <<1, type, request_id::binary, from::binary, rest::binary>>
        end)},
       {6,
        bind(udp_message(), fn message ->

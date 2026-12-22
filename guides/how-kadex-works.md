@@ -257,22 +257,6 @@ monotonic clock controls expiry. A wall-clock step cannot by itself
 renew an admitted entry. The next transfer still uses the stored UTC
 deadline, so clock skew can affect admission on other nodes.
 
-### Upgrading to protocol v2
-
-Upgrade peers together. UDP v2 rejects v1 packets. Custom transports
-must carry absolute deadlines on writes and successful acknowledgments
-as specified in `Kadex.Message`. The top-level `Kadex.put/4` and
-`Kadex.delete/3` options still take a relative `:ttl` in milliseconds.
-
-Custom store backends must preserve the whole `Kadex.Store.Expiry` struct
-in `{:value, value, expiry}` and `{:tombstone, expiry}`. Direct callers of
-`Kadex.Store.put/5` and `Kadex.Store.delete/4` can construct it with
-`Kadex.Store.Expiry.start/3`. Rebuild old cache entries from the application.
-Monotonic timestamps belong to one VM and cannot be reused after a restart.
-
-The playground uses the same entry format. Rebuild the Wasm bundle with
-the library and reload the page to start a fresh network.
-
 ## Joining and staying current
 
 A new node knows nobody. `Kadex.join/3` gives it one endpoint to start from,
