@@ -37,11 +37,16 @@ contacts = Kadex.find_node(MyApp.DHT, target_id)
 
 # Values live on the nodes closest to their key, and expire unless the
 # publisher puts them again:
-key = :crypto.hash(:sha, "users/42/avatar")
+key = Kadex.ID.from_key("users/42/avatar")
 {:ok, _count} = Kadex.put(MyApp.DHT, key, avatar_url, ttl: :timer.hours(1))
 {:ok, ^avatar_url} = Kadex.get(MyApp.DHT, key)
 {:ok, _count} = Kadex.delete(MyApp.DHT, key)
 ```
+
+`Kadex.ID.from_key/1` turns a binary key into a 20-byte identifier.
+If you already have an identifier, pass it directly to `put`, `get` and
+`delete`. Keep using the same derivation for existing data, including
+keys derived with SHA-1.
 
 The bootstrap endpoint is transport-specific. `Kadex.Transport.LocalProcess`
 uses PIDs to connect nodes in the same VM, and `Kadex.Transport.UDP` uses

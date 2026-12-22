@@ -29,6 +29,30 @@ defmodule Kadex.ID do
   end
 
   @doc """
+  Derives a 20-byte identifier from a binary key.
+
+  Returns the first 160 bits of the SHA-256 digest of the exact bytes
+  supplied, without normalizing text. Even a 20-byte input is hashed.
+  If you already have an identifier, pass it directly to Kadex.
+
+  Raises `ArgumentError` if the key is not a binary.
+
+  ## Examples
+
+      iex> key = Kadex.ID.from_key("users/42/avatar")
+      iex> Kadex.ID.valid?(key)
+      true
+  """
+  @spec from_key(binary()) :: t()
+  def from_key(key) do
+    unless is_binary(key) do
+      raise ArgumentError, "expected a binary key"
+    end
+
+    binary_part(:crypto.hash(:sha256, key), 0, @byte_size)
+  end
+
+  @doc """
   Generates an identifier in bucket `index` of `id`.
 
   The result shares the first `index` bits with `id`, differs in the next,

@@ -143,7 +143,7 @@ defmodule KadexSite.Network do
 
       true ->
         source = Enum.random(ready)
-        <<key::binary-size(20), _::binary>> = :crypto.hash(:sha256, name)
+        key = Kadex.ID.from_key(name)
         notify(%{type: "operation", action: action, name: name, id: hex(key), key: source.key})
 
         Task.start(fn ->

@@ -157,6 +157,20 @@ simulated networks.
 
 ## Values
 
+Kadex stores a value on the nodes closest to its 20-byte key.
+`Kadex.ID.from_key/1` derives that key from a name by taking the first
+160 bits of its SHA-256 digest. The same bytes always give the same key.
+
+```elixir
+key = Kadex.ID.from_key("users/42/avatar")
+{:ok, _count} = Kadex.put(node, key, avatar_url)
+```
+
+If you already have a 20-byte identifier, pass it directly to `Kadex.put/4`,
+`Kadex.get/3` and `Kadex.delete/3`. Calling `Kadex.ID.from_key/1` on it
+would hash it again. If your application uses SHA-1, keep deriving those
+keys as before. Switching algorithms changes where Kadex looks for the data.
+
 A node keeps a small store of values under keys, a `Kadex.Store`, split the
 way transports are: the store holds the rules, pure and taking an explicit
 `now`, and a backend holds the entries. An entry is a value or a tombstone
@@ -192,10 +206,18 @@ expiry, which is how a publisher keeps a value alive.
 same rules as an answer from a peer, and otherwise runs a value lookup:
 `FIND_VALUE` instead of `FIND_NODE`, ending at the first node that answers
 for the key, with a value or a tombstone. A lookup that ends without an
-answer finds nothing. With `:verify`, a function checks each value, the
-local one included, and a rejected value counts as a failed query and sends
-the lookup on, which is how a content-addressed key skips a holder that
-serves a wrong value.
+answer finds nothing. With `:verify`, a function checks each candidate
+value, including a local one. If it rejects a value, the lookup continues.
+A tombstone always ends the lookup.
+
+For example, an application can address a value by its content. Derive
+the key from the value itself and check that each candidate matches it.
+
+```elixir
+key = Kadex.ID.from_key(value)
+{:ok, _count} = Kadex.put(node, key, value)
+Kadex.get(other_node, key, verify: &(Kadex.ID.from_key(&1) == key))
+```
 
 `Kadex.delete/3` works like a put, sending `DELETE` instead. Every node it
 reaches writes a tombstone, whether or not it held the key, lasting the

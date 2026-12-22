@@ -17,6 +17,33 @@ defmodule Kadex.IDTest do
     end
   end
 
+  describe "from_key/1" do
+    test "derives a stable identifier for a known key" do
+      assert Base.encode16(ID.from_key("city"), case: :lower) ==
+               "11a62c23412b77477a71481aa2dc7323bcc61d07"
+    end
+
+    test "hashes the exact bytes, including empty and 20-byte keys" do
+      for key <- ["", "café", "cafe\u0301", <<0, 255, 128>>, <<0::160>>] do
+        assert ID.from_key(key) == binary_part(:crypto.hash(:sha256, key), 0, 20)
+      end
+    end
+
+    property "always derives the same valid identifier from a binary" do
+      check all key <- binary() do
+        id = ID.from_key(key)
+        assert ID.valid?(id)
+        assert ID.from_key(key) == id
+      end
+    end
+
+    test "rejects non-binary keys" do
+      for key <- [nil, 42, ["city"], <<1::1>>] do
+        assert_raise ArgumentError, fn -> ID.from_key(key) end
+      end
+    end
+  end
+
   describe "valid?/1" do
     test "accepts only 20-byte binaries" do
       assert ID.valid?(:binary.copy(<<0>>, 20))
