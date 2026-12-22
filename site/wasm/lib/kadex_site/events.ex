@@ -1,20 +1,18 @@
 defmodule KadexSite.Events do
   @moduledoc false
 
-  alias KadexSite.Transport
-
   def format(node, [:kadex_site, :entry], _, meta) do
     %{type: "entry", key: node.key, id: hex(meta.key), kind: Atom.to_string(meta.kind)}
   end
 
-  def format(node, [:kadex, :message, :sent], _, %{result: :ok, endpoint: {to, id, _}} = meta) do
+  def format(node, [:kadex, :message, :sent], _, %{result: :ok, endpoint: {to, _}} = meta) do
     %{
       type: "message",
       kind: meta.type |> Atom.to_string() |> String.upcase(),
       request_id: hex(meta.request_id),
       from: node.key,
       to: to,
-      latency: Transport.latency(node.latency, node.id, id)
+      latency: node.latency
     }
     |> Map.merge(details(meta.message))
   end

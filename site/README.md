@@ -27,8 +27,9 @@ stay in the browser. Reloading clears the network.
 
 ## Change the cluster
 
-Choose **K**, **TTL**, **Refresh** and **Check after** in the toolbar.
-On phones, tap the sliders beside **TTL** to reveal the maintenance timers.
+Choose **K**, **TTL**, **Refresh**, **Check after** and **Latency** in the
+toolbar. On phones, tap the sliders beside the node count to show
+[all five settings](docs/playground-settings.png).
 Edits leave the current network intact until you press **Reset**. Reset clears
 the data and starts five nodes with the selected settings. Nodes added later
 inherit them too.
@@ -49,6 +50,10 @@ The limit of 20 nodes includes joins in progress.
 - **Check after** sets how long a reply protects a contact from a full-bucket
   liveness probe. The playground defaults to 7.5 seconds. **0s** removes
   this protection. Pings still need a reason to run.
+- **Latency** sets a fixed one-way delay for every message. Choose **Off**,
+  **50ms**, **100ms**, **250ms**, **500ms** (default), **1s** or **2s**.
+  At 500 ms, a ping and its reply take about a second in total. With
+  **Off**, nodes send messages immediately and flash on the ring.
 
 Try **K 2** and **TTL 5s**, press **Reset**, then **Put**. Watch the two
 outlines disappear as the copies expire. **Get** will then report a miss.
@@ -96,10 +101,10 @@ and reports entry changes through a site-local telemetry event. The ring
 therefore includes local writes, evictions and tombstones. The event never
 contains the stored value.
 
-The playground transport delays each message by 160 to 580 ms. Nodes farther
-apart on the ring take longer to reach each other. The animation uses the
-same delay. The demo uses `alpha: 2`, `stale_after: 2` and a request timeout
-above the slowest round trip. To use the library's maintenance defaults,
+Packets travel for the selected latency regardless of distance on the ring.
+The demo uses `alpha: 2` and `stale_after: 2`. Each request gets a round trip
+plus 300 ms before timing out. Longer operations also get more time at high
+latencies. To use the library's maintenance defaults,
 choose **Refresh 1h** (`refresh_interval`) and **Check after 15m** (`check_after`).
 IDs are deterministic to keep the picture stable across resets.
 
@@ -135,4 +140,4 @@ npm run capture
 ```
 
 The browser test and Wrangler server use loopback only. `npm run capture`
-writes the desktop, mobile and inspector screenshots to `docs/`.
+writes the desktop, mobile, settings and inspector screenshots to `docs/`.

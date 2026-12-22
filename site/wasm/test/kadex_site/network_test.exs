@@ -5,15 +5,13 @@ defmodule KadexSite.NetworkTest do
 
   setup do
     Application.put_env(:kadex_site, :trace_listener, self())
-    Application.put_env(:kadex_site, :latency, {0, 0})
-    assert %{ok: true} = call(["reset", 0])
+    assert %{ok: true} = reset(0)
 
     on_exit(fn ->
       Application.delete_env(:kadex_site, :trace_listener)
-      Application.delete_env(:kadex_site, :latency)
 
       if Process.whereis(@network) do
-        GenServer.call(@network, ["reset", 0], 15_000)
+        reset(0)
       end
     end)
 
@@ -21,7 +19,7 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "reset starts real nodes and traces their join messages" do
-    assert %{ok: true, snapshot: %{count: 3, nodes: nodes}} = call(["reset", 3])
+    assert %{ok: true, snapshot: %{count: 3, nodes: nodes}} = reset(3)
     assert length(nodes) == 3
     assert nodes |> Enum.map(& &1.id) |> Enum.uniq() |> length() == 3
 
@@ -39,7 +37,7 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "inspector exposes live non-empty routing buckets" do
-    assert %{snapshot: %{nodes: [first | _]}} = call(["reset", 2])
+    assert %{snapshot: %{nodes: [first | _]}} = reset(2)
     assert_receive {:kadex_trace, %{type: "routing", key: first_key}} when first_key == first.key
     assert %{ok: true, inspection: before_join} = call(["inspect", first.key])
     assert before_join.k == 4
@@ -57,8 +55,7 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "multiple joins can run while the seed serves store requests" do
-    assert %{ok: true} = call(["reset", 1])
-    Application.put_env(:kadex_site, :latency, {200, 0})
+    assert %{ok: true} = reset(1, latency: 250)
     assert %{node: %{key: 2, joining: true}} = call(["add_node"])
     assert %{node: %{key: 3, joining: true}} = call(["add_node"])
     assert %{snapshot: %{nodes: nodes}} = call(["snapshot"])
@@ -76,32 +73,30 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "stopping or resetting a joining node discards its late completion" do
-    assert %{ok: true} = call(["reset", 1])
-    Application.put_env(:kadex_site, :latency, {100, 0})
+    assert %{ok: true} = reset(1, latency: 100)
     assert %{node: %{key: 2}} = call(["add_node"])
     assert %{ok: true} = call(["remove_node", 2])
     assert %{node: %{key: 3}} = call(["add_node"])
-    Application.put_env(:kadex_site, :latency, {0, 0})
-    assert %{snapshot: %{count: 3}} = call(["reset", 3])
+    assert %{snapshot: %{count: 3}} = reset(3)
     flush_traces()
     refute_receive {:kadex_trace, %{type: "node"}}, 300
     assert %{snapshot: %{count: 3}} = call(["snapshot"])
   end
 
   test "joining nodes count towards the limit independently of K" do
-    assert %{snapshot: %{count: 19, max_nodes: 20, k: 4}} = call(["reset", 19])
-    Application.put_env(:kadex_site, :latency, {200, 0})
+    assert %{snapshot: %{max_nodes: 20, k: 4}} = reset(1, latency: 500)
+    for _ <- 2..19, do: assert(%{ok: true} = call(["add_node"]))
     assert %{node: %{key: 20, joining: true}} = call(["add_node"])
     assert {:error, message} = call(["add_node"])
     assert message =~ "20 nodes"
     assert %{ok: true} = call(["remove_node", 20])
     assert %{node: %{key: 21, joining: true}} = call(["add_node"])
-    assert {:error, _} = call(["reset", 21])
+    assert {:error, _} = reset(21)
     assert %{snapshot: %{count: 20}} = call(["snapshot"])
   end
 
   test "replacements reuse free positions with distinct identifiers" do
-    assert %{snapshot: %{nodes: initial}} = call(["reset", 20])
+    assert %{snapshot: %{nodes: initial}} = reset(20)
     assert %{ok: true} = call(["remove_node", 1])
     add_and_wait()
     assert %{ok: true} = call(["remove_node", 2])
@@ -112,7 +107,7 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "a timeout identifies the original request and updates the inspected contact" do
-    assert %{snapshot: %{nodes: [source, target]}} = call(["reset", 2])
+    assert %{snapshot: %{nodes: [source, target]}} = reset(2)
     assert %{ok: true} = call(["remove_node", target.key])
     source_key = source.key
     target_key = target.key
@@ -148,18 +143,18 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "only the current network can publish events, even when node IDs are reused" do
-    assert %{snapshot: %{nodes: [node]}} = call(["reset", 1])
+    assert %{snapshot: %{nodes: [node]}} = reset(1)
     id = Base.decode16!(node.id, case: :lower)
     :telemetry.execute([:kadex, :routing_table, :changed], %{}, %{node_id: id})
     assert %{ok: true} = call(["snapshot"])
     refute_received {:kadex_trace, %{type: "routing"}}
 
-    assert %{ok: true} = call(["reset", 2])
+    assert %{ok: true} = reset(2)
     assert_receive {:kadex_trace, %{type: "routing", key: 1}}
   end
 
   test "removed nodes remain as offline contacts until Kadex evicts them" do
-    assert %{snapshot: %{nodes: [first | _]}} = call(["reset", 2])
+    assert %{snapshot: %{nodes: [first | _]}} = reset(2)
     added = add_and_wait()
     assert %{ok: true, node: ^added} = call(["remove_node", added.key])
     assert {:error, _message} = call(["inspect", added.key])
@@ -167,18 +162,40 @@ defmodule KadexSite.NetworkTest do
     refute first_contact(inspection, added.key).online
   end
 
-  test "messages take longer between nodes farther apart on the ring" do
-    Application.put_env(:kadex_site, :latency, {20, 200})
-    assert %{ok: true} = call(["reset", 3])
-    assert_receive {:kadex_trace, %{type: "message", from: 2, to: 1, latency: first}}
-    assert_receive {:kadex_trace, %{type: "message", from: 3, to: 1, latency: second}}
-    assert first in 20..220
-    assert second in 20..220
-    assert first > second
+  test "requests and replies have the same one-way latency for every pair" do
+    assert %{snapshot: %{latency_ms: 50}} = reset(2, latency: 50)
+    add_and_wait()
+
+    for {from, to} <- [{2, 1}, {1, 2}, {3, 1}, {1, 3}, {3, 2}, {2, 3}] do
+      assert_receive {:kadex_trace, %{type: "message", from: ^from, to: ^to, latency: 50}}
+    end
+  end
+
+  test "timeouts cover a full round trip at every latency" do
+    for latency <- [0, 50, 100, 250, 500, 1_000, 2_000] do
+      assert %{snapshot: %{latency_ms: ^latency, operation_timeout_ms: timeout}} =
+               reset(1, latency: latency)
+
+      node = :sys.get_state(@network).nodes[1]
+      assert :sys.get_state(node.pid).request_timeout == 2 * latency + 300
+      assert timeout > 2 * (2 * latency + 300)
+    end
+  end
+
+  test "transport delivers immediately when off and delays packets when enabled" do
+    alias KadexSite.Transport
+    assert {:ok, fast, endpoint} = Transport.open(key: 1, latency: 0)
+    assert :ok = Transport.deliver(fast, endpoint, :immediate)
+    assert_received {Transport, ^endpoint, :immediate}
+
+    assert {:ok, slow, sender} = Transport.open(key: 2, latency: 100)
+    assert :ok = Transport.deliver(slow, endpoint, :delayed)
+    refute_receive {Transport, ^sender, :delayed}, 50
+    assert_receive {Transport, ^sender, :delayed}, 500
   end
 
   test "a local write, get and delete need no packets and preserve the tombstone" do
-    assert %{ok: true} = call(["reset", 1])
+    assert %{ok: true} = reset(1)
     assert %{source: 1, count: 1} = call(["put", "city", "Madrid"])
     assert_receive {:kadex_trace, %{type: "operation", id: id, name: "city", key: 1}}
     assert byte_size(id) == 40
@@ -190,12 +207,12 @@ defmodule KadexSite.NetworkTest do
     assert %{missing: true} = call(["get", "city"])
     assert %{conflict: "deleted", count: 0} = call(["put", "city", "Madrid"])
     refute_received {:kadex_trace, %{type: "message"}}
-    assert %{ok: true} = call(["reset", 1])
+    assert %{ok: true} = reset(1)
     assert %{missing: true} = call(["get", "city"])
   end
 
   test "the ring reports the four real holders in a larger network" do
-    assert %{snapshot: %{nodes: nodes}} = call(["reset", 6])
+    assert %{snapshot: %{nodes: nodes}} = reset(6)
     assert %{source: source, count: 4} = call(["put", "city", "Madrid"])
     assert_receive {:kadex_trace, %{type: "operation", id: id, key: ^source}}
     assert_receive {:kadex_trace, %{kind: "STORE", target_id: ^id}}
@@ -219,7 +236,7 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "reset configures both initial nodes and nodes added later" do
-    assert %{snapshot: %{k: 2, ttl_seconds: 1}} = call(["reset", 3, 2, 1])
+    assert %{snapshot: %{k: 2, ttl_seconds: 1}} = reset(3, k: 2, ttl: 1)
     %{key: key} = add_and_wait()
     assert %{inspection: %{k: 2}} = call(["inspect", key])
     assert %{count: 2} = call(["put", "city", "Madrid"])
@@ -233,7 +250,7 @@ defmodule KadexSite.NetworkTest do
   test "maintenance settings reach initial and later nodes, including disabled refresh" do
     for {refresh, check} <- [{15_000, 3_750}, {3_600_000, 900_000}, {"off", 0}] do
       assert %{snapshot: %{refresh_ms: ^refresh, check_ms: ^check}} =
-               call(["reset", 2, 4, 60, refresh, check])
+               reset(2, refresh: refresh, check: check)
 
       add_and_wait()
       nodes = :sys.get_state(@network).nodes
@@ -247,15 +264,15 @@ defmodule KadexSite.NetworkTest do
       end
     end
 
-    assert %{snapshot: %{refresh_ms: 30_000, check_ms: 7_500}} = call(["reset", 1])
+    assert %{snapshot: %{refresh_ms: 30_000, check_ms: 7_500}} = reset(1)
   end
 
   test "invalid reset settings leave the current cluster and data intact" do
-    assert %{ok: true} = call(["reset", 1])
+    assert %{ok: true} = reset(1)
     assert %{count: 1} = call(["put", "city", "Madrid"])
 
     for {k, ttl} <- [{0, 60}, {11, 60}, {1.5, 60}, {4, 0}, {4, 86_401}, {4, "5"}] do
-      assert {:error, _} = call(["reset", 0, k, ttl])
+      assert {:error, _} = reset(0, k: k, ttl: ttl)
     end
 
     for {refresh, check} <- [
@@ -267,7 +284,11 @@ defmodule KadexSite.NetworkTest do
           {"off", 900_001},
           {30_000, 0.5}
         ] do
-      assert {:error, _} = call(["reset", 0, 4, 60, refresh, check])
+      assert {:error, _} = reset(0, refresh: refresh, check: check)
+    end
+
+    for latency <- [-1, 0.5, 10, 2_001, "off"] do
+      assert {:error, _} = reset(0, latency: latency)
     end
 
     assert %{
@@ -279,11 +300,11 @@ defmodule KadexSite.NetworkTest do
 
   test "invalid requests return errors without stopping the network" do
     assert {:error, _} = call(["get", "city"])
-    assert %{ok: true} = call(["reset", 1])
+    assert %{ok: true} = reset(1)
     assert {:error, _} = call(["put", "", "Madrid"])
     assert {:error, _} = call(["put", "city", String.duplicate("x", 1_001)])
     assert {:error, _} = call(["delete", "city", "Madrid"])
-    assert %{ok: true} = call(["reset", 0])
+    assert %{ok: true} = reset(0)
     assert {:error, _message} = call(["inspect", 999])
     assert {:error, _message} = call(["lookup", 1, 2])
     assert {:error, _message} = call(["unknown"])
@@ -294,6 +315,18 @@ defmodule KadexSite.NetworkTest do
     assert %{node: %{key: key, joining: true}} = call(["add_node"])
     assert_receive {:kadex_trace, %{change: "joined", node: %{key: ^key} = node}}, 2_000
     node
+  end
+
+  defp reset(count, opts \\ []) do
+    call([
+      "reset",
+      count,
+      Keyword.get(opts, :k, 4),
+      Keyword.get(opts, :ttl, 86_400),
+      Keyword.get(opts, :refresh, 30_000),
+      Keyword.get(opts, :check, 7_500),
+      Keyword.get(opts, :latency, 0)
+    ])
   end
 
   defp call(request) do

@@ -6,7 +6,6 @@ const NODE_RADIUS = 214;
 const BAND_RADIUS = 238;
 const MAX_BANDS = 8;
 const TRAIL_LENGTH = 54;
-const MIN_FLIGHT_MS = 120;
 const GHOST_MS = 25_000;
 
 export function normalizeId(id) {
@@ -441,7 +440,11 @@ export function createRing(container, { onSelect }) {
 
     flash(from, "is-sending");
 
-    const duration = Math.max(MIN_FLIGHT_MS, event.latency ?? 0);
+    const duration = event.latency;
+    if (duration === 0) {
+      if (!to.ghost) flash(to, "is-receiving");
+      return;
+    }
 
     if (reducedMotion.matches) {
       window.setTimeout(() => flash(to, "is-receiving"), duration);

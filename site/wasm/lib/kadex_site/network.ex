@@ -15,8 +15,8 @@ defmodule KadexSite.Network do
   @default_check 7_500
   @max_nodes 20
   @max_k 10
-  @operation_timeout 15_000
-  @default_latency {160, 420}
+  @alpha 2
+  @default_latency 500
   # The first 21 golden-angle positions leave room for every node and its halo.
   # Keep a spare position so a stopped node can fade out before we reuse it.
   @slots Enum.to_list(1..21)
@@ -28,7 +28,8 @@ defmodule KadexSite.Network do
             k: @default_k,
             ttl_seconds: @default_ttl,
             refresh_ms: @default_refresh,
-            check_ms: @default_check
+            check_ms: @default_check,
+            latency_ms: @default_latency
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: @name)
@@ -68,20 +69,25 @@ defmodule KadexSite.Network do
     {:reply, ok(%{snapshot: snapshot(state)}), state}
   end
 
-  def handle_call(["reset", count], from, state) do
-    handle_call(["reset", count, @default_k, @default_ttl], from, state)
-  end
-
-  def handle_call(["reset", count, k, ttl_seconds], from, state) do
-    handle_call(["reset", count, k, ttl_seconds, @default_refresh, @default_check], from, state)
-  end
-
-  def handle_call(["reset", count, k, ttl_seconds, refresh_ms, check_ms], _from, state)
+  def handle_call(
+        ["reset", count, k, ttl_seconds, refresh_ms, check_ms, latency_ms],
+        _from,
+        state
+      )
       when count in 0..@max_nodes and k in 1..@max_k and ttl_seconds in 1..86_400 and
              (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
-             check_ms in 0..900_000 do
+             check_ms in 0..900_000 and latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
     state = stop_all(state)
-    state = %{state | k: k, ttl_seconds: ttl_seconds, refresh_ms: refresh_ms, check_ms: check_ms}
+
+    state = %{
+      state
+      | k: k,
+        ttl_seconds: ttl_seconds,
+        refresh_ms: refresh_ms,
+        check_ms: check_ms,
+        latency_ms: latency_ms
+    }
+
     {state, reply} = reset_nodes(state, count)
     {:reply, reply, state}
   end
@@ -140,7 +146,7 @@ defmodule KadexSite.Network do
         notify(%{type: "operation", action: action, name: name, id: hex(key), key: source.key})
 
         Task.start(fn ->
-          result = operate(source.pid, action, key, args)
+          result = operate(source, action, key, args)
           GenServer.reply(from, Map.put(result, :source, source.key))
         end)
 
@@ -171,8 +177,8 @@ defmodule KadexSite.Network do
   defp valid_args?(action, []), do: action in ["get", "delete"]
   defp valid_args?(_, _), do: false
 
-  defp operate(pid, action, key, args) do
-    opts = [timeout: @operation_timeout]
+  defp operate(%{pid: pid, latency: latency}, action, key, args) do
+    opts = [timeout: operation_timeout(latency)]
 
     result =
       case {action, args} do
@@ -213,17 +219,17 @@ defmodule KadexSite.Network do
     key = state.next_key
     [slot | slots] = state.slots
     id = node_id(slot, key)
-    latency = Application.get_env(:kadex_site, :latency, @default_latency)
+    latency = state.latency_ms
 
     opts = [
       store: KadexSite.Store,
       transport: Transport,
-      transport_opts: [key: key, id: id, latency: latency],
+      transport_opts: [key: key, latency: latency],
       id: id,
       k: state.k,
       expire_after: :timer.seconds(state.ttl_seconds),
       expire_interval: :timer.seconds(1),
-      alpha: 2,
+      alpha: @alpha,
       stale_after: 2,
       refresh_interval: if(state.refresh_ms == "off", do: :infinity, else: state.refresh_ms),
       check_after: state.check_ms,
@@ -253,8 +259,14 @@ defmodule KadexSite.Network do
     end
   end
 
-  # A request must outlive the slowest round trip.
-  defp request_timeout({base, span}), do: 2 * (base + span) + 300
+  # Leave scheduling headroom above a round trip. At high latencies, allow
+  # enough rounds to query the cluster in batches and complete a write.
+  defp request_timeout(latency), do: 2 * latency + 300
+
+  defp operation_timeout(latency) do
+    rounds = div(@max_nodes - 1 + @alpha - 1, @alpha) + 1
+    max(15_000, rounds * request_timeout(latency))
+  end
 
   defp ready_nodes(state), do: Enum.reject(Map.values(state.nodes), & &1.joining)
 
@@ -269,7 +281,7 @@ defmodule KadexSite.Network do
   defp join_node(node, bootstrap) do
     endpoint = Kadex.contact(bootstrap.pid).endpoint
 
-    case Kadex.join(node.pid, endpoint, timeout: @operation_timeout) do
+    case Kadex.join(node.pid, endpoint, timeout: operation_timeout(node.latency)) do
       :ok -> :ok
       {:error, reason} -> {:error, "Node #{label(node.key)} could not join: #{inspect(reason)}."}
     end
@@ -330,7 +342,7 @@ defmodule KadexSite.Network do
   end
 
   defp route_contact(contact, state, table) do
-    {key, _id, pid} = contact.endpoint
+    {key, pid} = contact.endpoint
 
     %{
       key: key,
@@ -356,7 +368,9 @@ defmodule KadexSite.Network do
       k: state.k,
       ttl_seconds: state.ttl_seconds,
       refresh_ms: state.refresh_ms,
-      check_ms: state.check_ms
+      check_ms: state.check_ms,
+      latency_ms: state.latency_ms,
+      operation_timeout_ms: operation_timeout(state.latency_ms)
     }
   end
 

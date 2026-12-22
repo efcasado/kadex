@@ -12,7 +12,7 @@ const elements = {
   removeNode: byId("remove-node"),
   reset: byId("reset"),
   nodeCount: byId("node-count"),
-  timers: byId("toggle-maintenance"),
+  toggleSettings: byId("toggle-settings"),
   settingsNote: byId("settings-note"),
   bootMessage: byId("boot-message"),
   log: byId("log"),
@@ -31,6 +31,7 @@ const settings = [
   ["ttl_seconds", "TTL", byId("cluster-ttl")],
   ["refresh_ms", "Refresh", byId("cluster-refresh")],
   ["check_ms", "Check after", byId("cluster-check-after")],
+  ["latency_ms", "Latency", byId("cluster-latency")],
 ];
 
 const state = {
@@ -82,17 +83,15 @@ function updateControls() {
 
 function updateSettings() {
   const changes = [];
-  let timersChanged = false;
   for (const [key, label, select] of settings) {
     const active = String(state.snapshot[key]);
     if (select.value !== active) {
-      if (select.closest("#maintenance")) timersChanged = true;
       const current = [...select.options].find((option) => option.value === active);
       changes.push(`${label} ${current.textContent}`);
     }
   }
   elements.reset.classList.toggle("is-pending", changes.length > 0);
-  elements.timers.classList.toggle("is-pending", timersChanged);
+  elements.toggleSettings.classList.toggle("is-pending", changes.length > 0);
   elements.settingsNote.textContent = changes.length
     ? `Active ${changes.join(" · ")}. Reset to apply changes and clear data.`
     : "";
@@ -268,7 +267,8 @@ function renderInspection(inspection) {
 }
 
 async function callNetwork(request) {
-  const response = await state.popcorn.tryCall("kadex_network", request, { timeoutMs: 18_000 });
+  const timeoutMs = (state.snapshot.operation_timeout_ms ?? 15_000) + 3_000;
+  const response = await state.popcorn.tryCall("kadex_network", request, { timeoutMs });
   if (!response.ok) {
     throw new Error(response.error?.message ?? "The VM request failed.");
   }
@@ -539,9 +539,9 @@ function dismissInspector() {
 
 elements.addNode.addEventListener("click", addNode);
 for (const [, , select] of settings) select.addEventListener("change", updateSettings);
-elements.timers.addEventListener("click", () => {
-  const expanded = elements.timers.getAttribute("aria-expanded") === "true";
-  elements.timers.setAttribute("aria-expanded", String(!expanded));
+elements.toggleSettings.addEventListener("click", () => {
+  const expanded = elements.toggleSettings.getAttribute("aria-expanded") === "true";
+  elements.toggleSettings.setAttribute("aria-expanded", String(!expanded));
 });
 elements.removeNode.addEventListener("click", removeNode);
 elements.reset.addEventListener("click", resetNetwork);

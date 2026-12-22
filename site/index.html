@@ -42,6 +42,14 @@
         <div class="stage-bar">
           <div class="metrics" id="cluster" role="group" aria-label="Cluster">
             <div><span>Nodes</span><strong id="node-count">0</strong></div>
+            <button type="button" class="button button-quiet" id="toggle-settings" aria-label="Cluster settings" title="Cluster settings" aria-controls="cluster-settings" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/>
+                <circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+              </svg>
+            </button>
+          </div>
+          <div class="metrics" id="cluster-settings" role="group" aria-label="Cluster settings">
             <label title="Bucket capacity and maximum copies per write">
               <span>K</span>
               <select id="cluster-k" aria-label="K, bucket capacity and maximum copies" disabled>
@@ -62,15 +70,7 @@
                 <option value="86400" selected>24h</option>
               </select>
             </label>
-            <button type="button" class="button button-quiet" id="toggle-maintenance" aria-label="Maintenance timers" title="Maintenance timers" aria-controls="maintenance" aria-expanded="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/>
-                <circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
-              </svg>
-            </button>
-          </div>
-          <div class="metrics" id="maintenance" role="group" aria-label="Maintenance timers">
-            <label title="Refresh a bucket after this long without a lookup">
+            <label class="refresh" title="Refresh a bucket after this long without a lookup">
               <span>Refresh</span>
               <select id="cluster-refresh" aria-label="Bucket refresh interval" disabled>
                 <option value="15000">15s</option>
@@ -82,7 +82,7 @@
                 <option value="off">Off</option>
               </select>
             </label>
-            <label title="Spare a contact from full-bucket probes for this long after a reply">
+            <label class="check" title="Spare a contact from full-bucket probes for this long after a reply">
               <span>Check after</span>
               <select id="cluster-check-after" aria-label="Check after a contact replies" disabled>
                 <option value="0">0s</option>
@@ -95,13 +95,24 @@
                 <option value="900000">15m</option>
               </select>
             </label>
+            <label class="latency" title="One-way delay for every message">
+              <span>Latency</span>
+              <select id="cluster-latency" aria-label="One-way message latency" disabled>
+                <option value="0">Off</option>
+                <option value="50">50ms</option>
+                <option value="100">100ms</option>
+                <option value="250">250ms</option>
+                <option value="500" selected>500ms</option>
+                <option value="1000">1s</option>
+                <option value="2000">2s</option>
+              </select>
+            </label>
           </div>
           <div class="stage-actions">
             <button class="button button-quiet" id="reset" type="button" aria-label="Reset" aria-describedby="settings-note" title="Reset the cluster and clear stored data" disabled>
-              <span>Reset</span>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1 7"/></svg>
+              Reset
             </button>
-            <button class="button button-quiet" id="add-node" type="button" aria-label="Add node" disabled><span aria-hidden="true">+</span><span>Add<span class="node-word"> node</span></span></button>
+            <button class="button button-quiet" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
           </div>
           <form class="store-form" id="store-form" autocomplete="off">
             <label class="field">

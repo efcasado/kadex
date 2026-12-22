@@ -34,12 +34,14 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   const ttl = page.locator("#cluster-ttl");
   const refresh = page.locator("#cluster-refresh");
   const checkAfter = page.locator("#cluster-check-after");
-  const timers = page.locator("#toggle-maintenance");
+  const latency = page.locator("#cluster-latency");
+  const toggleSettings = page.locator("#toggle-settings");
   const settings = page.locator("#settings-note");
   await expect(refresh).toBeVisible();
   await expect(refresh).toHaveValue("30000");
   await expect(checkAfter).toHaveValue("7500");
-  await expect(timers).toBeHidden();
+  await expect(toggleSettings).toBeHidden();
+  await expect(latency).toHaveValue("500");
   await expect(k).toHaveValue("4");
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
@@ -109,6 +111,9 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#keys-panel")).toHaveCount(0);
   const desktop = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("#cluster-settings")).toBeHidden();
+  await toggleSettings.click();
+  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(5);
   const valueSize = await k.evaluate((select) => parseFloat(getComputedStyle(select).fontSize));
   for (const input of [page.locator("#store-key"), page.locator("#store-value")]) {
     await input.focus();
@@ -121,6 +126,10 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   }
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(800);
+    await page.screenshot({ path: "docs/playground-settings.png", fullPage: true });
+  }
+  await toggleSettings.click();
+  if (process.env.CAPTURE === "1") {
     await page.screenshot({ path: "docs/playground-mobile.png", fullPage: true });
   }
   await page.setViewportSize(desktop);
@@ -135,21 +144,26 @@ test("playground runs real Kadex nodes", async ({ page }) => {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("button", { name: "Show all" })).toHaveCount(0);
-  await expect(refresh).toBeHidden();
-  await timers.click();
-  await expect(timers).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(0);
+  await toggleSettings.click();
+  await expect(toggleSettings).toHaveAttribute("aria-expanded", "true");
+  await k.selectOption("10");
+  await toggleSettings.click();
+  await expect(toggleSettings).toHaveClass(/is-pending/);
+  await toggleSettings.click();
+  await k.selectOption("4");
   await refresh.selectOption("off");
   await checkAfter.selectOption("0");
   await expect(settings).toContainText("Active Refresh 30s · Check after 7.5s");
-  await timers.click();
+  await toggleSettings.click();
   await expect(checkAfter).toBeHidden();
-  await expect(timers).toHaveClass(/is-pending/);
-  await timers.click();
+  await expect(toggleSettings).toHaveClass(/is-pending/);
+  await toggleSettings.click();
   await refresh.selectOption("30000");
   await checkAfter.selectOption("7500");
   await expect(settings).toBeEmpty();
-  await expect(timers).not.toHaveClass(/is-pending/);
-  await timers.click();
+  await expect(toggleSettings).not.toHaveClass(/is-pending/);
+  await toggleSettings.click();
   const longValue = "a".repeat(250);
   await page.locator("#store-key").fill("long");
   await run("put", longValue);
@@ -217,10 +231,12 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await ttl.selectOption("5");
   await refresh.selectOption("off");
   await checkAfter.selectOption("900000");
-  await expect(settings).toContainText("Active K 4 · TTL 24h · Refresh 30s · Check after 7.5s");
+  await latency.selectOption("0");
+  await expect(settings).toContainText("Active K 4 · TTL 24h · Refresh 30s · Check after 7.5s · Latency 500ms");
   await run("get");
   await expect(result).toContainText("city = Madrid");
   expect(await holderIds()).toEqual(cityHolders);
+  await expect(page.locator(".log-latency").first()).toHaveText("500 ms");
   await expect(page.locator("#value-field")).toBeHidden();
   await run("put", "London");
   await expect(result).toContainText("Another value already exists");
@@ -257,6 +273,9 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(ttl).toHaveValue("5");
   await expect(refresh).toHaveValue("off");
   await expect(checkAfter).toHaveValue("900000");
+  await expect(latency).toHaveValue("0");
+  await expect(page.locator(".log-latency").first()).toHaveText("0 ms");
+  await expect(page.locator(".packet")).toHaveCount(0);
   await refresh.selectOption("15000");
   await expect(settings).toContainText("Active Refresh Off");
   await refresh.selectOption("off");
@@ -309,7 +328,15 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await page.locator("#remove-node").click();
   await expect(count).toHaveText("19");
   await expect(add).toBeEnabled();
-  await page.locator("#toggle-maintenance").click();
+  await page.locator("#toggle-settings").click();
+  const latency = page.locator("#cluster-latency");
+  await latency.selectOption("2000");
+  await reset.click();
+  await expect(reset).toBeEnabled();
+  await expect(page.locator(".log-latency").first()).toHaveText("2000 ms");
+  await expect(page.locator(".packet").first()).toBeVisible();
+  await expect(page.locator("#log")).toContainText("pong");
+  await latency.selectOption("50");
   await page.locator("#cluster-refresh").selectOption("15000");
   await page.locator("#cluster-check-after").selectOption("3750");
   await reset.click();
@@ -317,6 +344,7 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(count).toHaveText("5");
   await expect(joining).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator(".node")).toHaveCount(5);
+  await expect(page.locator(".log-latency").first()).toHaveText("50 ms");
   await expect(page.locator("#log")).toContainText("Bucket refresh", { timeout: 45_000 });
   await expect(page.locator("#announcement")).toBeEmpty();
   await expect(page.locator(".node")).toHaveCount(5);
