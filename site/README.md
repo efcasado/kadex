@@ -73,9 +73,12 @@ outlines disappear as the copies expire. **Get** will then report a miss.
   (`ping`, `pong`) in amber and data messages in pink. Replies are hollow.
 - **[Node inspector](docs/playground-inspector.png).** Click or tap a node
   to open a compact table beside the ring, or below it on smaller screens.
-  Hover over a bucket to highlight its arc or a contact to locate the node.
-  Select a key in the inspector to prepare a Get. A deleted key stays in the
-  inspector until its tombstone expires and does not count towards the badge.
+  Hover over a bucket to highlight its arc or a live contact to locate the
+  node. Tapping either one or pressing Enter highlights it for two seconds.
+  Select a key to bring the toolbar back into view with Get ready to run.
+  Stopping a node moves focus to a neighbor, or to **Add node** if the
+  ring is empty. Deleted keys stay in the inspector until their tombstones
+  expire and do not count towards the badge.
   Bucket arcs halve in size towards the node, and a chord connects it to each
   contact. Select the same node again, click the empty canvas or press
   Escape to close the table.
@@ -86,10 +89,11 @@ outlines disappear as the copies expire. **Get** will then report a miss.
   **Check after 0s**, press **Reset** and add nodes to fill the buckets.
 - **Events.** Up to six recent events appear below the ring, newest first.
   **Join lookup** and **Bucket refresh** identify completed lookups by their
-  telemetry reason. The latest result stays in the feed for at least
-  five seconds during bursts of maintenance.
-  Look here for returned values, write counts and errors. Hover over a
-  message to highlight its nodes and pair it with its reply.
+  telemetry reason. Older traffic fades, while results and errors remain
+  at full contrast. The latest result stays in the feed for at least
+  five seconds during bursts of maintenance. Hover over a message, tap it
+  or use the keyboard to activate its route and highlight both endpoints
+  and the matching request or reply.
   A timeout brings the request back to the top or adds a notice if the
   original request has already left the feed.
 
@@ -117,6 +121,11 @@ choose **Refresh 1h** (`refresh_interval`) and **Check after 15m** (`check_after
 IDs are deterministic to keep the picture stable across resets.
 
 ## Local development
+
+The interface uses vanilla JavaScript, SVG and CSS. The
+[stylesheet entry point](src/style.css) imports the shared
+[design tokens](src/styles/base.css), component styles, motion and
+responsive rules. Vite bundles these into one stylesheet.
 
 Install [mise](https://mise.jdx.dev/), then run:
 

@@ -103,6 +103,7 @@ export function createStore({ run, focus }) {
     key.setCustomValidity("");
     select("get");
     focus();
+    form.closest(".stage-bar").scrollIntoView({ block: "nearest" });
     submit.focus({ preventScroll: true });
   }
 

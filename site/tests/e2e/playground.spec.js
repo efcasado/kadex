@@ -284,6 +284,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.locator("#remove-node").click();
   await expect(page.locator("#node-count")).toHaveText("5");
   await expect(page.locator("#inspector")).toBeHidden();
+  await expect(page.locator(".node:not(.is-ghost):focus")).toHaveCount(1);
 
   // Leave one live node so fresh replies cannot push timeouts out of the feed.
   for (const key of [6, 5, 4, 3]) {
@@ -317,7 +318,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator(".node-count:visible")).toHaveCount(0);
   await expect(page.locator(".node.has-copy, .node.has-tombstone")).toHaveCount(0);
   await firstNode.click();
-  await expect(page.locator(".bucket-slots").first().locator("span.contact-chip, span.slot-empty")).toHaveCount(2);
+  await expect(page.locator(".bucket-slots").first().locator(".contact-chip, .slot-empty")).toHaveCount(2);
   await page.locator("#close-inspector").click();
   await run("put", "Lisbon");
   await expect(page.locator(".node.has-copy")).toHaveCount(2);
@@ -455,6 +456,16 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
       ));
     });
     expect(overlap, `node overlap at ${width}px`).toBe(false);
+    // Sample both sides of each radial hit area, clear of the visible core.
+    const misses = await live.evaluateAll((nodes) => nodes.filter((node) => {
+      const hit = node.querySelector(".node-hit");
+      const matrix = hit.getScreenCTM();
+      return [-28, 28].some((x) => {
+        const point = new DOMPoint(x, 0).matrixTransform(matrix);
+        return document.elementFromPoint(point.x, point.y)?.closest(".node") !== node;
+      });
+    }).map((node) => node.dataset.key));
+    expect(misses, `tap targets at ${width}px`).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     if (process.env.CAPTURE === "1" && width !== 320) {
       if (width === 1440) await page.locator('.node[data-key="1"]').click();
@@ -481,4 +492,41 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
   expect(replacement.slice(0, 2)).toBe(original.slice(0, 2));
   expect(replacement).not.toBe(original);
   await expect(page.locator("#playground")).not.toContainText("undefined");
+});
+
+test.describe("phone interactions", () => {
+  test.use({ hasTouch: true, viewport: { width: 375, height: 667 } });
+
+  test("touch previews and inspector actions keep the next action accessible", async ({ page }) => {
+    await page.goto("/");
+    const run = page.locator("#run");
+    const inspector = page.locator("#inspector");
+    await expect(run).toBeEnabled({ timeout: 90_000 });
+    await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+    await run.tap();
+    await expect(page.locator("#announcement")).toContainText("stored", { timeout: 15_000 });
+    await page.locator(".log-route").first().tap();
+    await expect(page.locator(".node.is-hot")).toHaveCount(2);
+    await expect(page.locator("#log .is-paired")).toHaveCount(0, { timeout: 4000 });
+    await expect(page.locator(".node.is-hot")).toHaveCount(0);
+
+    await page.locator(".node.has-copy").first().tap();
+    await inspector.locator(".bucket-index").first().tap();
+    await expect(page.locator(".band.is-hot")).toHaveCount(1);
+    const contact = inspector.locator("button.contact-chip").first();
+    const key = await contact.getAttribute("data-contact");
+    await contact.tap();
+    await expect(page.locator(`.node.is-hot[data-key="${key}"]`)).toHaveCount(1);
+    await expect(page.locator(".band.is-hot")).toHaveCount(0);
+    await inspector.locator(".node-key").first().tap();
+    await expect(run).toHaveText("Get");
+    await expect(run).toBeFocused();
+    await expect(run).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#announcement")).toContainText("city = Madrid", { timeout: 15_000 });
+    await expect(run).toBeFocused();
+    await page.locator(".node").first().tap();
+    await page.locator("#remove-node").press("Enter");
+    await expect(page.locator(".node:not(.is-ghost):focus")).toHaveCount(1);
+  });
 });

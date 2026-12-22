@@ -198,9 +198,12 @@ export function createRing(container, { onSelect }) {
       "aria-expanded": "false",
       "aria-controls": "inspector",
     });
+    // Orient the wider axis radially so adjacent targets stay separate.
+    const hit = svg("ellipse", {
+      class: "node-hit", rx: 24, ry: 24, transform: `rotate(${point.angle * 180 / Math.PI})`,
+    });
     const body = svg("g", { class: "node-body" });
     body.append(
-      svg("circle", { class: "node-hit", r: 24 }),
       svg("circle", { class: "node-halo", r: 22 }),
       svg("circle", { class: "node-core", r: 15 }),
       svg("text", { class: "node-label", dy: "0.35em", "text-anchor": "middle" }, label),
@@ -208,7 +211,7 @@ export function createRing(container, { onSelect }) {
     const badge = svg("g", { class: "node-count", display: "none" });
     const count = svg("text", { "text-anchor": "middle", dy: "0.35em" });
     badge.append(svg("circle", { r: 10 }), count);
-    group.append(svg("title", {}, `Node ${label} · ${node.id}`), body, badge);
+    group.append(svg("title", {}, `Node ${label} · ${node.id}`), hit, body, badge);
     group.addEventListener("click", () => onSelect(node.key));
     group.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {

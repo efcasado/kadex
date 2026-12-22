@@ -152,7 +152,7 @@ function closeInspector() {
   state.knownContacts = null;
   state.bucketSignatures = new Map();
   ring.setRoutes(null, []);
-  ring.highlight();
+  clearHighlight();
   updateSelection();
   updateControls();
 }
@@ -221,13 +221,43 @@ function emptyRow(message) {
   return row;
 }
 
-function linkToRing(target, key) {
-  target.addEventListener("mouseenter", () => ring.highlight({ key }));
-  target.addEventListener("mouseleave", () => ring.highlight());
+let highlighted = null;
+let highlightTimer;
+
+function clearHighlight() {
+  if (!highlighted) return;
+  window.clearTimeout(highlightTimer);
+  if (highlighted.dataset.request) pairRows(highlighted.dataset.request, false);
+  highlighted.classList.remove("is-highlighted");
+  highlighted = null;
+  ring.highlight();
+}
+
+// Each preview also works on tap or keyboard activation. A timed preview
+// lets touch users see the ring without holding a finger on the screen.
+function linkToRing(target, selection) {
+  function show() {
+    clearHighlight();
+    highlighted = target;
+    target.classList.add("is-highlighted");
+    if (target.dataset.request) pairRows(target.dataset.request, true);
+    ring.highlight(selection);
+  }
+  target.addEventListener("pointerenter", (event) => {
+    if (event.pointerType === "mouse") show();
+  });
+  target.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse" && highlighted === target) clearHighlight();
+  });
+  target.addEventListener("click", (event) => {
+    event.stopPropagation();
+    show();
+    highlightTimer = window.setTimeout(clearHighlight, 2000);
+  });
 }
 
 function contactChip(contact, { waiting = false, fresh = false } = {}) {
-  const chip = element("span", "contact-chip");
+  const chip = element(contact.online ? "button" : "span", "contact-chip");
   const label = labelForKey(contact.key);
   chip.classList.toggle("is-offline", !contact.online);
   chip.classList.toggle("is-stale", contact.stale);
@@ -239,7 +269,12 @@ function contactChip(contact, { waiting = false, fresh = false } = {}) {
   if (contact.stale || contact.failures > 0) {
     chip.append(element("span", "chip-flag", contact.stale ? "!" : String(contact.failures)));
   }
-  if (contact.key !== null) linkToRing(chip, contact.key);
+  if (contact.online) {
+    chip.type = "button";
+    chip.dataset.contact = contact.key;
+    chip.setAttribute("aria-label", `Highlight node ${label}${health}`);
+    linkToRing(chip, { key: contact.key });
+  }
   return chip;
 }
 
@@ -269,7 +304,11 @@ function renderInspection(inspection) {
 
     const heading = element("th", "bucket-heading");
     heading.scope = "row";
-    heading.append(element("span", "bucket-index", `#${bucket.index}`), element("span", "bucket-share", bucketShare(bucket.index)));
+    const bucketButton = element("button", "bucket-index", `#${bucket.index}`);
+    bucketButton.type = "button";
+    bucketButton.setAttribute("aria-label", `Highlight bucket ${bucket.index}, ${bucketShare(bucket.index)} of the ring`);
+    bucketButton.append(element("span", "bucket-share", bucketShare(bucket.index)));
+    heading.append(bucketButton);
 
     const slots = element("div", "bucket-slots");
     for (const contact of bucket.contacts) {
@@ -291,8 +330,7 @@ function renderInspection(inspection) {
       cell.append(waiting);
     }
 
-    row.addEventListener("mouseenter", () => ring.highlight({ index: bucket.index }));
-    row.addEventListener("mouseleave", () => ring.highlight());
+    linkToRing(row, { index: bucket.index });
     rows.push(row);
   }
 
@@ -300,7 +338,16 @@ function renderInspection(inspection) {
     rows.push(emptyRow("No contacts yet."));
   }
 
-  elements.routingTable.replaceChildren(...rows);
+  const table = elements.routingTable;
+  const focus = document.activeElement;
+  const bucket = focus.closest(".bucket-row")?.dataset.index;
+  if (table.contains(highlighted)) clearHighlight();
+  table.replaceChildren(...rows);
+  if (bucket !== undefined) {
+    const contact = table.querySelector(`[data-contact="${focus.dataset.contact}"]`);
+    const heading = table.querySelector(`[data-index="${bucket}"] .bucket-index`);
+    (contact ?? heading ?? elements.closeInspector).focus({ preventScroll: true });
+  }
   state.knownContacts = known;
   state.bucketSignatures = signatures;
   ring.setRoutes(inspection.node.id, inspection.buckets);
@@ -359,7 +406,7 @@ function appendLog(row) {
     // A burst of maintenance packets can fill the feed in under a second.
     let oldest = elements.log.lastElementChild;
     if (Number(oldest.dataset.keepUntil) > performance.now()) oldest = oldest.previousElementSibling;
-    if (oldest.matches(":hover")) ring.highlight();
+    if (oldest === highlighted) clearHighlight();
     oldest.remove();
   }
 }
@@ -391,21 +438,19 @@ function logMessage(event) {
   row.classList.toggle("is-reply", isReply(event.kind));
   row.title = `${event.kind} from Node ${labelForKey(event.from)} to Node ${labelForKey(event.to)}, ${event.latency} ms in flight`;
   if (messageDetail(event)) row.title += ` · ${messageDetail(event)}`;
+  const route = element("button", "log-route", `${labelForKey(event.from)} → ${labelForKey(event.to)}`);
+  route.type = "button";
+  route.setAttribute("aria-label", `Highlight ${row.title}`);
   row.append(
     element("time", "log-time", stamp()),
     element("span", "log-kind", event.kind.toLowerCase()),
-    element("span", "log-route", `${labelForKey(event.from)} → ${labelForKey(event.to)}`),
+    route,
     element("span", "log-detail", messageDetail(event)),
     element("span", "log-latency", `${event.latency} ms`),
   );
 
-  if (event.request_id) {
-    row.dataset.request = event.request_id;
-    row.addEventListener("mouseenter", () => pairRows(event.request_id, true));
-    row.addEventListener("mouseleave", () => pairRows(event.request_id, false));
-  }
-  row.addEventListener("mouseenter", () => ring.highlight({ keys: [event.from, event.to] }));
-  row.addEventListener("mouseleave", () => ring.highlight());
+  if (event.request_id) row.dataset.request = event.request_id;
+  linkToRing(row, { keys: [event.from, event.to] });
   appendLog(row);
 }
 
@@ -475,6 +520,7 @@ async function selectNode(key) {
   }
 
   state.selected = key;
+  clearHighlight();
   state.knownContacts = null;
   state.bucketSignatures = new Map();
   ring.setRoutes(null, []);
@@ -486,7 +532,17 @@ async function selectNode(key) {
   if (state.selected === key) elements.inspector.scrollIntoView({ block: "nearest" });
 }
 
-async function runAction(action) {
+// Disabling the triggering control can move focus to the document. Leave
+// focus alone if the user has already moved on while the VM was busy.
+function restoreFocus(control) {
+  const active = document.activeElement;
+  // The hidden inspector can still own focus until the next layout.
+  if (active === document.body || active.matches(":disabled") || active.closest("[hidden]")) {
+    control?.focus();
+  }
+}
+
+async function runAction(action, returnFocus = document.activeElement) {
   if (state.busy || state.failed) return;
   setBusy(true);
 
@@ -496,6 +552,7 @@ async function runAction(action) {
     logResult(error.message, true);
   } finally {
     setBusy(false);
+    restoreFocus(returnFocus);
   }
 }
 
@@ -520,6 +577,7 @@ async function buildNetwork(count) {
 
 async function addNode() {
   // Only wait for the VM to accept the node. Its join finishes via events.
+  const focused = document.activeElement;
   state.adding = true;
   updateControls();
   try {
@@ -529,6 +587,7 @@ async function addNode() {
   } finally {
     state.adding = false;
     updateControls();
+    restoreFocus(focused === elements.addNode && elements.addNode.disabled ? elements.reset : focused);
   }
 }
 
@@ -536,9 +595,13 @@ function removeNode() {
   const key = state.selected;
   if (key === null) return;
 
+  const nodes = state.snapshot.nodes;
+  const index = nodes.findIndex((node) => node.key === key);
+  const neighbor = nodes[index + 1] ?? nodes[index - 1];
+  const next = neighbor ? byId("ring").querySelector(`.node[data-key="${neighbor.key}"]`) : elements.addNode;
   return runAction(async () => {
     await callNetwork(["remove_node", key]);
-  });
+  }, next);
 }
 
 function resetNetwork() {
@@ -581,7 +644,7 @@ async function boot() {
 function dismissInspector() {
   const node = byId("ring").querySelector(".node.is-selected");
   closeInspector();
-  node?.focus({ preventScroll: true });
+  node?.focus();
 }
 
 function settingsOpen() {
