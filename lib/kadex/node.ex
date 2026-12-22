@@ -30,6 +30,7 @@ defmodule Kadex.Node do
   defstruct [
     :id,
     :k,
+    :replication_factor,
     :alpha,
     :request_timeout,
     :check_after,
@@ -59,6 +60,7 @@ defmodule Kadex.Node do
         :transport,
         :id,
         :name,
+        :replication_factor,
         transport_opts: [],
         k: @default_k,
         alpha: @default_alpha,
@@ -75,6 +77,7 @@ defmodule Kadex.Node do
       ])
       |> Keyword.pop(:name)
 
+    opts = Keyword.put_new(opts, :replication_factor, Keyword.fetch!(opts, :k))
     validate!(opts)
     GenServer.start_link(__MODULE__, opts, if(name, do: [name: name], else: []))
   end
@@ -93,6 +96,10 @@ defmodule Kadex.Node do
     end
 
     validate_integers!(opts)
+
+    unless opts[:replication_factor] in 1..opts[:k] do
+      raise ArgumentError, "expected :replication_factor to be an integer from 1 to :k"
+    end
 
     unless opts[:refresh_interval] == :infinity or
              (is_integer(opts[:refresh_interval]) and
@@ -321,6 +328,7 @@ defmodule Kadex.Node do
        %__MODULE__{
          id: id,
          k: k,
+         replication_factor: Keyword.fetch!(opts, :replication_factor),
          alpha: Keyword.fetch!(opts, :alpha),
          request_timeout: request_timeout,
          check_after: Keyword.fetch!(opts, :check_after),
@@ -798,7 +806,7 @@ defmodule Kadex.Node do
       byte_size(value) > state.max_value_size ->
         {:refused, state}
 
-      not held?(state, key, now) and not RoutingTable.responsible?(state.table, key, writer_id) ->
+      not accepts_key?(state, key, writer_id, now) ->
         {:refused, state}
 
       true ->
@@ -813,7 +821,7 @@ defmodule Kadex.Node do
       not state.accept_deletes ->
         {:refused, state}
 
-      not held?(state, key, now) and not RoutingTable.responsible?(state.table, key, writer_id) ->
+      not accepts_key?(state, key, writer_id, now) ->
         {:refused, state}
 
       true ->
@@ -821,7 +829,10 @@ defmodule Kadex.Node do
     end
   end
 
-  defp held?(state, key, now), do: Store.get(state.store, key, now) != :error
+  defp accepts_key?(state, key, writer_id, now) do
+    Store.get(state.store, key, now) != :error or
+      RoutingTable.responsible?(state.table, key, writer_id, state.replication_factor)
+  end
 
   # Sends the lookup's next queries, replacing any that cannot be delivered.
   # A lookup that is done, or has sent its `10 * k` queries and has none left
@@ -1003,11 +1014,16 @@ defmodule Kadex.Node do
   defp write_targets(state, entry) do
     key = entry.lookup.target
     result = Lookup.result(entry.lookup)
+    replicas = state.replication_factor
 
-    local? =
-      Enum.count(result, &(ID.distance(key, &1.id) < ID.distance(key, state.id))) < state.k
+    # Responders are already nearest first. The writer competes for the last slot.
+    last = Enum.at(result, replicas - 1)
 
-    {local?, if(local?, do: Enum.take(result, state.k - 1), else: result)}
+    if is_nil(last) or ID.distance(key, state.id) < ID.distance(key, last.id) do
+      {true, Enum.take(result, replicas - 1)}
+    else
+      {false, Enum.take(result, replicas)}
+    end
   end
 
   defp apply_local_write(state, ref) do

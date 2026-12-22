@@ -265,6 +265,20 @@ defmodule Kadex.NodeTest do
       assert store(node).size == 0
     end
 
+    test "uses the receiver's replication factor for unheld keys only", %{node_id: node_id} do
+      node = start_node(k: 4, replication_factor: 1)
+      send_as(self(), node, {:store, @request_id, id(1), id(3), 60_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+
+      send_as(self(), node, {:store, @request_id, id(9), id(7), 60_000, "value"})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      send_as(self(), node, {:delete, @request_id, id(9), id(7), 60_000})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+
+      send_as(self(), node, {:delete, @request_id, id(9), id(3), 60_000})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+    end
+
     test "takes a write when fewer than k fresh contacts are closer", %{
       node: node,
       node_id: node_id
@@ -810,6 +824,26 @@ defmodule Kadex.NodeTest do
 
       assert Node.put(node, key, "second", ttl: 60_000, timeout: 60_000) ==
                {:error, {:exists, 0}}
+    end
+
+    test "a refusal leaves a partial write without retrying a more distant peer" do
+      node = start_node(k: 3, replication_factor: 2)
+      near = start_peer()
+      far = start_peer()
+      meet(node, near, id(1))
+      meet(node, far, id(2))
+      task = Task.async(fn -> Node.put(node, @target, "value", ttl: 60_000, timeout: 60_000) end)
+
+      assert_peer_receives(near, node, {:find_node, first, _node_id, @target})
+      send_as(near, node, {:nodes, first, id(1), []})
+      assert_peer_receives(far, node, {:find_node, second, _node_id, @target})
+      send_as(far, node, {:nodes, second, id(2), []})
+      assert_peer_receives(near, node, {:store, write, _node_id, @target, 60_000, "value"})
+      send_as(near, node, {:refused, write, id(1)})
+
+      assert Task.await(task) == {:ok, 1}
+      assert Store.get(store(node), @target, now()) == {:ok, "value"}
+      refute_received {^far, _}
     end
 
     test "counts only accepted writes, leaving refusals out of the count" do
@@ -1792,6 +1826,10 @@ defmodule Kadex.NodeTest do
             [transport: LocalProcess, transport_opts: :none],
             [transport: LocalProcess, telemetry: false],
             [transport: LocalProcess, k: 0],
+            [transport: LocalProcess, replication_factor: 0],
+            [transport: LocalProcess, replication_factor: nil],
+            [transport: LocalProcess, replication_factor: 1.0],
+            [transport: LocalProcess, k: 3, replication_factor: 4],
             [transport: LocalProcess, stale_after: 0],
             [transport: LocalProcess, check_after: -1],
             [transport: LocalProcess, refresh_interval: :never],

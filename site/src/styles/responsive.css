@@ -16,10 +16,17 @@
   .tagline { display: none; }
 }
 
-@media (max-width: 1160px) {
+@media (max-width: 1220px) {
   .stage-bar { flex-wrap: wrap; }
   .stage-actions { margin-left: auto; }
   .store-form { flex-basis: 100%; max-width: none; }
+}
+
+@media (min-width: 801px) and (max-width: 900px) {
+  .metrics { gap: var(--space-sm); }
+  .metrics label.refresh, .metrics label.latency { width: 78px; }
+  .metrics label.check { width: 100px; }
+  .stage-actions .button { padding: 0 9px; }
 }
 
 @media (max-width: 720px) {
@@ -103,7 +110,7 @@
     inset: calc(6px - var(--bar-gap)) 0 auto;
     z-index: 3;
     display: grid;
-    grid-template-columns: 0.7fr 0.9fr 1.15fr 1.5fr 1.15fr;
+    grid-template-columns: 0.7fr 1fr 0.85fr 1fr 1.3fr 1fr;
     gap: var(--space-sm);
     padding: 8px;
     border: 1px solid var(--line-strong);
@@ -122,10 +129,8 @@
   .stage-bar:has(#toggle-settings[aria-expanded="true"]) + #settings-note { clip-path: inset(50%); }
 }
 
-@media (max-width: 510px) {
-  #cluster-settings { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  #cluster-settings label { grid-column: span 2; }
-  #cluster-settings .check, #cluster-settings .latency { grid-column: span 3; }
+@media (max-width: 560px) {
+  #cluster-settings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 420px) {

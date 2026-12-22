@@ -48,6 +48,9 @@ uses PIDs to connect nodes in the same VM, and `Kadex.Transport.UDP` uses
 `{ip_address, port}` endpoints to connect nodes over IPv4 or IPv6, one
 family per network.
 A restarted node starts with an empty routing table and must join again.
+
+By default, writes target `k` copies. Set `replication_factor: 3` on each
+node to target three copies while keeping the default lookup width of 20.
 [A value's life](guides/how-kadex-works.md#values) explains how puts, gets
 and deletes travel, and what a delete can and cannot reach.
 

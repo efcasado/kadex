@@ -48,6 +48,7 @@
   width: 58px;
 }
 
+.metrics label.replicas { width: 82px; }
 .metrics label.ttl { width: 70px; }
 .metrics > div span { line-height: 11px; }
 
