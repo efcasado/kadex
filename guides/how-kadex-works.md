@@ -168,8 +168,7 @@ key = Kadex.ID.from_key("users/42/avatar")
 
 If you already have a 20-byte identifier, pass it directly to `Kadex.put/4`,
 `Kadex.get/3` and `Kadex.delete/3`. Calling `Kadex.ID.from_key/1` on it
-would hash it again. If your application uses SHA-1, keep deriving those
-keys as before. Switching algorithms changes where Kadex looks for the data.
+would hash it again.
 
 A node keeps a small store of values under keys, a `Kadex.Store`, split the
 way transports are: the store holds the rules, pure and taking an explicit
