@@ -9,9 +9,11 @@
   "scripts": {
     "dev": "npm run build && wrangler dev --ip 127.0.0.1 --port 8787",
     "build": "vite build",
+    "build:pages": "vite build --mode pages",
     "deploy": "wrangler deploy",
     "test": "node --test tests/*.test.js",
     "test:e2e": "playwright test",
+    "test:pages": "playwright test --config playwright.pages.config.js",
     "capture": "CAPTURE=1 playwright test"
   },
   "dependencies": {

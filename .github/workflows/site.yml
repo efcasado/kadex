@@ -18,9 +18,12 @@ on:
       - "site/**"
       - ".github/workflows/site.yml"
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -59,8 +62,35 @@ jobs:
       - name: Run checks and build
         run: mise run check
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install browsers
+        run: npx playwright install --with-deps chromium firefox webkit
 
-      - name: Run browser smoke test
+      - name: Test the Wrangler build
         run: npm run test:e2e
+
+      - name: Build and test the GitHub Pages site
+        run: |
+          npm run build:pages
+          npm run test:pages
+
+      - name: Upload the tested site
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist-pages/kadex
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the tested site
+        id: deployment
+        uses: actions/deploy-pages@v5

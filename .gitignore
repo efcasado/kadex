@@ -13,6 +13,7 @@ erl_crash.dump
 mise.local.toml
 /site/node_modules/
 /site/dist/
+/site/dist-pages/
 /site/wasm/_build/
 /site/wasm/deps/
 /site/wasm/.fetch

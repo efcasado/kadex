@@ -2,7 +2,8 @@
 
 ![Live Kadex playground](docs/playground.png)
 
-Real `Kadex` nodes run in the browser on Popcorn's OTP/WebAssembly VM.
+The [playground](https://efcasado.github.io/kadex/) runs real `Kadex` nodes
+in the browser on Popcorn's OTP/WebAssembly VM.
 The [mobile view](docs/playground-mobile.png) keeps the ring and recent
 events together, just like the desktop view.
 
@@ -142,13 +143,11 @@ mise run dev
 
 `mise run dev` builds the app and serves it with Wrangler at `http://127.0.0.1:8787`, including the cross-origin isolation headers required by `SharedArrayBuffer`.
 
-Run all checks and create a production build with:
+The following command runs the unit tests and creates a production build.
 
 ```sh
 mise run check
 ```
-
-After `wrangler login`, `mise run deploy` runs those checks and deploys the assets-only Worker configured in `wrangler.json`.
 
 The Elixir app lives in `wasm/` and depends on the repository root through a path dependency. Its tests exercise real nodes natively; JavaScript tests cover the ring geometry and identifier helpers. Task environment limits keep Mix and Rebar within small CI containers, and setup prebuilds Brotli with two jobs because its Rebar hook otherwise uses an unbounded `make -j`.
 
@@ -163,3 +162,32 @@ npm run capture
 
 The browser test and Wrangler server use loopback only. `npm run capture`
 writes the desktop, mobile, settings, inspector and full-ring screenshots to `docs/`.
+
+## GitHub Pages
+
+The [Site workflow](../.github/workflows/site.yml) tests pull requests.
+On a push to `main` that affects the playground, it publishes the tested
+contents of `dist-pages/kadex/` to [GitHub Pages](https://efcasado.github.io/kadex/).
+The repository uses **GitHub Actions** as its Pages source.
+
+Popcorn needs cross-origin isolation for `SharedArrayBuffer`. On the first
+visit, the browser registers a [service worker](pages/isolation.js) scoped
+to `/kadex/` and reloads once. The worker adds isolation headers to the
+playground document and worker scripts. It stores no assets or cluster data.
+Browsers must allow service workers and session storage for this site.
+
+To reproduce the Pages checks locally after setup, run the following
+commands with Python 3 available. Playwright serves the build on loopback
+without custom headers and tests it in Chromium, Firefox and WebKit.
+
+```sh
+npm run build:pages
+npx playwright install --with-deps chromium firefox webkit
+npm run test:pages
+```
+
+## Optional Cloudflare deployment
+
+After `wrangler login`, `mise run deploy` checks and deploys the assets-only
+Worker configured in `wrangler.json`. This build serves `dist/` at the origin
+root and supplies isolation headers directly through [`_headers`](public/_headers).

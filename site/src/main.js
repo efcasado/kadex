@@ -2,6 +2,7 @@ import { createStore, describeCopies, liveKeysByNode } from "./store.js";
 import { element } from "./dom.js";
 import { createEventLog } from "./events.js";
 import { Popcorn } from "@swmansion/popcorn";
+import { enableIsolation } from "./pages.js";
 import { createRing, idFraction, nodePrefixes, shortId } from "./ring.js";
 
 const INITIAL_NODES = 5;
@@ -529,6 +530,7 @@ async function boot() {
   setBusy(true);
 
   try {
+    if (import.meta.env.MODE === "pages" && !(await enableIsolation())) return;
     if (!window.crossOriginIsolated) {
       throw new Error("Cross-origin isolation is required. Serve the site with the included Popcorn headers.");
     }

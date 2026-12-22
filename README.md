@@ -108,8 +108,9 @@ ignored.
 
 ## Interactive playground
 
-The playground runs real Kadex nodes in the browser on Popcorn VM. Add and
-stop nodes, store a value and see which nodes hold a copy. Try a smaller
+The [playground](https://efcasado.github.io/kadex/) runs real Kadex nodes
+in the browser on Popcorn VM. Add and stop nodes, store a value and
+see which nodes hold a copy. Try a smaller
 bucket size or a shorter data lifetime, then reset the cluster to see
 how replication and expiry change. Select a node to inspect its routing
 table or follow the latest telemetry events.
