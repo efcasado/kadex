@@ -7,6 +7,17 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     if (message.type() === "error") errors.push(message.text());
   });
 
+  // Exercise the Clipboard API without changing the host clipboard.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        async writeText(text) {
+          if (window.copiedId) throw new DOMException("Permission denied", "NotAllowedError");
+          window.copiedId = text;
+        },
+      },
+    });
+  });
   const response = await page.goto("/");
   await expect(page.locator(".hero")).toHaveCount(0);
   await expect(page.locator(".library-strip")).toHaveCount(0);
@@ -50,19 +61,36 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator("#log .log-row")).toHaveCount(6);
 
-  await page.locator('.node[data-key="1"]').click();
+  const firstNode = page.locator('.node[data-key="1"]');
+  await firstNode.click();
   await expect(page.getByRole("table", { name: "Live routing table" })).toBeVisible();
   await expect(page.locator("#inspector")).toBeVisible();
-  await expect(page.locator("#inspector-node-label")).toHaveText("A");
+  const inspectorId = page.locator("#inspector-id");
+  const id = await inspectorId.getAttribute("title");
+  expect(id).toMatch(/^[a-f0-9]{40}$/);
+  await expect(firstNode.locator(".node-label")).toHaveText(id.slice(0, 2));
+  await expect(inspectorId).toHaveText(`${id.slice(0, 8)}…`);
+  const copy = page.getByRole("button", { name: "Copy full node ID" });
+  await copy.click();
+  await expect(page.locator("#copy-status")).toHaveText("Node ID copied");
+  expect(await page.evaluate(() => window.copiedId)).toBe(id);
+  await copy.click();
+  await expect(page.locator("#full-id")).toHaveValue(id);
+  await expect(page.locator("#full-id")).toBeFocused();
+  await page.locator("#close-inspector").click();
+  await firstNode.click();
+  await expect(page.locator("#full-id")).toBeHidden();
   await expect(page.locator("#routing-table .bucket-row").first()).toBeVisible();
   await expect(page.locator(".band.is-filled").first()).toBeVisible();
   await expect(page.locator(".route").first()).toBeVisible();
 
   await page.locator("#add-node").click();
   await expect(page.locator("#node-count")).toHaveText("6");
-  await expect(page.locator("#routing-table .contact-chip").getByText("F", { exact: true })).toBeVisible();
+  const sixthId = (await page.locator('.node[data-key="6"] title').textContent()).split(" · ")[1];
+  await expect(page.locator("#routing-table .contact-chip").getByText(sixthId.slice(0, 4), { exact: true })).toBeVisible();
+  await expect(page.locator(".log-route").first()).toHaveText(/^[0-9a-f]{4} → [0-9a-f]{4}$/);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
-  await expect(page.locator("#inspector-node-label")).toHaveText("A");
+  await expect(inspectorId).toHaveAttribute("title", id);
 
   async function run(action, value) {
     await page.locator("#choose-action").click();
@@ -81,7 +109,6 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   const cityHolders = await holderIds();
   await expect(page.locator(".node-count:visible")).toHaveCount(4);
   await expect(page.locator("#inspector")).toBeHidden();
-  const firstNode = page.locator('.node[data-key="1"]');
   await firstNode.click();
   await expect(page.locator("#node-keys .value")).toHaveText("city");
   await expect(page.locator("#inspector")).toBeVisible();
@@ -304,6 +331,9 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   const reset = page.locator("#reset");
   await expect(add).toBeEnabled({ timeout: 90_000 });
   await expect(joining).toHaveCount(0, { timeout: 30_000 });
+  const sources = await page.locator(".node title").evaluateAll((titles) =>
+    titles.map((title) => title.textContent.split(" · ")[1].slice(0, 4)),
+  );
   await add.click();
   await add.click();
   await expect(count).toHaveText("7");
@@ -312,21 +342,24 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(page.locator("#cluster-k")).toBeEnabled();
   await expect(run).toBeEnabled();
   await run.click();
-  await expect(page.locator("#announcement")).toContainText(/PUT via Node [A-E] /);
+  await expect(page.locator("#announcement")).toContainText(new RegExp(`PUT via Node (${sources.join("|")}) `));
   await expect(page.locator("#announcement")).toContainText("stored", { timeout: 20_000 });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  for (let n = 8; n <= 20; n += 1) {
+  for (let n = 8; n <= 32; n += 1) {
     await add.click();
     await expect(count).toHaveText(String(n));
   }
   await expect(add).toBeDisabled();
-  await expect(page.locator(".node")).toHaveCount(20);
+  await expect(page.locator(".node")).toHaveCount(32);
+  const labels = await page.locator(".node-label").allTextContents();
+  expect(new Set(labels).size).toBe(32);
+  expect(labels.every((label) => /^[0-9a-f]{2}$/.test(label))).toBe(true);
   await expect(page.locator("#ring")).toHaveClass(/is-dense/);
   await expect(joining.first()).toBeVisible();
-  await page.locator('.node[data-key="20"]').click();
+  await page.locator('.node[data-key="32"]').click();
   await page.locator("#remove-node").click();
-  await expect(count).toHaveText("19");
+  await expect(count).toHaveText("31");
   await expect(add).toBeEnabled();
   await page.locator("#toggle-settings").click();
   const latency = page.locator("#cluster-latency");
@@ -348,4 +381,57 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(page.locator("#log")).toContainText("Bucket refresh", { timeout: 45_000 });
   await expect(page.locator("#announcement")).toBeEmpty();
   await expect(page.locator(".node")).toHaveCount(5);
+});
+
+test("a full ring keeps IDs legible across screen sizes and node replacements", async ({ page }) => {
+  await page.goto("/");
+  const add = page.locator("#add-node");
+  const live = page.locator(".node:not(.is-ghost)");
+  const joining = page.locator(".node.is-joining");
+  await expect(add).toBeEnabled({ timeout: 90_000 });
+  await page.locator("#cluster-refresh").selectOption("off");
+  await page.locator("#cluster-latency").selectOption("50");
+  await page.locator("#reset").click();
+  await expect(add).toBeEnabled();
+  for (let i = 5; i < 32; i++) await add.click();
+  await expect(joining).toHaveCount(0, { timeout: 30_000 });
+  await expect(live).toHaveCount(32);
+  await page.locator("#run").click();
+  await expect(page.locator("#announcement")).toContainText("stored", { timeout: 15_000 });
+
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+    const overlap = await live.locator(".node-core").evaluateAll((cores) => {
+      const circles = cores.map((core) => core.getBoundingClientRect());
+      return circles.some((a, i) => circles.slice(i + 1).some((b) =>
+        Math.hypot(a.x - b.x, a.y - b.y) < (a.width + b.width) / 2,
+      ));
+    });
+    expect(overlap, `node overlap at ${width}px`).toBe(false);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    if (process.env.CAPTURE === "1" && width !== 320) {
+      if (width === 1440) await page.locator('.node[data-key="1"]').click();
+      await page.waitForTimeout(800);
+      const view = width === 1440 ? "desktop" : "mobile";
+      await page.screenshot({ path: `docs/playground-32-${view}.png`, fullPage: true });
+      if (width === 1440) await page.locator("#close-inspector").click();
+    }
+  }
+
+  await page.setViewportSize({ width: 320, height: 800 });
+  const first = page.locator('.node[data-key="1"]');
+  const original = (await first.locator("title").textContent()).split(" · ")[1];
+  for (const key of [1, 2, 3]) {
+    await page.locator(`.node[data-key="${key}"]`).click();
+    await page.locator("#remove-node").click();
+    await add.click();
+  }
+  await expect(joining).toHaveCount(0, { timeout: 30_000 });
+  await expect(first).toHaveCount(0);
+  await expect(live).toHaveCount(32);
+  await page.locator('.node[data-key="35"]').click();
+  const replacement = await page.locator("#inspector-id").getAttribute("title");
+  expect(replacement.slice(0, 2)).toBe(original.slice(0, 2));
+  expect(replacement).not.toBe(original);
+  await expect(page.locator("#playground")).not.toContainText("undefined");
 });

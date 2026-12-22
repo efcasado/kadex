@@ -6,7 +6,7 @@ import {
   curvePath,
   idFraction,
   isReply,
-  labelForKey,
+  nodePrefixes,
   messageFamily,
   normalizeId,
   pointForId,
@@ -52,11 +52,15 @@ test("partitions the ring into buckets that halve towards the node", () => {
   assert.deepEqual(bucketRange(MAX_ID, 2), { start: 0.75, size: 0.125 });
 });
 
-test("labels nodes like the network does", () => {
-  assert.equal(labelForKey(1), "A");
-  assert.equal(labelForKey(26), "Z");
-  assert.equal(labelForKey(27), "AA");
-  assert.equal(labelForKey(53), "BA");
+test("hex labels extend only for identifiers that share a prefix", () => {
+  const nodes = ["00aaf0", "9e3779", "00ab00", "00aaf1"].map((id, key) => ({
+    key, id: id.padEnd(40, "0"),
+  }));
+  const ring = nodePrefixes(nodes, 2);
+  const events = nodePrefixes(nodes, 4);
+  assert.deepEqual(nodes.map(({ key }) => ring.get(key)), ["00aaf0", "9e", "00ab", "00aaf1"]);
+  assert.deepEqual(nodes.map(({ key }) => events.get(key)), ["00aaf0", "9e37", "00ab", "00aaf1"]);
+  assert.equal(nodePrefixes(nodes.slice(0, 2), 2).get(0), "00");
 });
 
 test("groups messages into lookup and liveness families", () => {

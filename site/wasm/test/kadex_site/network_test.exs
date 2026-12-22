@@ -84,26 +84,30 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "joining nodes count towards the limit independently of K" do
-    assert %{snapshot: %{max_nodes: 20, k: 4}} = reset(1, latency: 500)
-    for _ <- 2..19, do: assert(%{ok: true} = call(["add_node"]))
-    assert %{node: %{key: 20, joining: true}} = call(["add_node"])
+    assert %{snapshot: %{max_nodes: 32, k: 4}} = reset(1, latency: 500)
+    for _ <- 2..31, do: assert(%{ok: true} = call(["add_node"]))
+    assert %{node: %{key: 32, joining: true}} = call(["add_node"])
     assert {:error, message} = call(["add_node"])
-    assert message =~ "20 nodes"
-    assert %{ok: true} = call(["remove_node", 20])
-    assert %{node: %{key: 21, joining: true}} = call(["add_node"])
-    assert {:error, _} = reset(21)
-    assert %{snapshot: %{count: 20}} = call(["snapshot"])
+    assert message =~ "32 nodes"
+    assert %{ok: true} = call(["remove_node", 32])
+    assert %{node: %{key: 33, joining: true}} = call(["add_node"])
+    assert {:error, _} = reset(33)
+    assert %{snapshot: %{count: 32}} = call(["snapshot"])
   end
 
   test "replacements reuse free positions with distinct identifiers" do
-    assert %{snapshot: %{nodes: initial}} = reset(20)
+    assert %{snapshot: %{nodes: initial}} = reset(32)
     assert %{ok: true} = call(["remove_node", 1])
     add_and_wait()
     assert %{ok: true} = call(["remove_node", 2])
+    add_and_wait()
+    assert %{ok: true} = call(["remove_node", 3])
     replacement = add_and_wait()
     assert %{snapshot: %{nodes: nodes}} = call(["snapshot"])
-    refute Enum.any?(initial, &(&1.id == replacement.id))
-    assert nodes |> Enum.map(&String.slice(&1.id, 0, 3)) |> Enum.uniq() |> length() == 20
+    first = Enum.find(initial, &(&1.key == 1))
+    assert String.slice(first.id, 0, 2) == String.slice(replacement.id, 0, 2)
+    refute String.slice(first.id, 0, 4) == String.slice(replacement.id, 0, 4)
+    assert nodes |> Enum.map(&String.slice(&1.id, 0, 2)) |> Enum.uniq() |> length() == 32
   end
 
   test "a timeout identifies the original request and updates the inspected contact" do

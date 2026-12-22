@@ -13,13 +13,14 @@ defmodule KadexSite.Network do
   @default_ttl 86_400
   @default_refresh 30_000
   @default_check 7_500
-  @max_nodes 20
+  @max_nodes 32
   @max_k 10
   @alpha 2
   @default_latency 500
-  # The first 21 golden-angle positions leave room for every node and its halo.
-  # Keep a spare position so a stopped node can fade out before we reuse it.
-  @slots Enum.to_list(1..21)
+  # Stepping by 21 visits all 34 positions once and spreads early joins
+  # around the ring. Leave two spare positions while stopped nodes fade.
+  @slot_count 34
+  @slots Enum.to_list(1..@slot_count)
   @id_step 0x9E3779B97F4A7C15F39CC0605CEDC8834321ABF3
 
   defstruct nodes: %{},
@@ -35,11 +36,11 @@ defmodule KadexSite.Network do
     GenServer.start_link(__MODULE__, opts, name: @name)
   end
 
-  # Keep the position within a third of an SVG unit while giving each
-  # successive occupant a distinct identifier, even in old routing tables.
+  # The high bits space out the actual IDs. A new occupant of a position
+  # gets a different ID so old routing entries still refer to the old node.
   defp node_id(slot, key) do
-    <<position::12, _::148>> = <<slot * @id_step::160>>
-    <<position::12, key * @id_step::148>>
+    position = div(rem(slot * 21, @slot_count) * 1024, @slot_count)
+    <<position::10, key * @id_step::150>>
   end
 
   @impl true
@@ -255,7 +256,7 @@ defmodule KadexSite.Network do
         {:ok, state, node, bootstrap}
 
       {:error, reason} ->
-        {:error, "Could not start node #{label(key)}: #{inspect(reason)}.", state}
+        {:error, "Could not start node #{short_id(id)}: #{inspect(reason)}.", state}
     end
   end
 
@@ -282,11 +283,14 @@ defmodule KadexSite.Network do
     endpoint = Kadex.contact(bootstrap.pid).endpoint
 
     case Kadex.join(node.pid, endpoint, timeout: operation_timeout(node.latency)) do
-      :ok -> :ok
-      {:error, reason} -> {:error, "Node #{label(node.key)} could not join: #{inspect(reason)}."}
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        {:error, "Node #{short_id(node.id)} could not join: #{inspect(reason)}."}
     end
   catch
-    :exit, _reason -> {:error, "Node #{label(node.key)} stopped before it joined."}
+    :exit, _reason -> {:error, "Node #{short_id(node.id)} stopped before it joined."}
   end
 
   defp stop_node(state, node, error \\ nil) do
@@ -346,7 +350,6 @@ defmodule KadexSite.Network do
 
     %{
       key: key,
-      label: label(key),
       id: hex(contact.id),
       online: match?(%{pid: ^pid}, Map.get(state.nodes, key)),
       failures: RoutingTable.failures(table, contact),
@@ -375,12 +378,10 @@ defmodule KadexSite.Network do
   end
 
   defp node_summary(node) do
-    %{key: node.key, label: label(node.key), id: hex(node.id), joining: node.joining}
+    %{key: node.key, id: hex(node.id), joining: node.joining}
   end
 
-  defp label(key) when key in 1..26, do: <<64 + key>>
-  defp label(key), do: label(div(key - 1, 26)) <> <<65 + rem(key - 1, 26)>>
-
+  defp short_id(id), do: binary_part(hex(id), 0, 8)
   defp hex(value), do: Base.encode16(value, case: :lower)
   defp ok(details), do: Map.merge(%{ok: true}, details)
   defp error(message), do: %{ok: false, error: message}

@@ -38,7 +38,9 @@ inherit them too.
 a join in progress. You can add more nodes, inspect or stop them, reset the
 cluster or run a store operation while nodes join. The playground chooses a
 random node that has finished joining to start each store operation.
-The limit of 20 nodes includes joins in progress.
+The playground supports up to 32 nodes, including joins in progress.
+See the full ring on [desktop](docs/playground-32-desktop.png) and
+[mobile](docs/playground-32-mobile.png).
 
 - **K** sets the number of contacts per routing bucket and the maximum
   number of copies targeted by a write. It ranges from 1 to 10 and defaults to 4.
@@ -60,8 +62,13 @@ outlines disappear as the copies expire. **Get** will then report a miss.
 
 ## Explore the network
 
-- **The ring.** Nodes sit at their 160-bit identifiers. Messages travel between
-  them as packets: lookups (`find_node`, `nodes`) in violet, liveness checks
+- **Node IDs.** The ring shows the first two hexadecimal digits of each
+  node's 160-bit ID. Events and routing tables show four. Prefixes extend
+  when needed to distinguish nodes. The inspector shows eight digits.
+  Press the copy button beside the ID to copy all 40 digits. If the browser
+  blocks copying, the inspector selects the full ID for you to copy manually.
+- **The ring.** Each node sits at its ID's position on the ring. Packets
+  show lookups (`find_node`, `nodes`) in violet, liveness checks
   (`ping`, `pong`) in amber and data messages in pink. Replies are hollow.
 - **[Node inspector](docs/playground-inspector.png).** Click or tap a node
   to open a compact table beside the ring, or below it on smaller screens.
@@ -140,4 +147,4 @@ npm run capture
 ```
 
 The browser test and Wrangler server use loopback only. `npm run capture`
-writes the desktop, mobile, settings and inspector screenshots to `docs/`.
+writes the desktop, mobile, settings, inspector and full-ring screenshots to `docs/`.

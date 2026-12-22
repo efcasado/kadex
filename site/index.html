@@ -158,12 +158,19 @@
 
             <aside class="inspector" id="inspector" aria-label="Node inspector" hidden>
               <header class="inspector-header">
-                <h2>Node <span id="inspector-node-label"></span></h2>
-                <code id="inspector-id"></code>
+                <h2>Node <code id="inspector-id"></code></h2>
+                <button class="icon-button" id="copy-id" type="button" aria-label="Copy full node ID" title="Copy full node ID">
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <g><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M10 3V2H2v8h1"/></g>
+                    <path class="checkmark" d="m2 8 4 4 8-8"/>
+                  </svg>
+                </button>
+                <span class="sr-only" id="copy-status" role="status"></span>
                 <button class="icon-button" id="close-inspector" type="button" aria-label="Close inspector" title="Close (Esc)">
                   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" /></svg>
                 </button>
               </header>
+              <input id="full-id" aria-label="Full node ID" readonly hidden />
               <div id="node-keys" aria-label="Keys on this node"></div>
               <table aria-label="Live routing table">
                 <thead>

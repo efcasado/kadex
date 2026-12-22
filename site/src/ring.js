@@ -45,9 +45,19 @@ export function bucketRange(id, index) {
   return { start: Number(start >> 100n) / 2 ** 60, size: 2 ** -(index + 1) };
 }
 
-export function labelForKey(key) {
-  if (key <= 26) return String.fromCharCode(64 + key);
-  return labelForKey(Math.floor((key - 1) / 26)) + String.fromCharCode(65 + ((key - 1) % 26));
+// In identifier order, only the adjacent IDs can share the longest prefix.
+export function nodePrefixes(nodes, minimum) {
+  const sorted = [...nodes].sort((a, b) => a.id.localeCompare(b.id));
+  const labels = new Map();
+  sorted.forEach(({ key, id }, index) => {
+    let length = minimum;
+    for (const neighbor of [sorted[index - 1], sorted[index + 1]]) {
+      if (!neighbor) continue;
+      while (length < id.length && neighbor.id.startsWith(id.slice(0, length))) length++;
+    }
+    labels.set(key, shortId(id, length));
+  });
+  return labels;
 }
 
 export function curvePath(from, to, kind) {
@@ -176,7 +186,7 @@ export function createRing(container, { onSelect }) {
     scale.append(svg("text", { class: "ring-scale-label", x: point.x, y: point.y + 4, "text-anchor": "middle" }, text));
   }
 
-  function createNode(node) {
+  function createNode(node, label) {
     const point = pointForId(node.id);
     const group = svg("g", {
       class: "node is-entering",
@@ -184,7 +194,7 @@ export function createRing(container, { onSelect }) {
       role: "button",
       tabindex: "0",
       "data-key": node.key,
-      "aria-label": `Inspect node ${node.label}, identifier ${node.id}`,
+      "aria-label": `Inspect node ${label}, identifier ${node.id}`,
       "aria-expanded": "false",
       "aria-controls": "inspector",
     });
@@ -193,12 +203,12 @@ export function createRing(container, { onSelect }) {
       svg("circle", { class: "node-hit", r: 24 }),
       svg("circle", { class: "node-halo", r: 22 }),
       svg("circle", { class: "node-core", r: 15 }),
-      svg("text", { class: "node-label", dy: "0.35em", "text-anchor": "middle" }, node.label),
+      svg("text", { class: "node-label", dy: "0.35em", "text-anchor": "middle" }, label),
     );
     const badge = svg("g", { class: "node-count", display: "none" });
     const count = svg("text", { "text-anchor": "middle", dy: "0.35em" });
     badge.append(svg("circle", { r: 10 }), count);
-    group.append(svg("title", {}, `Node ${node.label} · ${node.id}`), body, badge);
+    group.append(svg("title", {}, `Node ${label} · ${node.id}`), body, badge);
     group.addEventListener("click", () => onSelect(node.key));
     group.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
@@ -208,7 +218,7 @@ export function createRing(container, { onSelect }) {
     });
     group.addEventListener("animationend", () => group.classList.remove("is-entering"), { once: true });
     nodeLayer.append(group);
-    return { key: node.key, id: node.id, label: node.label, point, group, badge, count, ghostTimer: null };
+    return { key: node.key, id: node.id, label, point, group, badge, count, ghostTimer: null };
   }
 
   function retire(entry) {
@@ -235,9 +245,16 @@ export function createRing(container, { onSelect }) {
   function render(snapshot) {
     const live = new Set(snapshot.nodes.map((node) => node.key));
 
+    const labels = nodePrefixes(snapshot.nodes, 2);
     for (const node of snapshot.nodes) {
-      if (!nodes.has(node.key)) nodes.set(node.key, createNode(node));
-      nodes.get(node.key).group.classList.toggle("is-joining", node.joining);
+      const label = labels.get(node.key);
+      if (!nodes.has(node.key)) nodes.set(node.key, createNode(node, label));
+      const entry = nodes.get(node.key);
+      if (entry.label !== label) {
+        entry.label = label;
+        entry.group.querySelector(".node-label").textContent = label;
+      }
+      entry.group.classList.toggle("is-joining", node.joining);
     }
 
     const points = snapshot.nodes.map((node) => nodes.get(node.key).point);
@@ -248,7 +265,7 @@ export function createRing(container, { onSelect }) {
 
     for (const entry of nodes.values()) {
       if (!entry.ghost && !live.has(entry.key)) retire(entry);
-      if (entry.ghost && points.some((point) => distance(point, entry.point) < 40)) {
+      if (entry.ghost && points.some((point) => distance(point, entry.point) < 35)) {
         window.clearTimeout(entry.ghostTimer);
         entry.group.remove();
         nodes.delete(entry.key);

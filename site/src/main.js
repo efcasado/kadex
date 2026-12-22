@@ -1,6 +1,6 @@
 import { createStore, describeCopies, describeResult, liveKeysByNode } from "./store.js";
 import { Popcorn } from "@swmansion/popcorn";
-import { createRing, idFraction, labelForKey, messageFamily, isReply, shortId } from "./ring.js";
+import { createRing, idFraction, nodePrefixes, messageFamily, isReply, shortId } from "./ring.js";
 
 const INITIAL_NODES = 5;
 const JOIN_STAGGER_MS = 450;
@@ -20,7 +20,9 @@ const elements = {
   nodeKeys: byId("node-keys"),
   inspector: byId("inspector"),
   closeInspector: byId("close-inspector"),
-  inspectorNodeLabel: byId("inspector-node-label"),
+  copyId: byId("copy-id"),
+  copyStatus: byId("copy-status"),
+  fullId: byId("full-id"),
   statContacts: byId("stat-contacts"),
   inspectorId: byId("inspector-id"),
   routingTable: byId("routing-table"),
@@ -38,6 +40,8 @@ const state = {
   popcorn: null,
   snapshot: { nodes: [], count: 0, max_nodes: 0 },
   selected: null,
+  identities: [],
+  labels: new Map(),
   busy: true,
   ready: false,
   failed: false,
@@ -62,6 +66,10 @@ function element(tag, className, text) {
 
 function nodeByKey(key) {
   return state.snapshot.nodes.find((node) => node.key === key);
+}
+
+function labelForKey(key) {
+  return state.labels.get(key);
 }
 
 function setBusy(busy) {
@@ -101,10 +109,12 @@ function updateSelection() {
   const node = nodeByKey(state.selected);
   const record = store.active;
   ring.updateSelection(state.selected);
-  ring.setData(record, liveKeysByNode(store.records));
+  const keys = liveKeysByNode(store.records);
+  ring.setData(record, keys);
   renderNodeKeys();
   if (node) {
-    ring.setCenter(`Node ${node.label}`, shortId(node.id));
+    const count = keys.get(node.key)?.length ?? 0;
+    ring.setCenter(`Node ${labelForKey(node.key)}`, node.joining ? "Joining…" : `${count} ${count === 1 ? "key" : "keys"}`);
   } else if (record) {
     const letters = Array.from(record.name);
     const title = letters.length > 10 ? letters.slice(0, 9).join("") + "…" : record.name;
@@ -162,13 +172,41 @@ function applySnapshot(snapshot) {
 function renderInspectorHeader() {
   const node = nodeByKey(state.selected);
   if (!node) return;
-  elements.inspectorNodeLabel.textContent = node.label;
-  elements.inspectorId.textContent = shortId(node.id);
+  elements.inspectorId.textContent = `${shortId(node.id)}…`;
   elements.inspectorId.title = node.id;
   elements.inspector.dataset.side = idFraction(node.id) < 0.5 ? "right" : "left";
 }
 
+let copyTimer;
+
+function clearCopyFeedback() {
+  window.clearTimeout(copyTimer);
+  elements.copyId.classList.remove("is-copied");
+  elements.copyStatus.textContent = "";
+  elements.fullId.hidden = true;
+}
+
+async function copyNodeId() {
+  const node = nodeByKey(state.selected);
+  if (!node) return;
+  clearCopyFeedback();
+  try {
+    await navigator.clipboard.writeText(node.id);
+    if (nodeByKey(state.selected)?.id !== node.id) return;
+    elements.copyId.classList.add("is-copied");
+    elements.copyStatus.textContent = "Node ID copied";
+    copyTimer = window.setTimeout(clearCopyFeedback, 2000);
+  } catch {
+    if (nodeByKey(state.selected)?.id !== node.id) return;
+    elements.fullId.value = node.id;
+    elements.fullId.hidden = false;
+    elements.fullId.select();
+    elements.copyStatus.textContent = "Full node ID selected for manual copying";
+  }
+}
+
 function renderInspectorPlaceholder() {
+  clearCopyFeedback();
   renderInspectorHeader();
   elements.statContacts.textContent = "";
   elements.routingTable.replaceChildren(emptyRow("Reading the routing table…"));
@@ -189,13 +227,14 @@ function linkToRing(target, key) {
 
 function contactChip(contact, { waiting = false, fresh = false } = {}) {
   const chip = element("span", "contact-chip");
+  const label = labelForKey(contact.key);
   chip.classList.toggle("is-offline", !contact.online);
   chip.classList.toggle("is-stale", contact.stale);
   chip.classList.toggle("is-waiting", waiting);
   chip.classList.toggle("is-new", fresh);
   const health = contact.stale ? " · stale" : contact.failures > 0 ? ` · ${contact.failures} failed` : "";
-  chip.title = `Node ${contact.label} · ${contact.id}${contact.online ? "" : " · stopped"}${health}${waiting ? " · in the replacement cache" : ""}`;
-  chip.append(element("strong", "", contact.label));
+  chip.title = `Node ${label} · ${contact.id}${contact.online ? "" : " · stopped"}${health}${waiting ? " · in the replacement cache" : ""}`;
+  chip.append(element("strong", "", label));
   if (contact.stale || contact.failures > 0) {
     chip.append(element("span", "chip-flag", contact.stale ? "!" : String(contact.failures)));
   }
@@ -395,6 +434,11 @@ function handleLookup(event) {
 }
 
 function handleNodeEvent({ change, node, bootstrap, error }) {
+  // Stopped contacts can still appear in routing tables, packets and timeouts.
+  if (change === "started") {
+    state.identities.push({ key: node.key, id: node.id });
+    state.labels = nodePrefixes(state.identities, 4);
+  }
   const nodes = state.snapshot.nodes.filter((other) => other.key !== node.key);
   if (change === "stopped") store.remove(node.key);
   else nodes.push(node);
@@ -402,7 +446,7 @@ function handleNodeEvent({ change, node, bootstrap, error }) {
   applySnapshot({ ...state.snapshot, nodes, count: nodes.length });
   if (error) return logResult(error, true);
   const through = bootstrap ? ` through Node ${labelForKey(bootstrap)}` : "";
-  logSystem(`Node ${node.label} ${change}${through}`);
+  logSystem(`Node ${labelForKey(node.key)} ${change}${through}`);
 }
 
 function handleProtocolEvent(event) {
@@ -459,6 +503,8 @@ async function buildNetwork(count) {
   const { snapshot } = await callNetwork(["reset", 0, ...values]);
   closeInspector();
   ring.clear();
+  state.identities = [];
+  state.labels.clear();
   elements.log.replaceChildren();
   elements.announcement.textContent = "";
   state.startedAt = performance.now();
@@ -546,6 +592,7 @@ elements.toggleSettings.addEventListener("click", () => {
 elements.removeNode.addEventListener("click", removeNode);
 elements.reset.addEventListener("click", resetNetwork);
 elements.closeInspector.addEventListener("click", dismissInspector);
+elements.copyId.addEventListener("click", copyNodeId);
 byId("ring").addEventListener("click", (event) => {
   if (state.selected !== null && !event.target.closest(".node")) dismissInspector();
 });
