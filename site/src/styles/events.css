@@ -1,0 +1,140 @@
+/* Events */
+
+.log-panel {
+  min-width: 0;
+  justify-self: stretch;
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.section-note {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.section-head h2 {
+  margin: 0;
+  font: inherit;
+}
+
+.log {
+  display: grid;
+  --row-height: 26px;
+  --time-width: clamp(86px, 10%, 120px);
+  --kind-width: clamp(120px, 16%, 190px);
+  --route-width: clamp(90px, 12vw, 150px);
+  --duration-width: 64px;
+  grid-auto-rows: minmax(var(--row-height), auto);
+  align-content: start;
+  min-height: calc(6 * var(--row-height));
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  font: var(--text-small) var(--mono);
+}
+
+/* Fade the oldest traffic without dimming a return value or an error. */
+.log-row:nth-child(5) { --fade: 0.82; }
+.log-row:nth-child(n + 6) { --fade: 0.58; }
+.log-row:not(.is-pending, .is-result, .is-error, .is-lost, .is-paired, .is-highlighted, :focus-within, :hover) {
+  opacity: var(--fade, 1);
+}
+
+.log-row {
+  display: grid;
+  grid-template-columns: var(--time-width) var(--kind-width) max-content minmax(0, 1fr) var(--duration-width);
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  border-left: 2px solid transparent;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  animation: log-in 300ms var(--ease-out);
+}
+
+.log-row:has(.log-route) { cursor: pointer; }
+.log-row.is-highlighted,
+.log-row.is-paired {
+  border-left-color: var(--kind);
+  background: color-mix(in srgb, var(--kind) 9%, transparent);
+}
+
+.log-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.log-kind {
+  color: var(--kind);
+  font-weight: 600;
+}
+
+.log-kind::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--kind);
+  vertical-align: 1px;
+}
+
+.log-row.is-reply .log-kind::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.4px var(--kind);
+}
+
+.log-route {
+  min-height: calc(var(--row-height) - 1px);
+  min-width: var(--route-width);
+  color: var(--text);
+}
+
+.log-detail {
+  grid-column: 4 / -1;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.log-row:has(.log-duration) .log-detail { grid-column-end: 5; }
+.log-row:not(:has(.log-route)) .log-detail { grid-column-start: 3; }
+
+.log-row[data-request] .log-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.log-duration {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.log-row:is(.is-pending, .is-result, .is-error) .log-detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  padding-block: 3px;
+}
+
+.log-row.is-result .log-detail { color: var(--text); }
+
+.log-row:is(.is-error, .is-lost) { --kind: var(--danger); }
+.log-row.is-error .log-detail,
+.log-row.is-lost .log-duration { color: var(--danger); }

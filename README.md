@@ -1,6 +1,7 @@
 # Kadex
 
 [![CI](https://github.com/efcasado/kadex/actions/workflows/ci.yml/badge.svg)](https://github.com/efcasado/kadex/actions/workflows/ci.yml)
+[![See it live!](https://img.shields.io/badge/See%20it%20live%21-7054d3)](https://efcasado.github.io/kadex/)
 
 <img src="assets/logo/kadex-icon.svg" alt="Kadex logo" width="96">
 

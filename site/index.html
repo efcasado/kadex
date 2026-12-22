@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0d14" />
+    <meta
+      name="description"
+      content="Explore Kadex, a Kademlia distributed hash table for Elixir, through live nodes and routing tables running in your browser."
+    />
+    <title>Kadex — Kademlia, made visible</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <div class="site-shell">
+      <header class="site-header">
+        <a class="brand" href="%BASE_URL%" aria-label="Kadex home">
+          <img src="/favicon.svg" alt="" width="30" height="30" />
+          <span>kadex</span>
+        </a>
+        <p class="tagline">Kademlia for Elixir, running live in your browser</p>
+        <a
+          class="nav-github"
+          href="https://github.com/efcasado/kadex"
+          target="_blank"
+          rel="noreferrer"
+          aria-label="View Kadex on GitHub"
+          title="View Kadex on GitHub"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58v-2.23c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.31 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.64 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.8 5.63-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.22.7.83.58A12.01 12.01 0 0 0 24 12c0-6.63-5.37-12-12-12Z"
+            />
+          </svg>
+        </a>
+      </header>
+
+      <main id="playground" aria-label="Interactive Kadex network">
+        <div class="stage-bar">
+          <div class="metrics" id="cluster" role="group" aria-label="Cluster">
+            <div><span>Nodes</span><strong id="node-count">0</strong></div>
+            <button type="button" class="button button-quiet" id="toggle-settings" aria-label="Cluster settings" title="Cluster settings" aria-controls="cluster-settings" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/>
+                <circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+              </svg>
+            </button>
+          </div>
+          <div class="metrics" id="cluster-settings" role="group" aria-label="Cluster settings">
+            <label title="Bucket capacity and maximum copies per write">
+              <span>K</span>
+              <select id="cluster-k" aria-label="K, bucket capacity and maximum copies" disabled>
+                <option>1</option><option>2</option><option>3</option><option selected>4</option>
+                <option>5</option><option>6</option><option>7</option><option>8</option>
+                <option>9</option><option>10</option>
+              </select>
+            </label>
+            <label class="ttl" title="Lifetime of values and deletion markers">
+              <span>TTL</span>
+              <select id="cluster-ttl" aria-label="Data TTL" disabled>
+                <option value="5">5s</option>
+                <option value="15">15s</option>
+                <option value="30">30s</option>
+                <option value="60">1m</option>
+                <option value="300">5m</option>
+                <option value="3600">1h</option>
+                <option value="86400" selected>24h</option>
+              </select>
+            </label>
+            <label class="refresh" title="Refresh a bucket after this long without a lookup">
+              <span>Refresh</span>
+              <select id="cluster-refresh" aria-label="Bucket refresh interval" disabled>
+                <option value="15000">15s</option>
+                <option value="30000" selected>30s</option>
+                <option value="60000">1m</option>
+                <option value="300000">5m</option>
+                <option value="900000">15m</option>
+                <option value="3600000">1h</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <label class="check" title="Spare a contact from full-bucket probes for this long after a reply">
+              <span>Check after</span>
+              <select id="cluster-check-after" aria-label="Check after a contact replies" disabled>
+                <option value="0">0s</option>
+                <option value="3750">3.75s</option>
+                <option value="7500" selected>7.5s</option>
+                <option value="15000">15s</option>
+                <option value="30000">30s</option>
+                <option value="60000">1m</option>
+                <option value="300000">5m</option>
+                <option value="900000">15m</option>
+              </select>
+            </label>
+            <label class="latency" title="One-way delay for every message">
+              <span>Latency</span>
+              <select id="cluster-latency" aria-label="One-way message latency" disabled>
+                <option value="0">Off</option>
+                <option value="50">50ms</option>
+                <option value="100">100ms</option>
+                <option value="250">250ms</option>
+                <option value="500" selected>500ms</option>
+                <option value="1000">1s</option>
+                <option value="2000">2s</option>
+              </select>
+            </label>
+            <p class="settings-hint">Reset applies changes and clears stored data.</p>
+          </div>
+          <div class="stage-actions">
+            <button class="button button-quiet" id="reset" type="button" aria-label="Reset" aria-describedby="settings-note" title="Reset the cluster and clear stored data" disabled>
+              Reset
+            </button>
+            <button class="button button-quiet" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
+          </div>
+          <form class="store-form" id="store-form" autocomplete="off">
+            <label class="field">
+              <span>Key</span>
+              <input id="store-key" name="key" maxlength="40" value="city" required spellcheck="false" autocapitalize="off" />
+            </label>
+            <label class="field" id="value-field">
+              <span>Value</span>
+              <input id="store-value" name="value" maxlength="250" value="Madrid" required spellcheck="false" />
+            </label>
+            <div class="split">
+              <button class="button button-primary" id="run" type="submit" disabled>Put</button>
+              <button id="choose-action" class="button button-primary" type="button" aria-label="Choose operation" aria-expanded="false" aria-controls="operations">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+              </button>
+              <div id="operations" class="operations" role="group" aria-label="Operations" hidden>
+                <button type="button" data-action="put" aria-pressed="true">Put <span>Store a value</span></button>
+                <button type="button" data-action="get" aria-pressed="false">Get <span>Read a value</span></button>
+                <button type="button" data-action="delete" aria-pressed="false">Delete <span>Mark a key as deleted</span></button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <p id="settings-note" role="status"></p>
+        <div class="workspace">
+          <section class="stage" aria-label="Identifier ring">
+            <div class="stage-canvas">
+              <div id="ring" class="ring-container"></div>
+              <div class="boot-message" id="boot-message" role="status">
+                <span class="loader" aria-hidden="true"></span>
+                <strong>Starting Elixir in your browser</strong>
+                <span>Booting the BEAM on WebAssembly…</span>
+              </div>
+            </div>
+            <ul class="legend" aria-label="Legend">
+              <li class="kind-lookup"><i></i>lookup</li>
+              <li class="kind-liveness"><i></i>ping</li>
+              <li class="kind-data"><i></i>data</li>
+              <li class="kind-data"><b aria-hidden="true">#</b>keys</li>
+              <li class="kind-route"><i></i>contact</li>
+            </ul>
+
+            <aside class="inspector" id="inspector" aria-label="Node inspector" hidden>
+              <header class="inspector-header">
+                <h2>Node <code id="inspector-id"></code></h2>
+                <button class="icon-button" id="copy-id" type="button" aria-label="Copy full node ID" title="Copy full node ID">
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <g><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M10 3V2H2v8h1"/></g>
+                    <path class="checkmark" d="m2 8 4 4 8-8"/>
+                  </svg>
+                </button>
+                <span class="sr-only" id="copy-status" role="status"></span>
+                <button class="icon-button" id="close-inspector" type="button" aria-label="Close inspector" title="Close (Esc)">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" /></svg>
+                </button>
+              </header>
+              <input id="full-id" aria-label="Full node ID" readonly hidden />
+              <div id="node-keys" aria-label="Keys on this node"></div>
+              <table aria-label="Live routing table">
+                <thead>
+                  <tr>
+                    <th scope="col">Bucket</th>
+                    <th scope="col">Contacts <span id="stat-contacts"></span></th>
+                  </tr>
+                </thead>
+                <tbody id="routing-table"></tbody>
+              </table>
+              <button class="remove-button" id="remove-node" type="button" disabled>Stop node</button>
+            </aside>
+          </section>
+
+          <section class="log-panel" aria-label="Recent events">
+            <div class="section-head">
+              <h2>Events</h2>
+              <span class="section-note">newest first</span>
+            </div>
+            <ol class="log" id="log"></ol>
+            <span class="sr-only" id="announcement" role="status"></span>
+          </section>
+        </div>
+      </main>
+
+      <footer class="site-footer">
+        <p>
+          Made with <span role="img" aria-label="love">❤️</span> by
+          <a href="https://github.com/efcasado" target="_blank" rel="noreferrer">@efcasado</a>;
+          Powered by
+          <a href="https://github.com/elixir-lang/elixir" target="_blank" rel="noreferrer">Elixir</a>
+          &amp;
+          <a href="https://github.com/software-mansion/popcorn" target="_blank" rel="noreferrer">Popcorn VM</a>.
+        </p>
+      </footer>
+    </div>
+    <noscript>This interactive playground needs JavaScript and WebAssembly.</noscript>
+  </body>
+</html>

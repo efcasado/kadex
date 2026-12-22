@@ -1,0 +1,24 @@
+{
+  "name": "kadex-site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "npm run build && npm run serve -- 5173",
+    "serve": "python3 -m http.server --bind 127.0.0.1 --directory dist",
+    "build": "vite build",
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "playwright test",
+    "capture": "CAPTURE=1 playwright test playground.spec.js --project chromium"
+  },
+  "dependencies": {
+    "@swmansion/popcorn": "1.0.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "vite": "8.4.4"
+  }
+}

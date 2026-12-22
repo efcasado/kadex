@@ -1,0 +1,34 @@
+[tools]
+elixir = "1.20.4-otp-29"
+erlang = "29.0.6"
+node = "24.15.0"
+
+[env]
+ELIXIR_ERL_OPTIONS = "+Q 1048576 +P 1048576 +S 2"
+ERL_FLAGS = "+Q 1048576 +P 1048576 +S 2"
+
+[tasks.setup]
+description = "Install JavaScript and Elixir dependencies"
+run = [
+  "npm ci",
+  "cd wasm && mix local.hex --if-missing --force",
+  "cd wasm && mix local.rebar --if-missing --force",
+  "cd wasm && mix deps.get",
+  "cd wasm/deps/brotli && make -C c_src clean && make -C c_src -j2"
+]
+
+[tasks.dev]
+description = "Build and serve the playground on loopback at /kadex/"
+run = "npm run dev"
+depends = ["setup"]
+
+[tasks.check]
+description = "Test and build the playground"
+run = [
+  "npm test",
+  "cd wasm && mix format --check-formatted",
+  "cd wasm && mix compile --warnings-as-errors",
+  "cd wasm && mix test --warnings-as-errors",
+  "npm run build"
+]
+depends = ["setup"]

@@ -11,3 +11,10 @@ erl_crash.dump
 .DS_Store
 *~
 mise.local.toml
+/site/node_modules/
+/site/dist/
+/site/wasm/_build/
+/site/wasm/deps/
+/site/wasm/.fetch
+/site/test-results/
+/site/playwright-report/

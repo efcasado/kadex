@@ -1,0 +1,179 @@
+# Kadex playground
+
+![Live Kadex playground](docs/playground.png)
+
+The [playground](https://efcasado.github.io/kadex/) runs real `Kadex` nodes
+in the browser on Popcorn's OTP/WebAssembly VM.
+The [mobile view](docs/playground-mobile.png) keeps the ring and recent
+events together, just like the desktop view.
+
+## Try it
+
+1. Press **Put** to store `Madrid` under `city`. A pink outline marks each
+   node holding a copy of `city`. The badge counts all live keys on that node.
+   By default Kadex chooses up to four nodes by XOR distance, so they can be
+   far apart on the circle.
+2. Pick **Get** from the arrow beside **Put**, then press **Get**. The
+   random node that starts the operation pulses. Look in **Events** for the
+   value. The outlines show every holder, even when a node answers from its
+   local store without sending a packet.
+3. Use **Delete** and watch the rings turn dashed. These nodes now hold
+   deletion markers (tombstones). Try **Get** again. A delete is best
+   effort, so a former holder outside the closest K may still have a copy.
+
+Values are immutable. Repeating a put with the same value renews it.
+A different value or a tombstone blocks a write at that node until expiry.
+Use another key or **Reset** to start with a fresh network. Keys and values
+stay in the browser. Reloading clears the network.
+
+## Change the cluster
+
+Choose **K**, **TTL**, **Refresh**, **Check after** and **Latency** in the
+toolbar. On phones, tap the sliders beside the node count to open the
+[settings popover](docs/playground-settings.png) over the store controls.
+Tap outside it or press Escape to close it without losing your edits.
+Changes stay pending until you press **Reset**, which clears the data and
+starts five nodes with the selected settings. Nodes added later inherit
+them too.
+
+**Add node** starts a join in the background. A dashed node border marks
+a join in progress. You can add more nodes, inspect or stop them, reset the
+cluster or run a store operation while nodes join. The playground chooses a
+random node that has finished joining to start each store operation.
+The playground supports up to 32 nodes, including joins in progress.
+See the full ring on [desktop](docs/playground-32-desktop.png) and
+[mobile](docs/playground-32-mobile.png).
+
+- **K** sets the number of contacts per routing bucket and the maximum
+  number of copies targeted by a write. It ranges from 1 to 10 and defaults to 4.
+- **TTL** sets how long values and deletion markers live. It defaults to
+  24 hours. Nodes sweep expired entries every second.
+- **Refresh** sets how long a bucket can go without a lookup before it is
+  due for a refresh. Choose 15 seconds to one hour, or **Off** to disable
+  automatic bucket refreshes. The playground defaults to 30 seconds.
+- **Check after** sets how long a reply protects a contact from a full-bucket
+  liveness probe. The playground defaults to 7.5 seconds. **0s** removes
+  this protection. Pings still need a reason to run.
+- **Latency** sets a fixed one-way delay for every message. Choose **Off**,
+  **50ms**, **100ms**, **250ms**, **500ms** (default), **1s** or **2s**.
+  At 500 ms, a ping and its reply take about a second in total. With
+  **Off**, nodes send messages immediately and flash on the ring.
+
+Try **K 2** and **TTL 5s**, press **Reset**, then **Put**. Watch the two
+outlines disappear as the copies expire. **Get** will then report a miss.
+
+## Explore the network
+
+- **Node IDs.** The ring shows the first two hexadecimal digits of each
+  node's 160-bit ID. Events and routing tables show four. Prefixes extend
+  when needed to distinguish nodes. The inspector shows eight digits.
+  Press the copy button beside the ID to copy all 40 digits. If the browser
+  blocks copying, the inspector selects the full ID for you to copy manually.
+- **The ring.** Each node sits at its ID's position on the ring. Packets
+  show lookups (`find_node`, `nodes`) in violet, liveness checks
+  (`ping`, `pong`) in amber and data messages in pink. Replies are hollow.
+- **[Node inspector](docs/playground-inspector.png).** Click or tap a node
+  to open a compact table beside the ring, or below it on smaller screens.
+  Hover over a bucket to highlight its arc or a live contact to locate the
+  node. Tapping either one or pressing Enter highlights it for two seconds.
+  Select a key to bring the toolbar back into view with Get ready to run.
+  Stopping a node moves focus to a neighbor, or to **Add node** if the
+  ring is empty. Deleted keys stay in the inspector until their tombstones
+  expire and do not count towards the badge.
+  Bucket arcs halve in size towards the node, and a chord connects it to each
+  contact. Select the same node again, click the empty canvas or press
+  Escape to close the table.
+- **Maintenance.** After joins finish, the only traffic comes from Kadex
+  maintenance and your store operations. A quiet ring is normal. Nodes check
+  for idle buckets every quarter of the refresh interval and refresh them
+  with `find_node`. To see probes, try **K 2**, **Refresh Off** and
+  **Check after 0s**, press **Reset** and add nodes to fill the buckets.
+- **Events.** Up to six recent events appear below the ring, newest first.
+  A single ID identifies the node handling an operation. Each `put`, `get`
+  or `delete` row starts as pending, then moves to the top with its result.
+  A put shows the copy count and a delete counts nodes that accepted a
+  deletion marker. A local get can return a value without sending a packet.
+  Arrows connect the sender and recipient of a network message. Its time
+  on the right is the one-way latency. For `join_lookup` and `refresh`,
+  the time covers the whole lookup. Hover, tap or use the keyboard to
+  highlight the node or both endpoints and the matching request or reply.
+  Older traffic fades while results and errors remain at full contrast.
+  The latest result stays visible for at least five seconds during bursts
+  of maintenance.
+  A timeout brings the request back to the top or adds a notice if the
+  original request has already left the feed.
+
+## How it works
+
+The playground subscribes to [Kadex telemetry](../guides/telemetry.md).
+The handler forwards events to the network process, which sends the page
+only events from the current nodes. Message sends animate packets. Routing
+changes and completed lookups on the selected node refresh the inspector
+from a `Kadex.routing_table/1` snapshot. Changes in last-seen order alone
+appear on the next snapshot.
+
+The playground takes the first 160 bits of the SHA-256 digest of a key's
+UTF-8 text. It passes that identifier to `Kadex.put/4`, `Kadex.get/3` or
+`Kadex.delete/3`. Its `Kadex.Store` backend delegates to `Kadex.Store.Map`
+and reports entry changes through a site-local telemetry event. The ring
+therefore includes local writes, evictions and tombstones. The event never
+contains the stored value.
+
+Packets travel for the selected latency regardless of distance on the ring.
+The demo uses `alpha: 2` and `stale_after: 2`. Each request gets a round trip
+plus 300 ms before timing out. Longer operations also get more time at high
+latencies. To use the library's maintenance defaults,
+choose **Refresh 1h** (`refresh_interval`) and **Check after 15m** (`check_after`).
+IDs are deterministic to keep the picture stable across resets.
+
+## Local development
+
+The interface uses vanilla JavaScript, SVG and CSS. The
+[stylesheet entry point](src/style.css) imports the shared
+[design tokens](src/styles/base.css), component styles, motion and
+responsive rules. Vite bundles these into one stylesheet.
+
+Install [mise](https://mise.jdx.dev/) and Python 3. From `site/`, run
+
+```sh
+mise install
+mise run dev
+```
+
+Open [the local playground](http://127.0.0.1:5173/kadex/). The development
+task installs dependencies, builds the site and serves it on loopback with
+Python's static HTTP server. After editing a file, run `npm run build` in
+a second terminal and reload the page.
+
+## Testing
+
+Run `mise run check` to install dependencies, check formatting, compile
+with warnings as errors, run the JavaScript and Elixir tests and build
+`dist/kadex/`. The Elixir app in `wasm/` depends on the repository root
+through a path dependency. Its tests exercise real nodes natively.
+
+To test that build in browsers, run
+
+```sh
+npx playwright install --with-deps chromium firefox webkit
+npm run test:e2e
+```
+
+Playwright serves the same static files as GitHub Pages on loopback.
+Chromium, Firefox and WebKit cover startup, store operations, return
+visits and failure recovery. Chromium also exercises the desktop and
+mobile controls, routing, maintenance and cluster settings.
+Run `npm run capture` to regenerate the screenshots in `docs/` with Chromium.
+
+## GitHub Pages
+
+The [Site workflow](../.github/workflows/site.yml) tests pull requests.
+On a push to `main` that affects the playground, it publishes the tested
+contents of `dist/kadex/` to [GitHub Pages](https://efcasado.github.io/kadex/).
+The repository uses **GitHub Actions** as its Pages source.
+
+Popcorn needs cross-origin isolation for `SharedArrayBuffer`. On the first
+visit, the browser registers a [service worker](public/isolation.js) scoped
+to `/kadex/` and reloads once. The worker adds isolation headers to the
+playground document and worker scripts. It stores no assets or cluster data.
+Browsers must allow service workers and session storage for this site.

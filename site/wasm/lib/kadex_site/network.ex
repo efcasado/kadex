@@ -1,0 +1,388 @@
+defmodule KadexSite.Network do
+  @moduledoc false
+
+  use GenServer
+
+  alias Kadex.RoutingTable
+  alias KadexSite.{Events, Transport}
+  alias Popcorn.JS
+
+  @name :kadex_network
+  @node_supervisor KadexSite.NodeSupervisor
+  @default_k 4
+  @default_ttl 86_400
+  @default_refresh 30_000
+  @default_check 7_500
+  @max_nodes 32
+  @max_k 10
+  @alpha 2
+  @default_latency 500
+  # Stepping by 21 visits all 34 positions once and spreads early joins
+  # around the ring. Leave two spare positions while stopped nodes fade.
+  @slot_count 34
+  @slots Enum.to_list(1..@slot_count)
+  @id_step 0x9E3779B97F4A7C15F39CC0605CEDC8834321ABF3
+
+  defstruct nodes: %{},
+            next_key: 1,
+            slots: @slots,
+            k: @default_k,
+            ttl_seconds: @default_ttl,
+            refresh_ms: @default_refresh,
+            check_ms: @default_check,
+            latency_ms: @default_latency
+
+  def start_link(opts) do
+    GenServer.start_link(__MODULE__, opts, name: @name)
+  end
+
+  # The high bits space out the actual IDs. A new occupant of a position
+  # gets a different ID so old routing entries still refer to the old node.
+  defp node_id(slot, key) do
+    position = div(rem(slot * 21, @slot_count) * 1024, @slot_count)
+    <<position::10, key * @id_step::150>>
+  end
+
+  @impl true
+  def init(opts) do
+    Keyword.validate!(opts, [])
+    {:ok, %__MODULE__{}}
+  end
+
+  # Telemetry handlers run in the emitting node. Keep formatting and JS calls
+  # here in the network process, and ignore nodes from other or past networks.
+  def handle_event(event, measurements, metadata, _config) do
+    GenServer.cast(@name, {:event, self(), event, measurements, metadata})
+  end
+
+  @impl true
+  def handle_cast({:event, pid, event, measurements, metadata}, state) do
+    with {_, node} <- Enum.find(state.nodes, fn {_, node} -> node.pid == pid end),
+         %{} = payload <- Events.format(node, event, measurements, metadata) do
+      notify(payload)
+    end
+
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_call(["snapshot"], _from, state) do
+    {:reply, ok(%{snapshot: snapshot(state)}), state}
+  end
+
+  def handle_call(
+        ["reset", count, k, ttl_seconds, refresh_ms, check_ms, latency_ms],
+        _from,
+        state
+      )
+      when count in 0..@max_nodes and k in 1..@max_k and ttl_seconds in 1..86_400 and
+             (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
+             check_ms in 0..900_000 and latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
+    state = stop_all(state)
+
+    state = %{
+      state
+      | k: k,
+        ttl_seconds: ttl_seconds,
+        refresh_ms: refresh_ms,
+        check_ms: check_ms,
+        latency_ms: latency_ms
+    }
+
+    {state, reply} = reset_nodes(state, count)
+    {:reply, reply, state}
+  end
+
+  def handle_call(["add_node"], _from, state) do
+    case start_node(state) do
+      {:ok, state, node, bootstrap} ->
+        if bootstrap do
+          network = self()
+
+          Task.start(fn ->
+            send(network, {:joined, node, bootstrap.key, join_node(node, bootstrap)})
+          end)
+        end
+
+        {:reply, ok(%{node: node_summary(node)}), state}
+
+      {:error, message, state} ->
+        {:reply, error(message), state}
+    end
+  end
+
+  def handle_call(["remove_node", key], _from, state) do
+    case Map.fetch(state.nodes, key) do
+      {:ok, node} ->
+        state = stop_node(state, node)
+        {:reply, ok(%{node: node_summary(node)}), state}
+
+      :error ->
+        {:reply, error("Choose an existing node to remove."), state}
+    end
+  end
+
+  def handle_call(["inspect", key], _from, state) do
+    with {:ok, node} <- fetch_node(state, key) do
+      {:reply, ok(%{inspection: inspect_node(node, state)}), state}
+    else
+      {:error, message} -> {:reply, error(message), state}
+    end
+  end
+
+  def handle_call([action, name | args], from, state)
+      when action in ["put", "get", "delete"] and is_binary(name) and byte_size(name) in 1..160 do
+    ready = ready_nodes(state)
+
+    cond do
+      ready == [] ->
+        {:reply, error("Add a node first."), state}
+
+      String.trim(name) == "" or not valid_args?(action, args) ->
+        {:reply, error("Check the key and value."), state}
+
+      true ->
+        source = Enum.random(ready)
+        <<key::binary-size(20), _::binary>> = :crypto.hash(:sha256, name)
+        notify(%{type: "operation", action: action, name: name, id: hex(key), key: source.key})
+
+        Task.start(fn ->
+          result = operate(source, action, key, args)
+          GenServer.reply(from, Map.put(result, :source, source.key))
+        end)
+
+        {:noreply, state}
+    end
+  end
+
+  def handle_call(_request, _from, state) do
+    {:reply, error("Invalid network request."), state}
+  end
+
+  @impl true
+  # Reset can reuse a key while the previous node's join is still finishing.
+  def handle_info({:joined, node, bootstrap, result}, state) do
+    case {Map.get(state.nodes, node.key), result} do
+      {^node, :ok} ->
+        {:noreply, mark_joined(state, node, bootstrap)}
+
+      {^node, {:error, message}} ->
+        {:noreply, stop_node(state, node, message)}
+
+      _removed_or_reset ->
+        {:noreply, state}
+    end
+  end
+
+  defp valid_args?("put", [value]), do: is_binary(value) and byte_size(value) in 1..1_000
+  defp valid_args?(action, []), do: action in ["get", "delete"]
+  defp valid_args?(_, _), do: false
+
+  defp operate(%{pid: pid, latency: latency}, action, key, args) do
+    opts = [timeout: operation_timeout(latency)]
+
+    result =
+      case {action, args} do
+        {"put", [value]} -> Kadex.put(pid, key, value, opts)
+        {"get", []} -> Kadex.get(pid, key, opts)
+        {"delete", []} -> Kadex.delete(pid, key, opts)
+      end
+
+    case result do
+      {:ok, value} when is_binary(value) -> ok(%{value: value})
+      {:ok, count} -> ok(%{count: count})
+      {:error, {reason, count}} -> ok(%{conflict: Atom.to_string(reason), count: count})
+      {:error, :not_found} -> ok(%{missing: true})
+      {:error, _reason} -> error("No node accepted the write.")
+    end
+  catch
+    :exit, _reason -> error("The starting node stopped responding.")
+  end
+
+  defp reset_nodes(state, 0), do: {state, ok(%{snapshot: snapshot(state)})}
+
+  defp reset_nodes(state, remaining) do
+    with {:ok, state, node, bootstrap} <- start_node(state),
+         :ok <- join_node(node, bootstrap) do
+      state = if bootstrap, do: mark_joined(state, node, bootstrap.key), else: state
+      reset_nodes(state, remaining - 1)
+    else
+      {:error, message} -> {stop_all(state), error(message)}
+      {:error, message, state} -> {stop_all(state), error(message)}
+    end
+  end
+
+  defp start_node(state) when map_size(state.nodes) >= @max_nodes do
+    {:error, "The demo supports up to #{@max_nodes} nodes. Stop a node to add another.", state}
+  end
+
+  defp start_node(state) do
+    key = state.next_key
+    [slot | slots] = state.slots
+    id = node_id(slot, key)
+    latency = state.latency_ms
+
+    opts = [
+      store: KadexSite.Store,
+      transport: Transport,
+      transport_opts: [key: key, latency: latency],
+      id: id,
+      k: state.k,
+      expire_after: :timer.seconds(state.ttl_seconds),
+      expire_interval: :timer.seconds(1),
+      alpha: @alpha,
+      stale_after: 2,
+      refresh_interval: if(state.refresh_ms == "off", do: :infinity, else: state.refresh_ms),
+      check_after: state.check_ms,
+      request_timeout: request_timeout(latency)
+    ]
+
+    case DynamicSupervisor.start_child(@node_supervisor, {Kadex, opts}) do
+      {:ok, pid} ->
+        bootstrap = Enum.min_by(Map.values(state.nodes), &{&1.joining, &1.key}, fn -> nil end)
+
+        node = %{
+          key: key,
+          pid: pid,
+          id: id,
+          slot: slot,
+          latency: latency,
+          joining: bootstrap != nil
+        }
+
+        notify(%{type: "node", change: "started", node: node_summary(node)})
+
+        state = %{state | nodes: Map.put(state.nodes, key, node), next_key: key + 1, slots: slots}
+        {:ok, state, node, bootstrap}
+
+      {:error, reason} ->
+        {:error, "Could not start node #{short_id(id)}: #{inspect(reason)}.", state}
+    end
+  end
+
+  # Leave scheduling headroom above a round trip. At high latencies, allow
+  # enough rounds to query the cluster in batches and complete a write.
+  defp request_timeout(latency), do: 2 * latency + 300
+
+  defp operation_timeout(latency) do
+    rounds = div(@max_nodes - 1 + @alpha - 1, @alpha) + 1
+    max(15_000, rounds * request_timeout(latency))
+  end
+
+  defp ready_nodes(state), do: Enum.reject(Map.values(state.nodes), & &1.joining)
+
+  defp mark_joined(state, node, bootstrap) do
+    node = %{node | joining: false}
+    notify(%{type: "node", change: "joined", node: node_summary(node), bootstrap: bootstrap})
+    put_in(state.nodes[node.key], node)
+  end
+
+  defp join_node(_node, nil), do: :ok
+
+  defp join_node(node, bootstrap) do
+    endpoint = Kadex.contact(bootstrap.pid).endpoint
+
+    case Kadex.join(node.pid, endpoint, timeout: operation_timeout(node.latency)) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        {:error, "Node #{short_id(node.id)} could not join: #{inspect(reason)}."}
+    end
+  catch
+    :exit, _reason -> {:error, "Node #{short_id(node.id)} stopped before it joined."}
+  end
+
+  defp stop_node(state, node, error \\ nil) do
+    DynamicSupervisor.terminate_child(@node_supervisor, node.pid)
+    notify(%{type: "node", change: "stopped", node: node_summary(node), error: error})
+    %{state | nodes: Map.delete(state.nodes, node.key), slots: state.slots ++ [node.slot]}
+  end
+
+  defp stop_all(state) do
+    Enum.each(state.nodes, fn {_key, node} ->
+      DynamicSupervisor.terminate_child(@node_supervisor, node.pid)
+    end)
+
+    %{state | nodes: %{}, next_key: 1, slots: @slots}
+  end
+
+  defp notify(event) do
+    if listener = Application.get_env(:kadex_site, :trace_listener) do
+      send(listener, {:kadex_trace, event})
+    end
+
+    if JS.available?(), do: JS.send(event)
+  end
+
+  defp fetch_node(state, key) when is_integer(key) do
+    case Map.fetch(state.nodes, key) do
+      {:ok, node} -> {:ok, node}
+      :error -> {:error, "Choose an existing source node."}
+    end
+  end
+
+  defp fetch_node(_state, _key), do: {:error, "Choose an existing source node."}
+
+  defp inspect_node(node, state) do
+    table = Kadex.routing_table(node.pid)
+
+    buckets =
+      Enum.map(RoutingTable.buckets(table), fn {index, contacts, replacements} ->
+        %{
+          index: index,
+          contacts: Enum.map(contacts, &route_contact(&1, state, table)),
+          replacements: Enum.map(replacements, &route_contact(&1, state, table))
+        }
+      end)
+
+    %{
+      node: node_summary(node),
+      k: state.k,
+      contact_count: Enum.sum_by(buckets, &length(&1.contacts)),
+      replacement_count: Enum.sum_by(buckets, &length(&1.replacements)),
+      buckets: buckets
+    }
+  end
+
+  defp route_contact(contact, state, table) do
+    {key, pid} = contact.endpoint
+
+    %{
+      key: key,
+      id: hex(contact.id),
+      online: match?(%{pid: ^pid}, Map.get(state.nodes, key)),
+      failures: RoutingTable.failures(table, contact),
+      stale: RoutingTable.stale?(table, contact)
+    }
+  end
+
+  defp snapshot(state) do
+    nodes =
+      state.nodes
+      |> Map.values()
+      |> Enum.sort_by(& &1.id)
+      |> Enum.map(&node_summary/1)
+
+    %{
+      nodes: nodes,
+      count: length(nodes),
+      max_nodes: @max_nodes,
+      k: state.k,
+      ttl_seconds: state.ttl_seconds,
+      refresh_ms: state.refresh_ms,
+      check_ms: state.check_ms,
+      latency_ms: state.latency_ms,
+      operation_timeout_ms: operation_timeout(state.latency_ms)
+    }
+  end
+
+  defp node_summary(node) do
+    %{key: node.key, id: hex(node.id), joining: node.joining}
+  end
+
+  defp short_id(id), do: binary_part(hex(id), 0, 8)
+  defp hex(value), do: Base.encode16(value, case: :lower)
+  defp ok(details), do: Map.merge(%{ok: true}, details)
+  defp error(message), do: %{ok: false, error: message}
+end
