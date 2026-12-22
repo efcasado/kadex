@@ -530,10 +530,7 @@ async function boot() {
   setBusy(true);
 
   try {
-    if (import.meta.env.MODE === "pages" && !(await enableIsolation())) return;
-    if (!window.crossOriginIsolated) {
-      throw new Error("Cross-origin isolation is required. Serve the site with the included Popcorn headers.");
-    }
+    if (!(await enableIsolation())) return;
 
     state.popcorn = await Popcorn.init({ onEvent: handleProtocolEvent });
     elements.bootMessage.hidden = true;

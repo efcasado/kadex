@@ -1,6 +1,7 @@
 # Kadex
 
 [![CI](https://github.com/efcasado/kadex/actions/workflows/ci.yml/badge.svg)](https://github.com/efcasado/kadex/actions/workflows/ci.yml)
+[![See it live!](https://img.shields.io/badge/See%20it%20live%21-7054d3)](https://efcasado.github.io/kadex/)
 
 <img src="assets/logo/kadex-icon.svg" alt="Kadex logo" width="96">
 
@@ -105,17 +106,6 @@ ignored.
   life and explains where Kadex departs from the Kademlia paper.
 - [Telemetry](guides/telemetry.md) shows how to time a lookup and lists all six
   events.
-
-## Interactive playground
-
-The [playground](https://efcasado.github.io/kadex/) runs real Kadex nodes
-in the browser on Popcorn VM. Add and stop nodes, store a value and
-see which nodes hold a copy. Try a smaller
-bucket size or a shorter data lifetime, then reset the cluster to see
-how replication and expiry change. Select a node to inspect its routing
-table or follow the latest telemetry events.
-See the [playground guide](https://github.com/efcasado/kadex/tree/main/site#local-development)
-for local development and deployment.
 
 ## Development
 

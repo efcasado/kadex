@@ -133,61 +133,47 @@ The interface uses vanilla JavaScript, SVG and CSS. The
 [design tokens](src/styles/base.css), component styles, motion and
 responsive rules. Vite bundles these into one stylesheet.
 
-Install [mise](https://mise.jdx.dev/), then run:
+Install [mise](https://mise.jdx.dev/) and Python 3. From `site/`, run
 
 ```sh
 mise install
-mise run setup
 mise run dev
 ```
 
-`mise run dev` builds the app and serves it with Wrangler at `http://127.0.0.1:8787`, including the cross-origin isolation headers required by `SharedArrayBuffer`.
+Open [the local playground](http://127.0.0.1:5173/kadex/). The development
+task installs dependencies, builds the site and serves it on loopback with
+Python's static HTTP server. After editing a file, run `npm run build` in
+a second terminal and reload the page.
 
-The following command runs the unit tests and creates a production build.
+## Testing
+
+Run `mise run check` to install dependencies, check formatting, compile
+with warnings as errors, run the JavaScript and Elixir tests and build
+`dist/kadex/`. The Elixir app in `wasm/` depends on the repository root
+through a path dependency. Its tests exercise real nodes natively.
+
+To test that build in browsers, run
 
 ```sh
-mise run check
-```
-
-The Elixir app lives in `wasm/` and depends on the repository root through a path dependency. Its tests exercise real nodes natively; JavaScript tests cover the ring geometry and identifier helpers. Task environment limits keep Mix and Rebar within small CI containers, and setup prebuilds Brotli with two jobs because its Rebar hook otherwise uses an unbounded `make -j`.
-
-Run the real-browser smoke test and regenerate the screenshots with:
-
-```sh
-npm run build
-npx playwright install --with-deps chromium
+npx playwright install --with-deps chromium firefox webkit
 npm run test:e2e
-npm run capture
 ```
 
-The browser test and Wrangler server use loopback only. `npm run capture`
-writes the desktop, mobile, settings, inspector and full-ring screenshots to `docs/`.
+Playwright serves the same static files as GitHub Pages on loopback.
+Chromium, Firefox and WebKit cover startup, store operations, return
+visits and failure recovery. Chromium also exercises the desktop and
+mobile controls, routing, maintenance and cluster settings.
+Run `npm run capture` to regenerate the screenshots in `docs/` with Chromium.
 
 ## GitHub Pages
 
 The [Site workflow](../.github/workflows/site.yml) tests pull requests.
 On a push to `main` that affects the playground, it publishes the tested
-contents of `dist-pages/kadex/` to [GitHub Pages](https://efcasado.github.io/kadex/).
+contents of `dist/kadex/` to [GitHub Pages](https://efcasado.github.io/kadex/).
 The repository uses **GitHub Actions** as its Pages source.
 
 Popcorn needs cross-origin isolation for `SharedArrayBuffer`. On the first
-visit, the browser registers a [service worker](pages/isolation.js) scoped
+visit, the browser registers a [service worker](public/isolation.js) scoped
 to `/kadex/` and reloads once. The worker adds isolation headers to the
 playground document and worker scripts. It stores no assets or cluster data.
 Browsers must allow service workers and session storage for this site.
-
-To reproduce the Pages checks locally after setup, run the following
-commands with Python 3 available. Playwright serves the build on loopback
-without custom headers and tests it in Chromium, Firefox and WebKit.
-
-```sh
-npm run build:pages
-npx playwright install --with-deps chromium firefox webkit
-npm run test:pages
-```
-
-## Optional Cloudflare deployment
-
-After `wrangler login`, `mise run deploy` checks and deploys the assets-only
-Worker configured in `wrangler.json`. This build serves `dist/` at the origin
-root and supplies isolation headers directly through [`_headers`](public/_headers).

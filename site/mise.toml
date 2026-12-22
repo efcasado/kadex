@@ -2,7 +2,6 @@
 elixir = "1.20.4-otp-29"
 erlang = "29.0.6"
 node = "24.15.0"
-wrangler = "4.176.0"
 
 [env]
 ELIXIR_ERL_OPTIONS = "+Q 1048576 +P 1048576 +S 2"
@@ -19,14 +18,9 @@ run = [
 ]
 
 [tasks.dev]
-description = "Build and serve the playground with Wrangler on loopback"
+description = "Build and serve the playground on loopback at /kadex/"
 run = "npm run dev"
 depends = ["setup"]
-
-[tasks.deploy]
-description = "Check and deploy the Worker after Cloudflare authentication"
-run = "npm run deploy"
-depends = ["check"]
 
 [tasks.check]
 description = "Test and build the playground"
