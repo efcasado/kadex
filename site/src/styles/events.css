@@ -35,6 +35,9 @@
   display: grid;
   --row-height: 26px;
   --time-width: clamp(86px, 10%, 120px);
+  --kind-width: clamp(120px, 16%, 190px);
+  --route-width: clamp(90px, 12vw, 150px);
+  --duration-width: 64px;
   grid-auto-rows: minmax(var(--row-height), auto);
   align-content: start;
   min-height: calc(6 * var(--row-height));
@@ -48,13 +51,13 @@
 /* Fade the oldest traffic without dimming a return value or an error. */
 .log-row:nth-child(5) { --fade: 0.82; }
 .log-row:nth-child(n + 6) { --fade: 0.58; }
-.log-row:not(.is-result, .is-error, .is-lost, .is-paired, .is-highlighted, :focus-within, :hover) {
+.log-row:not(.is-pending, .is-result, .is-error, .is-lost, .is-paired, .is-highlighted, :focus-within, :hover) {
   opacity: var(--fade, 1);
 }
 
 .log-row {
   display: grid;
-  grid-template-columns: var(--time-width) clamp(120px, 16%, 190px) max-content minmax(0, 1fr) 64px;
+  grid-template-columns: var(--time-width) var(--kind-width) max-content minmax(0, 1fr) var(--duration-width);
   align-items: center;
   gap: var(--space-xs);
   min-width: 0;
@@ -99,48 +102,39 @@
 
 .log-route {
   min-height: calc(var(--row-height) - 1px);
-  min-width: clamp(90px, 12vw, 150px);
+  min-width: var(--route-width);
   color: var(--text);
 }
 
-.log-detail,
-.log-latency {
-  overflow: hidden;
+.log-detail {
+  grid-column: 4 / -1;
+  min-width: 0;
   color: var(--muted);
+}
+
+.log-row:has(.log-duration) .log-detail { grid-column-end: 5; }
+.log-row:not(:has(.log-route)) .log-detail { grid-column-start: 3; }
+
+.log-row[data-request] .log-detail {
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.log-latency {
+.log-duration {
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
-.log-row.is-lost .log-route,
-.log-row.is-lost .log-text {
-  color: var(--danger);
-}
-
-.log-system {
-  grid-template-columns: var(--time-width) minmax(0, 1fr);
-  color: var(--muted);
-}
-
-.log-system .log-text {
-  overflow: hidden;
-  font-family: var(--sans);
-  font-size: 1.05em;
-  text-overflow: ellipsis;
-}
-
-.log-system.is-result .log-text,
-.log-system.is-error .log-text {
+.log-row:is(.is-pending, .is-result, .is-error) .log-detail {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--text);
   line-height: 1.5;
-  padding: 3px 0;
+  padding-block: 3px;
 }
 
-.log-system.is-error .log-text {
-  color: var(--danger);
-}
+.log-row.is-result .log-detail { color: var(--text); }
+
+.log-row:is(.is-error, .is-lost) { --kind: var(--danger); }
+.log-row.is-error .log-detail,
+.log-row.is-lost .log-duration { color: var(--danger); }

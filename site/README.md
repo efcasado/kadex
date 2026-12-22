@@ -88,12 +88,17 @@ outlines disappear as the copies expire. **Get** will then report a miss.
   with `find_node`. To see probes, try **K 2**, **Refresh Off** and
   **Check after 0s**, press **Reset** and add nodes to fill the buckets.
 - **Events.** Up to six recent events appear below the ring, newest first.
-  **Join lookup** and **Bucket refresh** identify completed lookups by their
-  telemetry reason. Older traffic fades, while results and errors remain
-  at full contrast. The latest result stays in the feed for at least
-  five seconds during bursts of maintenance. Hover over a message, tap it
-  or use the keyboard to activate its route and highlight both endpoints
-  and the matching request or reply.
+  A single ID identifies the node handling an operation. Each `put`, `get`
+  or `delete` row starts as pending, then moves to the top with its result.
+  A put shows the copy count and a delete counts nodes that accepted a
+  deletion marker. A local get can return a value without sending a packet.
+  Arrows connect the sender and recipient of a network message. Its time
+  on the right is the one-way latency. For `join_lookup` and `refresh`,
+  the time covers the whole lookup. Hover, tap or use the keyboard to
+  highlight the node or both endpoints and the matching request or reply.
+  Older traffic fades while results and errors remain at full contrast.
+  The latest result stays visible for at least five seconds during bursts
+  of maintenance.
   A timeout brings the request back to the top or adds a notice if the
   original request has already left the feed.
 

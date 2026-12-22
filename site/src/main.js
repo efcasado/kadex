@@ -1,10 +1,11 @@
-import { createStore, describeCopies, describeResult, liveKeysByNode } from "./store.js";
+import { createStore, describeCopies, liveKeysByNode } from "./store.js";
+import { element } from "./dom.js";
+import { createEventLog } from "./events.js";
 import { Popcorn } from "@swmansion/popcorn";
-import { createRing, idFraction, nodePrefixes, messageFamily, isReply, shortId } from "./ring.js";
+import { createRing, idFraction, nodePrefixes, shortId } from "./ring.js";
 
 const INITIAL_NODES = 5;
 const JOIN_STAGGER_MS = 450;
-const LOG_SIZE = 6;
 
 const byId = (id) => document.getElementById(id);
 const elements = {
@@ -16,8 +17,6 @@ const elements = {
   settingsPanel: byId("cluster-settings"),
   settingsNote: byId("settings-note"),
   bootMessage: byId("boot-message"),
-  log: byId("log"),
-  announcement: byId("announcement"),
   nodeKeys: byId("node-keys"),
   inspector: byId("inspector"),
   closeInspector: byId("close-inspector"),
@@ -47,7 +46,6 @@ const state = {
   ready: false,
   failed: false,
   adding: false,
-  startedAt: performance.now(),
   inspectionSequence: 0,
   inspectionFrame: null,
   knownContacts: null,
@@ -56,14 +54,14 @@ const state = {
 
 const ring = createRing(byId("ring"), { onSelect: selectNode });
 const store = createStore({ run: runStore, focus: closeInspector });
+const events = createEventLog({
+  list: byId("log"),
+  announcement: byId("announcement"),
+  labelForKey,
+  linkToRing,
+  clearHighlight,
+});
 const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 function nodeByKey(key) {
   return state.snapshot.nodes.find((node) => node.key === key);
@@ -227,7 +225,7 @@ let highlightTimer;
 function clearHighlight() {
   if (!highlighted) return;
   window.clearTimeout(highlightTimer);
-  if (highlighted.dataset.request) pairRows(highlighted.dataset.request, false);
+  if (highlighted.dataset.request) events.pair(highlighted.dataset.request, false);
   highlighted.classList.remove("is-highlighted");
   highlighted = null;
   ring.highlight();
@@ -240,7 +238,7 @@ function linkToRing(target, selection) {
     clearHighlight();
     highlighted = target;
     target.classList.add("is-highlighted");
-    if (target.dataset.request) pairRows(target.dataset.request, true);
+    if (target.dataset.request) events.pair(target.dataset.request, true);
     ring.highlight(selection);
   }
   target.addEventListener("pointerenter", (event) => {
@@ -375,7 +373,7 @@ async function refreshInspection({ quiet = true } = {}) {
     if (sequence !== state.inspectionSequence || key !== state.selected) return;
     renderInspection(payload.inspection);
   } catch (error) {
-    if (!quiet && sequence === state.inspectionSequence) logResult(error.message, true);
+    if (!quiet && sequence === state.inspectionSequence) events.error(error.message, key);
   }
 }
 
@@ -386,97 +384,6 @@ function scheduleInspection(key) {
     state.inspectionFrame = null;
     refreshInspection();
   });
-}
-
-function messageDetail(event) {
-  if (event.target_id) return `target ${shortId(event.target_id, 6)}`;
-  if (event.kind === "NODES") return `${event.contact_count} contact${event.contact_count === 1 ? "" : "s"}`;
-  return "";
-}
-
-function stamp() {
-  const seconds = (performance.now() - state.startedAt) / 1_000;
-  const minutes = Math.floor(seconds / 60);
-  return `${String(minutes).padStart(2, "0")}:${(seconds % 60).toFixed(3).padStart(6, "0")}`;
-}
-
-function appendLog(row) {
-  elements.log.prepend(row);
-  if (elements.log.childElementCount > LOG_SIZE) {
-    // A burst of maintenance packets can fill the feed in under a second.
-    let oldest = elements.log.lastElementChild;
-    if (Number(oldest.dataset.keepUntil) > performance.now()) oldest = oldest.previousElementSibling;
-    if (oldest === highlighted) clearHighlight();
-    oldest.remove();
-  }
-}
-
-function logSystem(text, extra) {
-  const row = element("li", "log-row log-system");
-  if (extra) row.classList.add(extra);
-  row.title = text;
-  row.append(element("time", "log-time", stamp()), element("span", "log-text", text));
-  appendLog(row);
-  return row;
-}
-
-function logResult(text, isError = false) {
-  elements.log.querySelector("[data-keep-until]")?.removeAttribute("data-keep-until");
-  const row = logSystem(text, isError ? "is-error" : "is-result");
-  row.dataset.keepUntil = String(performance.now() + 5_000);
-  elements.announcement.textContent = text;
-}
-
-function pairRows(requestId, on) {
-  for (const row of elements.log.querySelectorAll(`[data-request="${requestId}"]`)) {
-    row.classList.toggle("is-paired", on);
-  }
-}
-
-function logMessage(event) {
-  const row = element("li", `log-row kind-${messageFamily(event.kind)}`);
-  row.classList.toggle("is-reply", isReply(event.kind));
-  row.title = `${event.kind} from Node ${labelForKey(event.from)} to Node ${labelForKey(event.to)}, ${event.latency} ms in flight`;
-  if (messageDetail(event)) row.title += ` · ${messageDetail(event)}`;
-  const route = element("button", "log-route", `${labelForKey(event.from)} → ${labelForKey(event.to)}`);
-  route.type = "button";
-  route.setAttribute("aria-label", `Highlight ${row.title}`);
-  row.append(
-    element("time", "log-time", stamp()),
-    element("span", "log-kind", event.kind.toLowerCase()),
-    route,
-    element("span", "log-detail", messageDetail(event)),
-    element("span", "log-latency", `${event.latency} ms`),
-  );
-
-  if (event.request_id) row.dataset.request = event.request_id;
-  linkToRing(row, { keys: [event.from, event.to] });
-  appendLog(row);
-}
-
-function handleMessage(event) {
-  ring.showMessage(event);
-  logMessage(event);
-}
-
-function handleTimeout(event) {
-  const row = elements.log.querySelector(`[data-request="${event.request_id}"]:not(.is-reply)`);
-  if (!row) {
-    logSystem(`Node ${labelForKey(event.key)} timed out after ${event.duration} ms`, "is-lost");
-    return;
-  }
-  row.querySelector("time").textContent = stamp();
-  row.classList.add("is-lost");
-  row.querySelector(".log-latency").textContent = "timeout";
-  row.title += ` · timed out after ${event.duration} ms`;
-  appendLog(row);
-}
-
-function handleLookup(event) {
-  const queries = event.queries === 1 ? "1 query" : `${event.queries} queries`;
-  const reason = event.reason === "refresh" ? "Bucket refresh" : "Join lookup";
-  logSystem(`${reason} · Node ${labelForKey(event.key)} · ${queries} · ${event.duration} ms`);
-  scheduleInspection(event.key);
 }
 
 function handleNodeEvent({ change, node, bootstrap, error }) {
@@ -490,14 +397,12 @@ function handleNodeEvent({ change, node, bootstrap, error }) {
   else nodes.push(node);
   nodes.sort((left, right) => left.id.localeCompare(right.id));
   applySnapshot({ ...state.snapshot, nodes, count: nodes.length });
-  if (error) return logResult(error, true);
-  const through = bootstrap ? ` through Node ${labelForKey(bootstrap)}` : "";
-  logSystem(`Node ${labelForKey(node.key)} ${change}${through}`);
+  events.node({ change, node, bootstrap, error });
 }
 
 function handleProtocolEvent(event) {
   if (event?.type === "operation") {
-    elements.announcement.textContent = `${event.action.toUpperCase()} via Node ${labelForKey(event.key)} in progress`;
+    events.start(event);
     store.start(event);
     ring.showOperation(event.key);
     closeInspector();
@@ -506,9 +411,15 @@ function handleProtocolEvent(event) {
     store.entry(event);
     updateSelection();
   }
-  if (event?.type === "message") handleMessage(event);
-  if (event?.type === "timeout") handleTimeout(event);
-  if (event?.type === "lookup") handleLookup(event);
+  if (event?.type === "message") {
+    ring.showMessage(event);
+    events.message(event);
+  }
+  if (event?.type === "timeout") events.timeout(event);
+  if (event?.type === "lookup") {
+    events.lookup(event);
+    scheduleInspection(event.key);
+  }
   if (event?.type === "routing") scheduleInspection(event.key);
   if (event?.type === "node") handleNodeEvent(event);
 }
@@ -549,7 +460,7 @@ async function runAction(action, returnFocus = document.activeElement) {
   try {
     await action();
   } catch (error) {
-    logResult(error.message, true);
+    events.error(error.message);
   } finally {
     setBusy(false);
     restoreFocus(returnFocus);
@@ -563,9 +474,7 @@ async function buildNetwork(count) {
   ring.clear();
   state.identities = [];
   state.labels.clear();
-  elements.log.replaceChildren();
-  elements.announcement.textContent = "";
-  state.startedAt = performance.now();
+  events.reset();
   store.reset();
   applySnapshot(snapshot);
   updateSettings();
@@ -583,7 +492,7 @@ async function addNode() {
   try {
     await callNetwork(["add_node"]);
   } catch (error) {
-    logResult(error.message, true);
+    events.error(error.message);
   } finally {
     state.adding = false;
     updateControls();
@@ -611,10 +520,8 @@ function resetNetwork() {
 function runStore(action, name, value) {
   return runAction(async () => {
     const request = action === "put" ? [action, name, value] : [action, name];
-    const result = await callNetwork(request);
-    const summary = describeResult(action, name, result);
-    const route = `${action.toUpperCase()} via Node ${labelForKey(result.source)}`;
-    logResult(`${route} · ${summary}`, Boolean(result.conflict));
+    const result = await callNetwork(request).catch((error) => ({ error: error.message }));
+    events.finish(action, name, result);
   });
 }
 

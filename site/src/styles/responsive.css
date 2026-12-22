@@ -60,10 +60,15 @@
   .workspace { margin-top: 16px; gap: 16px; }
   .log-panel .section-head { margin: 0 0 5px; }
   .contact-chip strong { font-size: var(--text-small); }
-  .log { --row-height: 24px; --time-width: 64px; font-size: var(--text-meta); }
-  .log-row:not(.log-system) { grid-template-columns: var(--time-width) 80px max-content minmax(0, 1fr) 50px; }
-  .log-route { min-width: 78px; }
-  .log-latency, .log-detail { font-size: var(--text-label); }
+  .log {
+    --row-height: 24px;
+    --time-width: 62px;
+    --kind-width: 86px;
+    --route-width: 5ch;
+    --duration-width: 48px;
+    font-size: var(--text-meta);
+  }
+  .log-duration, .log-row:has(.log-duration) .log-detail { font-size: var(--text-label); }
   #copy-id, #close-inspector { width: 36px; height: 36px; }
   .legend { gap: 8px 12px; }
   .site-footer { text-wrap: balance; line-height: 1.6; }
@@ -126,6 +131,9 @@
 @media (max-width: 420px) {
   .stage-bar { --bar-gap: var(--space-md); }
   .stage-actions .button { padding: 0 7px; }
+  /* Keep the endpoints and timing when the packet target cannot fit. */
+  .log-row[data-request] .log-detail { display: none; }
+  .log-duration { grid-column: 5; }
   /* Leave the outer key badges clear of the two-row settings popover. */
   .workspace:has(.is-dense) { margin-top: 32px; }
 }
@@ -138,6 +146,4 @@
 
 @media (max-width: 360px) {
   .legend { font-size: var(--text-label); }
-  .log-row:not(.log-system) { grid-template-columns: var(--time-width) 1fr minmax(78px, max-content) 50px; }
-  .log-detail { display: none; }
 }

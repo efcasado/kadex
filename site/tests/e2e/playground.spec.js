@@ -57,7 +57,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
-  await expect(page.locator("#log")).toContainText("Join lookup", { timeout: 30_000 });
+  await expect(page.locator("#log")).toContainText("join_lookup", { timeout: 30_000 });
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator("#log .log-row")).toHaveCount(6);
 
@@ -88,7 +88,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#node-count")).toHaveText("6");
   const sixthId = (await page.locator('.node[data-key="6"] title').textContent()).split(" · ")[1];
   await expect(page.locator("#routing-table .contact-chip").getByText(sixthId.slice(0, 4), { exact: true })).toBeVisible();
-  await expect(page.locator(".log-route").first()).toHaveText(/^[0-9a-f]{4} → [0-9a-f]{4}$/);
+  await expect(page.locator("[data-request] .log-route").first()).toHaveText(/^[0-9a-f]{4} → [0-9a-f]{4}$/);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await expect(inspectorId).toHaveAttribute("title", id);
 
@@ -103,7 +103,8 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#action-status")).toHaveCount(0);
   const result = page.locator("#log .is-result, #log .is-error").first();
   await run("put");
-  await expect(result).toContainText("stored");
+  await expect(result.locator(".log-kind")).toHaveText("put");
+  await expect(result.locator(".log-detail")).toHaveText("city · 4 copies");
   await expect(page.locator(".node.has-copy")).toHaveCount(4);
   const holderIds = () => page.locator(".node.has-copy").evaluateAll((nodes) => nodes.map((node) => node.dataset.key));
   const cityHolders = await holderIds();
@@ -201,7 +202,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await run("put", longValue);
   await run("get");
   await expect(result).toContainText(longValue);
-  const text = result.locator(".log-text");
+  const text = result.locator(".log-detail");
   expect(await text.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
   await page.locator("#store-key").fill("city");
   await expect(page.locator("#run")).toHaveText("Get");
@@ -268,13 +269,15 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await run("get");
   await expect(result).toContainText("city = Madrid");
   expect(await holderIds()).toEqual(cityHolders);
-  await expect(page.locator(".log-latency").first()).toHaveText("500 ms");
+  await expect(page.locator("[data-request] .log-duration").first()).toHaveText("500 ms");
   await expect(page.locator("#value-field")).toBeHidden();
   await run("put", "London");
   await expect(result).toContainText("Another value already exists");
   const held = Number(await firstNode.locator(".node-count").textContent());
   await run("delete");
-  await expect(result).toContainText("marked");
+  await expect(result.locator(".log-kind")).toHaveText("delete");
+  await expect(result.locator(".log-detail")).toHaveText("city · 4 nodes");
+  await expect(page.locator("#announcement")).toContainText("marked as deleted on 4 nodes");
   await expect(firstNode.locator(".node-count")).toHaveText(String(held - 1));
   await expect(page.locator(".node.has-tombstone")).toHaveCount(4);
   await run("get");
@@ -295,7 +298,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#node-count")).toHaveText("1");
   await page.locator("#store-key").fill("unknown");
   await run("get");
-  await expect(result).toContainText("“unknown” was not found");
+  await expect(result.locator(".log-detail")).toHaveText("unknown · not found");
   const timeout = page.locator("#log .is-lost").first();
   await expect(timeout).toHaveAttribute("title", /timed out after \d+ ms/);
   await expect(page.locator("#log .log-row")).toHaveCount(6);
@@ -307,7 +310,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(refresh).toHaveValue("off");
   await expect(checkAfter).toHaveValue("900000");
   await expect(latency).toHaveValue("0");
-  await expect(page.locator(".log-latency").first()).toHaveText("0 ms");
+  await expect(page.locator("[data-request] .log-duration").first()).toHaveText("0 ms");
   await expect(page.locator(".packet")).toHaveCount(0);
   await refresh.selectOption("15000");
   await expect(settings).toContainText("Active Refresh Off");
@@ -326,6 +329,32 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await run("get");
   await expect(result).toContainText("not found");
   expect(errors).toEqual([]);
+});
+
+test("a local read produces one operation row without a network request", async ({ page }) => {
+  await page.goto("/");
+  const run = page.locator("#run");
+  await expect(run).toBeEnabled({ timeout: 90_000 });
+  await page.locator("#cluster-k").selectOption("5");
+  await page.locator("#cluster-refresh").selectOption("off");
+  await page.locator("#cluster-latency").selectOption("50");
+  await page.locator("#reset").click();
+  await expect(run).toBeEnabled();
+  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await run.click();
+  await expect(page.locator(".node.has-copy")).toHaveCount(5);
+  const rows = page.locator("#log .log-row");
+  await expect(rows.first().locator(".log-detail")).toHaveText("city · 5 copies");
+  await page.locator("#choose-action").click();
+  await page.locator('[data-action="get"]').click();
+  await run.click();
+  await expect(rows.first().locator(".log-detail")).toHaveText("city = Madrid");
+  await expect(rows.first().locator(".log-kind")).toHaveText("get");
+  await expect(rows.first().locator(".log-route")).toHaveText(/^[0-9a-f]{4}$/);
+  await expect(rows.first().locator(".log-duration")).toHaveCount(0);
+  await expect(rows.nth(1).locator(".log-kind")).toHaveText("put");
+  await expect(page.locator("#log .is-pending")).toHaveCount(0);
+  await expect(rows).toHaveCount(6);
 });
 
 test("joins overlap, respect the cap and cannot leak across reset", async ({ page }) => {
@@ -349,7 +378,13 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(run).toBeEnabled();
   await run.click();
   await expect(page.locator("#announcement")).toContainText(new RegExp(`PUT via Node (${sources.join("|")}) `));
+  const pending = page.locator("#log .is-pending");
+  await expect(pending.locator(".log-detail")).toHaveText("city · pending");
+  const original = await pending.elementHandle();
   await expect(page.locator("#announcement")).toContainText("stored", { timeout: 20_000 });
+  await expect(pending).toHaveCount(0);
+  await expect(page.locator("#log .is-result")).toHaveCount(1);
+  expect(await original.evaluate((row) => row.isConnected && row.classList.contains("is-result"))).toBe(true);
 
   await page.setViewportSize({ width: 390, height: 844 });
   for (let n = 8; n <= 32; n += 1) {
@@ -373,7 +408,7 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await reset.click();
   await expect(latency).toBeHidden();
   await expect(reset).toBeEnabled();
-  await expect(page.locator(".log-latency").first()).toHaveText("2000 ms");
+  await expect(page.locator("[data-request] .log-duration").first()).toHaveText("2000 ms");
   await expect(page.locator(".packet").first()).toBeVisible();
   await expect(page.locator("#log")).toContainText("pong");
   await page.locator("#toggle-settings").click();
@@ -385,8 +420,8 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(count).toHaveText("5");
   await expect(joining).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator(".node")).toHaveCount(5);
-  await expect(page.locator(".log-latency").first()).toHaveText("50 ms");
-  await expect(page.locator("#log")).toContainText("Bucket refresh", { timeout: 45_000 });
+  await expect(page.locator("[data-request] .log-duration").first()).toHaveText("50 ms");
+  await expect(page.locator("#log")).toContainText("refresh", { timeout: 45_000 });
   await expect(page.locator("#announcement")).toBeEmpty();
   await expect(page.locator(".node")).toHaveCount(5);
 });
@@ -505,7 +540,9 @@ test.describe("phone interactions", () => {
     await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
     await run.tap();
     await expect(page.locator("#announcement")).toContainText("stored", { timeout: 15_000 });
-    await page.locator(".log-route").first().tap();
+    await page.locator(".is-result .log-route").first().tap();
+    await expect(page.locator(".node.is-hot")).toHaveCount(1);
+    await page.locator("[data-request] .log-route").first().tap();
     await expect(page.locator(".node.is-hot")).toHaveCount(2);
     await expect(page.locator("#log .is-paired")).toHaveCount(0, { timeout: 4000 });
     await expect(page.locator(".node.is-hot")).toHaveCount(0);
