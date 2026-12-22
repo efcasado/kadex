@@ -11,7 +11,7 @@ events together, just like the desktop view.
 
 1. Press **Put** to store `Madrid` under `city`. A pink outline marks each
    node holding a copy of `city`. The badge counts all live keys on that node.
-   By default Kadex chooses up to four nodes by XOR distance, so they can be
+   By default the playground targets up to three nodes by XOR distance, so they can be
    far apart on the circle.
 2. Pick **Get** from the arrow beside **Put**, then press **Get**. The
    random node that starts the operation pulses. Look in **Events** for the
@@ -19,7 +19,7 @@ events together, just like the desktop view.
    local store without sending a packet.
 3. Use **Delete** and watch the rings turn dashed. These nodes now hold
    deletion markers (tombstones). Try **Get** again. A delete is best
-   effort, so a former holder outside the closest K may still have a copy.
+   effort, so a former holder outside the current replica set may still have a copy.
 
 Values are immutable. Repeating a put with the same value renews it.
 A different value or a tombstone blocks a write at that node until expiry.
@@ -28,7 +28,7 @@ stay in the browser. Reloading clears the network.
 
 ## Change the cluster
 
-Choose **K**, **TTL**, **Refresh**, **Check after** and **Latency** in the
+Choose **K**, **Replicas**, **TTL**, **Refresh**, **Check after** and **Latency** in the
 toolbar. On phones, tap the sliders beside the node count to open the
 [settings popover](docs/playground-settings.png) over the store controls.
 Tap outside it or press Escape to close it without losing your edits.
@@ -44,8 +44,13 @@ The playground supports up to 32 nodes, including joins in progress.
 See the full ring on [desktop](docs/playground-32-desktop.png) and
 [mobile](docs/playground-32-mobile.png).
 
-- **K** sets the number of contacts per routing bucket and the maximum
-  number of copies targeted by a write. It ranges from 1 to 10 and defaults to 4.
+- **K** sets the routing bucket capacity and lookup width. It ranges from
+  1 to 20 and defaults to 20.
+- **Replicas** sets the target number of copies, including the first. The
+  playground defaults to 3. Choose 1 through K, even with fewer nodes.
+  Lowering K below Replicas lowers both pending settings. Raising K leaves
+  Replicas unchanged. **Events** counts acknowledged writes, while the
+  ring shows which nodes hold a copy.
 - **TTL** sets how long values and deletion markers live. It defaults to
   24 hours. Nodes sweep expired entries every second.
 - **Refresh** sets how long a bucket can go without a lookup before it is
@@ -59,7 +64,7 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
   At 500 ms, a ping and its reply take about a second in total. With
   **Off**, nodes send messages immediately and flash on the ring.
 
-Try **K 2** and **TTL 5s**, press **Reset**, then **Put**. Watch the two
+Try **Replicas 2** and **TTL 5s**, press **Reset**, then **Put**. Watch the two
 outlines disappear as the copies expire. **Get** will then report a miss.
 
 ## Explore the network

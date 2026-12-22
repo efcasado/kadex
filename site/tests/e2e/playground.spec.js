@@ -37,6 +37,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     "https://github.com/software-mansion/popcorn",
   );
   const k = page.locator("#cluster-k");
+  const replicas = page.locator("#cluster-replicas");
   const ttl = page.locator("#cluster-ttl");
   const refresh = page.locator("#cluster-refresh");
   const checkAfter = page.locator("#cluster-check-after");
@@ -48,7 +49,9 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(checkAfter).toHaveValue("7500");
   await expect(toggleSettings).toBeHidden();
   await expect(latency).toHaveValue("500");
-  await expect(k).toHaveValue("4");
+  await expect(k).toHaveValue("20");
+  await expect(replicas).toHaveValue("3");
+  await expect(replicas.locator("option")).toHaveCount(20);
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
@@ -99,13 +102,14 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   const result = page.locator("#log .is-result, #log .is-error").first();
   await run("put");
   await expect(result.locator(".log-kind")).toHaveText("put");
-  await expect(result.locator(".log-detail")).toHaveText("city · 4 copies");
-  await expect(page.locator(".node.has-copy")).toHaveCount(4);
+  await expect(result.locator(".log-detail")).toHaveText("city · 3 copies");
+  await expect(page.locator(".node.has-copy")).toHaveCount(3);
   const holderIds = () => page.locator(".node.has-copy").evaluateAll((nodes) => nodes.map((node) => node.dataset.key));
   const cityHolders = await holderIds();
-  await expect(page.locator(".node-count:visible")).toHaveCount(4);
+  await expect(page.locator(".node-count:visible")).toHaveCount(3);
   await expect(page.locator("#inspector")).toBeHidden();
-  await firstNode.click();
+  const holder = page.locator(`.node[data-key="${cityHolders[0]}"]`);
+  await holder.click();
   await expect(page.locator("#node-keys .value")).toHaveText("city");
   await expect(page.locator("#inspector")).toBeVisible();
   if (process.env.CAPTURE === "1") {
@@ -130,13 +134,16 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.locator("#store-key").fill("language");
   await run("put", "Elixir");
   await expect(page.locator(".key-marker, .replica-link")).toHaveCount(0);
-  await expect(firstNode.locator(".node-count")).toHaveText("2");
+  const totalCopies = () => page.locator(".node-count:visible").evaluateAll((badges) =>
+    badges.reduce((sum, badge) => sum + Number(badge.textContent), 0),
+  );
+  expect(await totalCopies()).toBe(6);
   await expect(page.locator("#keys-panel")).toHaveCount(0);
   const desktop = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("#cluster-settings")).toBeHidden();
   await toggleSettings.click();
-  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(5);
+  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(6);
   const valueSize = await k.evaluate((select) => parseFloat(getComputedStyle(select).fontSize));
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(800);
@@ -159,7 +166,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await run("get");
   await expect(result).toContainText("language = Elixir");
   await expect(page.locator("#announcement")).toContainText("language = Elixir");
-  await expect(page.locator(".node.has-copy")).toHaveCount(4);
+  await expect(page.locator(".node.has-copy")).toHaveCount(3);
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(600);
     await page.screenshot({ path: "docs/playground.png", fullPage: true });
@@ -170,7 +177,10 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#cluster-settings select:visible")).toHaveCount(0);
   await toggleSettings.click();
   await expect(toggleSettings).toHaveAttribute("aria-expanded", "true");
+  await replicas.selectOption("12");
   await k.selectOption("10");
+  await expect(replicas).toHaveValue("10");
+  await expect(replicas.locator("option")).toHaveCount(10);
   await expect(page.locator(".settings-hint")).toBeVisible();
   const pendingRing = await page.locator(".stage-canvas").boundingBox();
   await page.locator("#node-count").click();
@@ -179,7 +189,10 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(toggleSettings).toHaveClass(/is-pending/);
   await toggleSettings.click();
   await expect(k).toHaveValue("10");
-  await k.selectOption("4");
+  await k.selectOption("20");
+  await expect(replicas).toHaveValue("10");
+  await expect(settings).toContainText("Active Replicas 3");
+  await replicas.selectOption("3");
   await refresh.selectOption("off");
   await checkAfter.selectOption("0");
   await expect(settings).toContainText("Active Refresh 30s · Check after 7.5s");
@@ -256,11 +269,13 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     await page.locator("#close-inspector").click();
   }
   await k.selectOption("2");
+  await expect(replicas).toHaveValue("2");
+  await expect(replicas.locator("option")).toHaveCount(2);
   await ttl.selectOption("5");
   await refresh.selectOption("off");
   await checkAfter.selectOption("900000");
   await latency.selectOption("0");
-  await expect(settings).toContainText("Active K 4 · TTL 24h · Refresh 30s · Check after 7.5s · Latency 500ms");
+  await expect(settings).toContainText("Active K 20 · Replicas 3 · TTL 24h · Refresh 30s · Check after 7.5s · Latency 500ms");
   await run("get");
   await expect(result).toContainText("city = Madrid");
   expect(await holderIds()).toEqual(cityHolders);
@@ -268,16 +283,16 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#value-field")).toBeHidden();
   await run("put", "London");
   await expect(result).toContainText("Another value already exists");
-  const held = Number(await firstNode.locator(".node-count").textContent());
+  const held = await totalCopies();
   await run("delete");
   await expect(result.locator(".log-kind")).toHaveText("delete");
-  await expect(result.locator(".log-detail")).toHaveText("city · 4 nodes");
-  await expect(page.locator("#announcement")).toContainText("marked as deleted on 4 nodes");
-  await expect(firstNode.locator(".node-count")).toHaveText(String(held - 1));
-  await expect(page.locator(".node.has-tombstone")).toHaveCount(4);
+  await expect(result.locator(".log-detail")).toHaveText("city · 3 nodes");
+  await expect(page.locator("#announcement")).toContainText("marked as deleted on 3 nodes");
+  expect(await totalCopies()).toBe(held - 3);
+  await expect(page.locator(".node.has-tombstone")).toHaveCount(3);
   await run("get");
   await expect(result).toContainText("not found");
-  await firstNode.click();
+  await holder.click();
   await expect(page.locator("#node-keys .tombstone")).toHaveText("city · deleted");
   await page.locator("#remove-node").click();
   await expect(page.locator("#node-count")).toHaveText("5");
@@ -285,8 +300,8 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator(".node:not(.is-ghost):focus")).toHaveCount(1);
 
   // Leave one live node so fresh replies cannot push timeouts out of the feed.
-  for (const key of [6, 5, 4, 3]) {
-    await page.locator(`.node[data-key="${key}"]`).click();
+  for (let remaining = 5; remaining > 1; remaining--) {
+    await page.locator(".node:not(.is-ghost)").last().click();
     await page.locator("#remove-node").click();
     await expect(page.locator("#inspector")).toBeHidden();
   }
@@ -301,6 +316,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
   await expect(settings).toBeEmpty();
   await expect(k).toHaveValue("2");
+  await expect(replicas).toHaveValue("2");
   await expect(ttl).toHaveValue("5");
   await expect(refresh).toHaveValue("off");
   await expect(checkAfter).toHaveValue("900000");
@@ -331,6 +347,7 @@ test("a local read produces one operation row without a network request", async 
   const run = page.locator("#run");
   await expect(run).toBeEnabled({ timeout: 90_000 });
   await page.locator("#cluster-k").selectOption("5");
+  await page.locator("#cluster-replicas").selectOption("5");
   await page.locator("#cluster-refresh").selectOption("off");
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();
@@ -429,12 +446,12 @@ test("mobile settings overlay the store without moving the ring or closing the i
   const ring = page.locator(".stage-canvas");
   const form = page.locator("#store-form");
   await expect(page.locator("#run")).toBeEnabled({ timeout: 90_000 });
-  for (const width of [320, 390, 510, 511, 800]) {
+  for (const width of [320, 390, 560, 561, 800]) {
     await page.setViewportSize({ width, height: 844 });
     const before = await ring.boundingBox();
     await toggle.click();
     await expect(form).toBeHidden();
-    await expect(panel.locator("select:visible")).toHaveCount(5);
+    await expect(panel.locator("select:visible")).toHaveCount(6);
     expect(await ring.boundingBox()).toEqual(before);
     const box = await panel.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);
@@ -459,6 +476,21 @@ test("mobile settings overlay the store without moving the ring or closing the i
   await expect(form).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(panel).toBeHidden();
+
+  await toggle.click();
+  await page.locator("#cluster-replicas").selectOption("1");
+  await page.locator("#cluster-latency").selectOption("0");
+  await toggle.click();
+  const note = page.locator("#settings-note");
+  await expect(note).toContainText("Active Replicas 3");
+  await page.locator("#reset").click();
+  await expect(note).toBeEmpty();
+  await page.locator("#add-node").click();
+  await expect(page.locator("#node-count")).toHaveText("6");
+  await expect(page.locator(".node.is-joining")).toHaveCount(0);
+  await page.locator("#run").click();
+  await expect(page.locator(".node.has-copy")).toHaveCount(1);
+  await expect(page.locator("#log .is-result").first()).toContainText("city · 1 copy");
 });
 
 test("a full ring keeps IDs legible across screen sizes and node replacements", async ({ page }) => {

@@ -40,7 +40,7 @@ defmodule KadexSite.NetworkTest do
     assert %{snapshot: %{nodes: [first | _]}} = reset(2)
     assert_receive {:kadex_trace, %{type: "routing", key: first_key}} when first_key == first.key
     assert %{ok: true, inspection: before_join} = call(["inspect", first.key])
-    assert before_join.k == 4
+    assert before_join.k == 20
     assert before_join.contact_count > 0
     assert before_join.buckets != []
 
@@ -84,7 +84,7 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "joining nodes count towards the limit independently of K" do
-    assert %{snapshot: %{max_nodes: 32, k: 4}} = reset(1, latency: 500)
+    assert %{snapshot: %{max_nodes: 32, k: 20, replication_factor: 3}} = reset(1, latency: 500)
     for _ <- 2..31, do: assert(%{ok: true} = call(["add_node"]))
     assert %{node: %{key: 32, joining: true}} = call(["add_node"])
     assert {:error, message} = call(["add_node"])
@@ -215,14 +215,14 @@ defmodule KadexSite.NetworkTest do
     assert %{missing: true} = call(["get", "city"])
   end
 
-  test "the ring reports the four real holders in a larger network" do
+  test "the ring reports the three real holders in a larger network" do
     assert %{snapshot: %{nodes: nodes}} = reset(6)
-    assert %{source: source, count: 4} = call(["put", "city", "Madrid"])
+    assert %{source: source, count: 3} = call(["put", "city", "Madrid"])
     assert_receive {:kadex_trace, %{type: "operation", id: id, key: ^source}}
     assert_receive {:kadex_trace, %{kind: "STORE", target_id: ^id}}
 
     holders =
-      for _ <- 1..4 do
+      for _ <- 1..3 do
         assert_receive {:kadex_trace, %{type: "entry", id: ^id, kind: "value", key: node}}
         node
       end
@@ -230,19 +230,26 @@ defmodule KadexSite.NetworkTest do
     expected =
       nodes
       |> Enum.sort_by(&Bitwise.bxor(String.to_integer(&1.id, 16), String.to_integer(id, 16)))
-      |> Enum.take(4)
+      |> Enum.take(3)
       |> Enum.map(& &1.key)
 
     assert Enum.sort(holders) == Enum.sort(expected)
     assert %{value: "Madrid"} = call(["get", "city"])
-    assert %{count: 4} = call(["delete", "city"])
+    assert %{count: 3} = call(["delete", "city"])
     assert %{missing: true} = call(["get", "city"])
   end
 
   test "reset configures both initial nodes and nodes added later" do
-    assert %{snapshot: %{k: 2, ttl_seconds: 1}} = reset(3, k: 2, ttl: 1)
+    assert %{snapshot: %{k: 5, replication_factor: 2, ttl_seconds: 1}} =
+             reset(3, k: 5, replication_factor: 2, ttl: 1)
+
     %{key: key} = add_and_wait()
-    assert %{inspection: %{k: 2}} = call(["inspect", key])
+    assert %{inspection: %{k: 5}} = call(["inspect", key])
+
+    for {_key, node} <- :sys.get_state(@network).nodes do
+      assert :sys.get_state(node.pid).replication_factor == 2
+    end
+
     assert %{count: 2} = call(["put", "city", "Madrid"])
     assert %{count: 2} = call(["delete", "city"])
     assert_receive {:kadex_trace, %{type: "entry", kind: "removed", key: first}}, 3_000
@@ -275,7 +282,11 @@ defmodule KadexSite.NetworkTest do
     assert %{ok: true} = reset(1)
     assert %{count: 1} = call(["put", "city", "Madrid"])
 
-    for {k, ttl} <- [{0, 60}, {11, 60}, {1.5, 60}, {4, 0}, {4, 86_401}, {4, "5"}] do
+    for replicas <- [0, 4, 1.5, "2", nil] do
+      assert {:error, _} = reset(0, k: 3, replication_factor: replicas)
+    end
+
+    for {k, ttl} <- [{0, 60}, {21, 60}, {1.5, 60}, {4, 0}, {4, 86_401}, {4, "5"}] do
       assert {:error, _} = reset(0, k: k, ttl: ttl)
     end
 
@@ -296,7 +307,14 @@ defmodule KadexSite.NetworkTest do
     end
 
     assert %{
-             snapshot: %{count: 1, k: 4, ttl_seconds: 86_400, refresh_ms: 30_000, check_ms: 7_500}
+             snapshot: %{
+               count: 1,
+               k: 20,
+               replication_factor: 3,
+               ttl_seconds: 86_400,
+               refresh_ms: 30_000,
+               check_ms: 7_500
+             }
            } = call(["snapshot"])
 
     assert %{value: "Madrid"} = call(["get", "city"])
@@ -317,7 +335,8 @@ defmodule KadexSite.NetworkTest do
 
   defp add_and_wait do
     assert %{node: %{key: key, joining: true}} = call(["add_node"])
-    assert_receive {:kadex_trace, %{change: "joined", node: %{key: ^key} = node}}, 2_000
+    # Replacements may have to time out several departed contacts during join.
+    assert_receive {:kadex_trace, %{change: "joined", node: %{key: ^key} = node}}, 15_000
     node
   end
 
@@ -325,7 +344,8 @@ defmodule KadexSite.NetworkTest do
     call([
       "reset",
       count,
-      Keyword.get(opts, :k, 4),
+      Keyword.get(opts, :k, 20),
+      Keyword.get(opts, :replication_factor, 3),
       Keyword.get(opts, :ttl, 86_400),
       Keyword.get(opts, :refresh, 30_000),
       Keyword.get(opts, :check, 7_500),

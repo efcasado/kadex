@@ -29,8 +29,11 @@ const elements = {
   routingTable: byId("routing-table"),
 };
 
+const bucketSize = byId("cluster-k");
+const replicas = byId("cluster-replicas");
 const settings = [
-  ["k", "K", byId("cluster-k")],
+  ["k", "K", bucketSize],
+  ["replication_factor", "Replicas", replicas],
   ["ttl_seconds", "TTL", byId("cluster-ttl")],
   ["refresh_ms", "Refresh", byId("cluster-refresh")],
   ["check_ms", "Check after", byId("cluster-check-after")],
@@ -89,13 +92,19 @@ function updateControls() {
   store.disable(unavailable || !state.snapshot.nodes.some((node) => !node.joining));
 }
 
+function setRange(select, max) {
+  const value = Math.min(Number(select.value), max);
+  select.replaceChildren(...Array.from({ length: max }, (_, i) => new Option(i + 1)));
+  select.value = String(value);
+}
+
 function updateSettings() {
   const changes = [];
   for (const [key, label, select] of settings) {
     const active = String(state.snapshot[key]);
     if (select.value !== active) {
       const current = [...select.options].find((option) => option.value === active);
-      changes.push(`${label} ${current.textContent}`);
+      changes.push(`${label} ${current?.textContent ?? active}`);
     }
   }
   elements.reset.classList.toggle("is-pending", changes.length > 0);
@@ -314,7 +323,9 @@ function renderInspection(inspection) {
       known.add(contact.id);
       slots.append(contactChip(contact, { fresh: previous !== null && !previous.has(contact.id) }));
     }
-    for (let index = bucket.contacts.length; index < inspection.k; index += 1) {
+    // Pad the first row only, even when a bucket can hold many more contacts.
+    const placeholders = Math.min(inspection.k, 4);
+    for (let index = bucket.contacts.length; index < placeholders; index += 1) {
       slots.append(element("span", "slot-empty"));
     }
 
@@ -562,6 +573,9 @@ function setSettingsOpen(open) {
 }
 
 elements.addNode.addEventListener("click", addNode);
+setRange(bucketSize, 20);
+setRange(replicas, Number(bucketSize.value));
+bucketSize.addEventListener("change", () => setRange(replicas, Number(bucketSize.value)));
 for (const [, , select] of settings) select.addEventListener("change", updateSettings);
 elements.toggleSettings.addEventListener("click", () => setSettingsOpen(!settingsOpen()));
 for (const event of ["pointerdown", "focusin"]) {

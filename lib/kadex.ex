@@ -58,6 +58,9 @@ defmodule Kadex do
       when the node restarts.
     * `:k` - the bucket size, also the number of contacts in lookups and
       `FIND_NODE` replies. Defaults to 20.
+    * `:replication_factor` - the target number of copies per key, including
+      the first. Accepts integers from 1 to `:k` and defaults to the configured
+      `:k`. Use the same value across the network.
     * `:alpha` - the number of queries a lookup keeps in flight. Defaults
       to 3.
     * `:request_timeout` - how long to wait for each reply, in
@@ -160,13 +163,14 @@ defmodule Kadex do
   Pass a 20-byte identifier as `key`. Use `Kadex.ID.from_key/1` to derive
   one from a binary such as a file name.
 
-  Runs a lookup for `key` and sends a `STORE` to the `k` closest nodes it
-  found. The local node counts as one of them, and stores the value itself,
-  when fewer than `k` of the lookup's result are closer to the key than it
-  is. Returns:
+  Runs a lookup for `key`, then chooses up to `:replication_factor` nodes
+  closest to it from the responding contacts and the local node. The local
+  node stores a copy only when selected. A refusal or timeout does not
+  cause a retry on a more distant node. Returns:
 
-    * `{:ok, count}` when every holder that answered took the value, `count`
-      being how many did, the local node included, at most `k`;
+    * `{:ok, count}` when at least one node accepted the write and none
+      reported a conflict. The count includes local acceptance and remote
+      acknowledgments, so it can be below the replication factor;
     * `{:error, {:exists, count}}` when any holder holds another value under
       `key`, or `{:error, {:deleted, count}}` when any holds a tombstone, which
       wins when holders disagree, so a racing writer or a squatter is never
@@ -176,7 +180,7 @@ defmodule Kadex do
       a get that reaches the conflicting holder first gets its value, or
       `:not_found` for a tombstone. After `:deleted`, a publisher should stop
       putting;
-    * `{:error, :not_stored}` when none took it.
+    * `{:error, :not_stored}` when no acceptance or conflict was reported.
 
   Values are immutable. Putting the same value again extends its expiry,
   which is how a publisher keeps a value alive; a different value waits
@@ -222,20 +226,21 @@ defmodule Kadex do
   defdelegate get(node, key, opts \\ []), to: Kadex.Node
 
   @doc """
-  Writes a tombstone under `key` on the nodes a `put` would reach, and
-  returns how many hold one afterwards.
+  Writes a tombstone under `key` on the nodes a `put` would reach and
+  returns how many acknowledged the write.
 
-  Works like `put/4`, sending a `DELETE` instead of a `STORE`. Every node it
-  reaches writes a tombstone, whether or not it held the key, lasting `:ttl`
-  from now whatever the value's expiry, so a `STORE` and a `DELETE` end the
-  same whichever arrives first. A publisher that passes its value's `:ttl`
-  frees the key when the value would have expired. Returns `{:ok, count}`, the nodes holding a tombstone
-  afterwards, or `{:error, :not_deleted}` when none did.
+  Uses the same replica selection as `put/4`, sending a `DELETE` instead of
+  a `STORE`. Each accepting node writes a tombstone, whether or not it held
+  the key. It lasts `:ttl` from now regardless of the value's expiry, so a
+  `STORE` and a `DELETE` end the same whichever arrives first. A publisher
+  that passes its value's `:ttl` frees the key when the value would have
+  expired. Returns `{:ok, count}` with the number of acknowledged writes,
+  including local acceptance, or `{:error, :not_deleted}` when none were
+  acknowledged.
 
-  Delete is best effort beyond the `k` closest: a node that held the value
-  earlier and has since dropped out of them keeps it until it expires, and a
-  `get` that reaches it first finds the value. Raises in the caller when the
-  key or an option is invalid.
+  Delete is best effort. A former holder outside the selected replicas
+  keeps its copy until it expires, and a `get` that reaches it first finds
+  the value. Raises in the caller when the key or an option is invalid.
 
   ## Options
 

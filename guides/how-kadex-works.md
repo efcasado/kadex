@@ -176,10 +176,20 @@ way transports are: the store holds the rules, pure and taking an explicit
 with an expiry on the node's own monotonic clock, and an entry whose expiry
 has passed counts as missing everywhere.
 
-`Kadex.put/4` stores a value on the `k` nodes closest to its key, in two
-phases. It runs a lookup for the key, then sends a `STORE` to the closest
-nodes the lookup found, the local node among them when fewer than `k` of the
-result are closer to the key than it is.
+By default, `Kadex.put/4` targets `k` copies. Set `:replication_factor` on
+`Kadex.start_link/1` to any integer from 1 to `k` to choose fewer copies
+without narrowing lookups. For example, with `k: 20, replication_factor: 3`,
+the lookup still finds up to 20 contacts. The writer picks the three closest
+nodes by XOR distance from the responding contacts and itself. If the writer
+is one of the three, it stores one copy locally and sends two `STORE` requests.
+With only two nodes available, it targets both.
+
+Use the same replication factor across the network. A receiver uses its own
+setting to decide whether to accept a new key. It refuses if it knows at
+least that many closer contacts, excluding the writer, stale contacts and
+replacements. A held value or tombstone still follows the usual conflict
+rules. The writer counts acknowledgments and does not replace a refusing
+node with a more distant one.
 
 ```mermaid
 sequenceDiagram
@@ -187,7 +197,7 @@ sequenceDiagram
     participant B as A holder
     A->>B: FIND_NODE key, request ID r (the lookup)
     B->>A: NODES contacts closest to key, request ID r
-    Note over A: The lookup ends with the k closest<br>and the stores begin
+    Note over A: Choose the closest replicas<br>from the lookup results and A
     A->>B: STORE key, ttl, value, request ID s
     B->>A: ACCEPTED, or EXISTS, DELETED, REFUSED, request ID s
 ```
@@ -196,7 +206,7 @@ A holder that already holds another value answers `EXISTS`, one that holds
 a tombstone answers `DELETED`, and the put fails with that reason even when
 other holders took the value, so a racing writer or a squatter is never
 hidden. The error carries how many holders answered that they took it
-anyway, as in `{:error, {:exists, 19}}`. That says where the value is
+anyway, as in `{:error, {:exists, 2}}`. That says where the value is
 stored, not what a get returns: a get that reaches the conflicting holder
 first gets its answer instead. Putting the same value again extends its
 expiry, which is how a publisher keeps a value alive.
@@ -218,12 +228,12 @@ key = Kadex.ID.from_key(value)
 Kadex.get(other_node, key, verify: &(Kadex.ID.from_key(&1) == key))
 ```
 
-`Kadex.delete/3` works like a put, sending `DELETE` instead. Every node it
-reaches writes a tombstone, whether or not it held the key, lasting the
+`Kadex.delete/3` works like a put, sending `DELETE` instead. Each node that
+accepts writes a tombstone, whether or not it held the key, lasting the
 delete's `:ttl` whatever the value's expiry, so a `STORE` and a `DELETE` end
 the same whichever arrives first. A publisher that passes its value's `:ttl`
-frees the key when the value would have expired. Delete is best effort beyond the `k` closest: a node that held
-the value earlier and has since dropped out of them keeps it until it
+frees the key when the value would have expired. Delete is best effort.
+A former holder outside the current replica set keeps its copy until it
 expires, and a get that reaches it first finds the value.
 
 Values expire unless the application puts them again. Holders never

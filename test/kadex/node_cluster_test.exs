@@ -106,6 +106,42 @@ defmodule Kadex.NodeClusterTest do
     end
   end
 
+  test "writes select the closest replicas including the writer only when it qualifies" do
+    ids = for n <- 1..5, do: <<n::160>>
+    key = <<7::160>>
+    nearest = Enum.reverse(ids)
+
+    for {opts, count} <- [
+          {[], 4},
+          {[replication_factor: 4], 4},
+          {[replication_factor: 2], 2},
+          {[replication_factor: 1], 1}
+        ],
+        writer <- [hd(ids), List.last(ids)] do
+      with_cluster(ids, [k: 4] ++ opts, fn nodes ->
+        assert join(nodes, ids, 0) == [:ok, :ok, :ok, :ok]
+        node = nodes[writer]
+        assert contact_ids(Node.find_node(node, key)) == nearest -- [writer]
+        assert Node.put(node, key, "value") == {:ok, count}
+        assert Enum.sort(holders(nodes, key, "value"), :desc) == Enum.take(nearest, count)
+        assert Node.get(node, key) == {:ok, "value"}
+        assert Node.delete(node, key) == {:ok, count}
+        assert holders(nodes, key, "value") == []
+      end)
+    end
+  end
+
+  test "a small network uses all available nodes even below the replication factor" do
+    ids = [<<1::160>>, <<2::160>>]
+
+    with_cluster(ids, [k: 5, replication_factor: 3], fn nodes ->
+      assert join(nodes, ids, 0) == [:ok]
+      node = nodes[hd(ids)]
+      assert Node.put(node, hd(ids), "value") == {:ok, 2}
+      assert Node.delete(node, hd(ids)) == {:ok, 2}
+    end)
+  end
+
   property "a different value is refused, and of two racing writers at least one conflicts" do
     check all k <- integer(2..8),
               ids <- value_cluster_ids(),

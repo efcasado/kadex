@@ -9,12 +9,13 @@ defmodule KadexSite.Network do
 
   @name :kadex_network
   @node_supervisor KadexSite.NodeSupervisor
-  @default_k 4
+  @default_k 20
+  @default_replication_factor 3
   @default_ttl 86_400
   @default_refresh 30_000
   @default_check 7_500
   @max_nodes 32
-  @max_k 10
+  @max_k 20
   @alpha 2
   @default_latency 500
   # Stepping by 21 visits all 34 positions once and spreads early joins
@@ -27,6 +28,7 @@ defmodule KadexSite.Network do
             next_key: 1,
             slots: @slots,
             k: @default_k,
+            replication_factor: @default_replication_factor,
             ttl_seconds: @default_ttl,
             refresh_ms: @default_refresh,
             check_ms: @default_check,
@@ -71,11 +73,12 @@ defmodule KadexSite.Network do
   end
 
   def handle_call(
-        ["reset", count, k, ttl_seconds, refresh_ms, check_ms, latency_ms],
+        ["reset", count, k, replication_factor, ttl_seconds, refresh_ms, check_ms, latency_ms],
         _from,
         state
       )
-      when count in 0..@max_nodes and k in 1..@max_k and ttl_seconds in 1..86_400 and
+      when count in 0..@max_nodes and k in 1..@max_k and replication_factor in 1..k//1 and
+             ttl_seconds in 1..86_400 and
              (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
              check_ms in 0..900_000 and latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
     state = stop_all(state)
@@ -83,6 +86,7 @@ defmodule KadexSite.Network do
     state = %{
       state
       | k: k,
+        replication_factor: replication_factor,
         ttl_seconds: ttl_seconds,
         refresh_ms: refresh_ms,
         check_ms: check_ms,
@@ -228,6 +232,7 @@ defmodule KadexSite.Network do
       transport_opts: [key: key, latency: latency],
       id: id,
       k: state.k,
+      replication_factor: state.replication_factor,
       expire_after: :timer.seconds(state.ttl_seconds),
       expire_interval: :timer.seconds(1),
       alpha: @alpha,
@@ -369,6 +374,7 @@ defmodule KadexSite.Network do
       count: length(nodes),
       max_nodes: @max_nodes,
       k: state.k,
+      replication_factor: state.replication_factor,
       ttl_seconds: state.ttl_seconds,
       refresh_ms: state.refresh_ms,
       check_ms: state.check_ms,

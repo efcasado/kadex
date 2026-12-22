@@ -54,12 +54,16 @@
             </button>
           </div>
           <div class="metrics" id="cluster-settings" role="group" aria-label="Cluster settings">
-            <label title="Bucket capacity and maximum copies per write">
+            <label title="Contacts per routing bucket and maximum lookup results">
               <span>K</span>
-              <select id="cluster-k" aria-label="K, bucket capacity and maximum copies" disabled>
-                <option>1</option><option>2</option><option>3</option><option selected>4</option>
-                <option>5</option><option>6</option><option>7</option><option>8</option>
-                <option>9</option><option>10</option>
+              <select id="cluster-k" aria-label="K, bucket capacity and lookup width" disabled>
+                <option selected>20</option>
+              </select>
+            </label>
+            <label class="replicas" title="Target copies per write, including the first. Limited by K and available nodes.">
+              <span>Replicas</span>
+              <select id="cluster-replicas" aria-label="Replicas, target copies per write" disabled>
+                <option selected>3</option>
               </select>
             </label>
             <label class="ttl" title="Lifetime of values and deletion markers">

@@ -537,7 +537,20 @@ defmodule Kadex.RoutingTableTest do
     end
   end
 
-  describe "responsible?/3" do
+  describe "responsible?/3 and responsible?/4" do
+    test "a smaller threshold preserves the writer exclusion and the default" do
+      table = RoutingTable.new(@local_id, k: 2) |> RoutingTable.upsert(contact(id(1)))
+      assert RoutingTable.responsible?(table, id(3), id(9))
+      refute RoutingTable.responsible?(table, id(3), id(9), 1)
+      assert RoutingTable.responsible?(table, id(3), id(1), 1)
+
+      for threshold <- [0, 3, 1.0] do
+        assert_raise ArgumentError, fn ->
+          RoutingTable.responsible?(table, id(3), id(9), threshold)
+        end
+      end
+    end
+
     test "takes a write when fewer than k fresh contacts are closer than the node" do
       table = RoutingTable.new(@local_id, k: 2)
       assert RoutingTable.responsible?(table, id(3), id(9))

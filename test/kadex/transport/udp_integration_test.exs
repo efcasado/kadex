@@ -7,19 +7,19 @@ defmodule Kadex.Transport.UDPIntegrationTest do
   @first_id <<0::160>>
   @second_id <<1::1, 0::159>>
 
-  setup do
+  setup context do
+    opts = [transport: UDP, k: 2, request_timeout: 1_000] ++ Map.get(context, :options, [])
+
     first =
       start_supervised!(%{
         id: :first_udp_node,
-        start:
-          {Kadex, :start_link, [[transport: UDP, id: @first_id, k: 2, request_timeout: 1_000]]}
+        start: {Kadex, :start_link, [[id: @first_id] ++ opts]}
       })
 
     second =
       start_supervised!(%{
         id: :second_udp_node,
-        start:
-          {Kadex, :start_link, [[transport: UDP, id: @second_id, k: 2, request_timeout: 1_000]]}
+        start: {Kadex, :start_link, [[id: @second_id] ++ opts]}
       })
 
     %{first: first, second: second}
@@ -46,6 +46,18 @@ defmodule Kadex.Transport.UDPIntegrationTest do
     assert Kadex.find_node(first, @second_id, timeout: 5_000) == [
              %Contact{id: @second_id, transport: UDP, endpoint: second_endpoint}
            ]
+  end
+
+  @tag options: [replication_factor: 1]
+  test "a single remote replica serves reads and deletes over loopback", %{
+    first: first,
+    second: second
+  } do
+    assert Kadex.join(second, Kadex.contact(first).endpoint) == :ok
+    assert Kadex.put(second, @first_id, "value") == {:ok, 1}
+    assert Kadex.get(second, @first_id) == {:ok, "value"}
+    assert Kadex.delete(second, @first_id) == {:ok, 1}
+    assert Kadex.get(first, @first_id) == {:error, :not_found}
   end
 
   test "real nodes put, get and delete values over loopback", %{first: first, second: second} do
