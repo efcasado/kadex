@@ -14,7 +14,7 @@ defmodule Kadex do
       :ok
       iex> Kadex.find_node(first, Kadex.contact(second).id) == [Kadex.contact(second)]
       true
-      iex> key = :crypto.hash(:sha, "users/42/avatar")
+      iex> key = Kadex.ID.from_key("users/42/avatar")
       iex> {:ok, _count} = Kadex.put(first, key, "avatar URL")
       iex> Kadex.get(second, key)
       {:ok, "avatar URL"}
@@ -157,6 +157,9 @@ defmodule Kadex do
   Stores `value` under `key` on the nodes closest to it, and returns how
   many took it.
 
+  Pass a 20-byte identifier as `key`. Use `Kadex.ID.from_key/1` to derive
+  one from a binary such as a file name.
+
   Runs a lookup for `key` and sends a `STORE` to the `k` closest nodes it
   found. The local node counts as one of them, and stores the value itself,
   when fewer than `k` of the lookup's result are closer to the key than it
@@ -209,11 +212,11 @@ defmodule Kadex do
 
     * `:timeout` - the lookup's deadline, in milliseconds. It must exceed
       the request timeout. Defaults to 10,000.
-    * `:verify` - `nil` by default, or a one-argument function that checks a
-      value, for content-addressed keys. A value it rejects, the local one
-      included, counts as a failed query and the lookup goes on, and one
-      that raises counts as a rejection. Tombstones are not checked and
-      still end the lookup. It runs in the node process, so it must be fast.
+    * `:verify` - `nil` by default, or a one-argument function that checks
+      each candidate value, including a local one. If it returns `false`
+      or `nil` or raises, the lookup continues. Tombstones bypass the check
+      and end the lookup. The function runs in the node process, so it
+      must be fast.
   """
   @spec get(GenServer.server(), ID.t(), keyword()) :: {:ok, binary()} | {:error, :not_found}
   defdelegate get(node, key, opts \\ []), to: Kadex.Node

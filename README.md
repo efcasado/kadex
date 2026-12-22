@@ -37,7 +37,7 @@ contacts = Kadex.find_node(MyApp.DHT, target_id)
 
 # Values live on the nodes closest to their key, and expire unless the
 # publisher puts them again:
-key = :crypto.hash(:sha, "users/42/avatar")
+key = Kadex.ID.from_key("users/42/avatar")
 {:ok, _count} = Kadex.put(MyApp.DHT, key, avatar_url, ttl: :timer.hours(1))
 {:ok, ^avatar_url} = Kadex.get(MyApp.DHT, key)
 {:ok, _count} = Kadex.delete(MyApp.DHT, key)

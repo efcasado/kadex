@@ -112,8 +112,8 @@ changes and completed lookups on the selected node refresh the inspector
 from a `Kadex.routing_table/1` snapshot. Changes in last-seen order alone
 appear on the next snapshot.
 
-The playground takes the first 160 bits of the SHA-256 digest of a key's
-UTF-8 text. It passes that identifier to `Kadex.put/4`, `Kadex.get/3` or
+The playground calls `Kadex.ID.from_key/1` on the key's UTF-8 text.
+It passes that identifier to `Kadex.put/4`, `Kadex.get/3` or
 `Kadex.delete/3`. Its `Kadex.Store` backend delegates to `Kadex.Store.Map`
 and reports entry changes through a site-local telemetry event. The ring
 therefore includes local writes, evictions and tombstones. The event never

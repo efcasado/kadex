@@ -202,7 +202,7 @@ defmodule KadexSite.NetworkTest do
     assert %{ok: true} = reset(1)
     assert %{source: 1, count: 1} = call(["put", "city", "Madrid"])
     assert_receive {:kadex_trace, %{type: "operation", id: id, name: "city", key: 1}}
-    assert byte_size(id) == 40
+    assert id == "11a62c23412b77477a71481aa2dc7323bcc61d07"
     assert_receive {:kadex_trace, %{type: "entry", id: ^id, kind: "value", key: 1}}
     assert %{conflict: "exists", count: 0} = call(["put", "city", "London"])
     assert %{value: "Madrid"} = call(["get", "city"])

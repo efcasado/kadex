@@ -50,7 +50,7 @@ defmodule Kadex.Transport.UDPIntegrationTest do
 
   test "real nodes put, get and delete values over loopback", %{first: first, second: second} do
     assert Kadex.join(second, Kadex.contact(first).endpoint, timeout: 5_000) == :ok
-    key = :crypto.hash(:sha, "udp")
+    key = Kadex.ID.from_key("udp")
 
     assert Kadex.put(second, key, "value", ttl: 60_000, timeout: 5_000) == {:ok, 2}
     assert Kadex.get(first, key, timeout: 5_000) == {:ok, "value"}
