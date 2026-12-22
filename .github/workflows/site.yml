@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "mise.toml"
       - "lib/**"
       - "mix.exs"
       - "mix.lock"
@@ -12,6 +13,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "mise.toml"
       - "lib/**"
       - "mix.exs"
       - "mix.lock"
@@ -60,7 +62,6 @@ jobs:
         with:
           path: |
             ~/.npm
-            ~/.cache/ms-playwright
             site/wasm/deps
             site/wasm/_build
           key: ${{ runner.os }}-site-deps-${{ hashFiles('site/package-lock.json', 'site/wasm/mix.lock', 'mix.exs', 'mix.lock') }}
@@ -69,6 +70,14 @@ jobs:
 
       - name: Run checks and build
         run: mise run check
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-site-playwright-${{ hashFiles('site/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-site-playwright-
 
       - name: Install browsers
         run: npx playwright install --with-deps chromium firefox webkit
