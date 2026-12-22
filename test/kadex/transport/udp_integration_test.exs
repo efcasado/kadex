@@ -48,6 +48,26 @@ defmodule Kadex.Transport.UDPIntegrationTest do
            ]
   end
 
+  test "a UDP holder reports its deadline and refuses an expired transfer", %{first: first} do
+    {:ok, %{socket: socket} = peer, _} = UDP.open([])
+    endpoint = Kadex.contact(first).endpoint
+    deadline = System.system_time(:millisecond) + 60_000
+    key = Kadex.ID.from_key("transfer")
+
+    for {type, time, reply} <- [
+          {:repair_value, deadline, {:accepted, <<1::64>>, @first_id, deadline}},
+          {:handoff_value, deadline + 60_000, {:accepted, <<1::64>>, @first_id, deadline}},
+          {:store, 1, {:refused, <<1::64>>, @first_id}}
+        ] do
+      message = {type, <<1::64>>, @second_id, key, time, "value"}
+      assert :ok = UDP.deliver(peer, endpoint, message)
+      assert_receive {:udp, ^socket, _, _, _} = packet, 1_000
+      assert {:ok, ^endpoint, ^reply, _} = UDP.handle_message(packet, peer)
+    end
+
+    assert Kadex.get(first, key) == {:ok, "value"}
+  end
+
   @tag options: [replication_factor: 1]
   test "a single remote replica serves reads and deletes over loopback", %{
     first: first,

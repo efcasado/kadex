@@ -100,8 +100,9 @@ Kadex.contact(node).endpoint
 # => {{192, 168, 1, 10}, 4040}
 ```
 
-See `Kadex.Transport.UDP` for the wire format. Malformed datagrams are
-ignored.
+Kadex uses [UDP protocol v2](guides/how-kadex-works.md#upgrading-to-protocol-v2).
+Upgrade all peers together and keep their clocks synchronized. See
+`Kadex.Transport.UDP` for the wire format.
 
 ## Guides
 

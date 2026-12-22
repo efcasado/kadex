@@ -1,7 +1,7 @@
 defmodule Kadex.Transport.UDP.Codec do
   @moduledoc false
 
-  @version 1
+  @version 2
   @max_packet_size 65_507
   @max_contacts 65_535
 
@@ -11,16 +11,20 @@ defmodule Kadex.Transport.UDP.Codec do
   @find_node 4
   @value 5
   @nodes 6
-  @store 7
-  @delete 8
-
-  @bare_tags %{ping: @ping, pong: @pong, accepted: 9, exists: 10, deleted: 11, refused: 12}
+  @value_tags %{store: 7, repair_value: 13, handoff_value: 15}
+  @delete_tags %{delete: 8, repair_tombstone: 14, handoff_tombstone: 16}
+  @accepted 9
+  @bare_tags %{ping: @ping, pong: @pong, exists: 10, deleted: 11, refused: 12}
   @bare_types Map.new(@bare_tags, fn {type, tag} -> {tag, type} end)
-  @tags [@find_value, @find_node, @value, @nodes, @store, @delete | Map.values(@bare_tags)]
+  @value_types Map.new(@value_tags, fn {type, tag} -> {tag, type} end)
+  @delete_types Map.new(@delete_tags, fn {type, tag} -> {tag, type} end)
+  @tags [@find_value, @find_node, @value, @nodes, @accepted] ++
+          Map.keys(@bare_types) ++
+          Map.keys(@value_types) ++ Map.keys(@delete_types)
 
   defguardp is_id(id) when is_binary(id) and byte_size(id) == 20
   defguardp is_request_id(request_id) when is_binary(request_id) and byte_size(request_id) == 8
-  defguardp is_ttl(ttl) when is_integer(ttl) and ttl > 0 and ttl <= 0xFFFFFFFFFFFFFFFF
+  defguardp is_deadline(time) when is_integer(time) and time > 0 and time <= 0xFFFFFFFFFFFFFFFF
 
   @spec valid_endpoint?(term()) :: boolean()
   def valid_endpoint?({address, port}),
@@ -81,8 +85,9 @@ defmodule Kadex.Transport.UDP.Codec do
        when is_binary(value) and byte_size(value) > @max_packet_size,
        do: {:error, :message_too_large}
 
-  defp encode_message({:store, _request_id, _from, _key, _ttl, value})
-       when is_binary(value) and byte_size(value) > @max_packet_size,
+  defp encode_message({type, _request_id, _from, _key, _time, value})
+       when is_map_key(@value_tags, type) and is_binary(value) and
+              byte_size(value) > @max_packet_size,
        do: {:error, :message_too_large}
 
   defp encode_message({:value, request_id, from, value})
@@ -101,17 +106,22 @@ defmodule Kadex.Transport.UDP.Codec do
     end
   end
 
-  defp encode_message({:store, request_id, from, key, ttl, value})
-       when is_request_id(request_id) and is_id(from) and is_id(key) and is_ttl(ttl) and
-              is_binary(value),
-       do:
-         {:ok,
-          <<header(@store, request_id, from)::binary, key::binary, ttl::64, byte_size(value)::32,
-            value::binary>>}
+  defp encode_message({type, request_id, from, key, time, value})
+       when is_map_key(@value_tags, type) and is_request_id(request_id) and
+              is_id(from) and is_id(key) and is_deadline(time) and is_binary(value) do
+    header = header(@value_tags[type], request_id, from)
+    {:ok, <<header::binary, key::binary, time::64, byte_size(value)::32, value::binary>>}
+  end
 
-  defp encode_message({:delete, request_id, from, key, ttl})
-       when is_request_id(request_id) and is_id(from) and is_id(key) and is_ttl(ttl),
-       do: {:ok, <<header(@delete, request_id, from)::binary, key::binary, ttl::64>>}
+  defp encode_message({type, request_id, from, key, time})
+       when is_map_key(@delete_tags, type) and is_request_id(request_id) and
+              is_id(from) and is_id(key) and is_deadline(time) do
+    {:ok, <<header(@delete_tags[type], request_id, from)::binary, key::binary, time::64>>}
+  end
+
+  defp encode_message({:accepted, request_id, from, time})
+       when is_request_id(request_id) and is_id(from) and is_deadline(time),
+       do: {:ok, <<header(@accepted, request_id, from)::binary, time::64>>}
 
   defp encode_message(_message), do: {:error, :invalid_message}
 
@@ -152,16 +162,20 @@ defmodule Kadex.Transport.UDP.Codec do
     do: decode_contacts(count, contacts, [], &{:nodes, request_id, from, &1})
 
   defp decode_body(
-         @store,
+         tag,
          request_id,
          from,
-         <<key::binary-size(20), ttl::64, size::32, value::binary-size(size)>>
+         <<key::binary-size(20), deadline::64, size::32, value::binary-size(size)>>
        )
-       when ttl > 0,
-       do: {:ok, {:store, request_id, from, :binary.copy(key), ttl, value}}
+       when is_map_key(@value_types, tag) and deadline > 0,
+       do: {:ok, {@value_types[tag], request_id, from, :binary.copy(key), deadline, value}}
 
-  defp decode_body(@delete, request_id, from, <<key::binary-size(20), ttl::64>>) when ttl > 0,
-    do: {:ok, {:delete, request_id, from, :binary.copy(key), ttl}}
+  defp decode_body(tag, request_id, from, <<key::binary-size(20), deadline::64>>)
+       when is_map_key(@delete_types, tag) and deadline > 0,
+       do: {:ok, {@delete_types[tag], request_id, from, :binary.copy(key), deadline}}
+
+  defp decode_body(@accepted, request_id, from, <<deadline::64>>) when deadline > 0,
+    do: {:ok, {:accepted, request_id, from, deadline}}
 
   defp decode_body(_tag, _request_id, _from, _body), do: {:error, :malformed}
 

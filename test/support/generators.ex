@@ -19,11 +19,11 @@ defmodule Kadex.Generators do
 
   def udp_message do
     header = tuple({request_id(), id()})
-    ttl = integer(1..0xFFFFFFFFFFFFFFFF)
+    deadline = integer(1..0xFFFFFFFFFFFFFFFF)
 
     one_of([
       bind(header, fn {request_id, from} ->
-        map(member_of([:ping, :pong, :accepted, :exists, :deleted, :refused]), fn type ->
+        map(member_of([:ping, :pong, :exists, :deleted, :refused]), fn type ->
           {type, request_id, from}
         end)
       end),
@@ -36,12 +36,26 @@ defmodule Kadex.Generators do
       map(tuple({header, udp_contacts()}), fn {{request_id, from}, contacts} ->
         {:nodes, request_id, from, contacts}
       end),
-      map(tuple({header, id(), ttl, binary()}), fn {{request_id, from}, key, ttl, value} ->
-        {:store, request_id, from, key, ttl, value}
+      map(tuple({header, deadline}), fn {{request_id, from}, time} ->
+        {:accepted, request_id, from, time}
       end),
-      map(tuple({header, id(), ttl}), fn {{request_id, from}, key, ttl} ->
-        {:delete, request_id, from, key, ttl}
-      end)
+      map(
+        tuple(
+          {member_of([:store, :repair_value, :handoff_value]), header, id(), deadline, binary()}
+        ),
+        fn
+          {type, {request_id, from}, key, time, value} ->
+            {type, request_id, from, key, time, value}
+        end
+      ),
+      map(
+        tuple(
+          {member_of([:delete, :repair_tombstone, :handoff_tombstone]), header, id(), deadline}
+        ),
+        fn
+          {type, {request_id, from}, key, time} -> {type, request_id, from, key, time}
+        end
+      )
     ])
   end
 
@@ -51,9 +65,9 @@ defmodule Kadex.Generators do
       {2, map(binary(), &<<1, &1::binary>>)},
       {1, map(binary(), &<<2, &1::binary>>)},
       {3,
-       map(tuple({integer(0..13), request_id(), id(), binary()}), fn
+       map(tuple({integer(0..17), request_id(), id(), binary()}), fn
          {type, request_id, from, rest} ->
-           <<1, type, request_id::binary, from::binary, rest::binary>>
+           <<2, type, request_id::binary, from::binary, rest::binary>>
        end)},
       {6,
        bind(udp_message(), fn message ->

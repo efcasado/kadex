@@ -173,8 +173,9 @@ would hash it again.
 A node keeps a small store of values under keys, a `Kadex.Store`, split the
 way transports are: the store holds the rules, pure and taking an explicit
 `now`, and a backend holds the entries. An entry is a value or a tombstone
-with an expiry on the node's own monotonic clock, and an entry whose expiry
-has passed counts as missing everywhere.
+with two timestamps. The UTC deadline in Unix milliseconds travels between
+nodes. The monotonic expiry determines when this node stops serving the
+entry, even if the next sweep has yet to remove it.
 
 By default, `Kadex.put/4` targets `k` copies. Set `:replication_factor` on
 `Kadex.start_link/1` to any integer from 1 to `k` to choose fewer copies
@@ -198,8 +199,8 @@ sequenceDiagram
     A->>B: FIND_NODE key, request ID r (the lookup)
     B->>A: NODES contacts closest to key, request ID r
     Note over A: Choose the closest replicas<br>from the lookup results and A
-    A->>B: STORE key, ttl, value, request ID s
-    B->>A: ACCEPTED, or EXISTS, DELETED, REFUSED, request ID s
+    A->>B: STORE key, deadline, value, request ID s
+    B->>A: ACCEPTED with effective deadline, or EXISTS, DELETED, REFUSED, request ID s
 ```
 
 A holder that already holds another value answers `EXISTS`, one that holds
@@ -228,20 +229,49 @@ key = Kadex.ID.from_key(value)
 Kadex.get(other_node, key, verify: &(Kadex.ID.from_key(&1) == key))
 ```
 
-`Kadex.delete/3` works like a put, sending `DELETE` instead. Each node that
-accepts writes a tombstone, whether or not it held the key, lasting the
-delete's `:ttl` whatever the value's expiry, so a `STORE` and a `DELETE` end
-the same whichever arrives first. A publisher that passes its value's `:ttl`
-frees the key when the value would have expired. Delete is best effort.
-A former holder outside the current replica set keeps its copy until it
-expires, and a get that reaches it first finds the value.
+### Deadlines and deletion
 
-Values expire unless the application puts them again. Holders never
-republish, and nodes don't hand values to newcomers (§2.5 is left to the
-application), so a publisher keeps a value alive by putting it again before
-its `:ttl` passes, at half the `:ttl` to be safe. Each holder caps the
-`:ttl` at its own `:expire_after`, 24 hours by default as in the paper, so
-the `:ttl` is the longest a value lives, not a promise.
+The writer adds `:ttl` to its clock **before lookup**. Every target receives
+the same deadline. For example, if a 60-second write takes 4 seconds to
+arrive, the receiving node has at most 56 seconds left. The writer skips
+expired writes and a receiver refuses a write that arrives too late.
+
+Each node caps the remaining lifetime at its own `:expire_after` (24 hours
+by default) and acknowledges its effective deadline. This also applies
+when the writer is a holder. An application can extend a live copy by
+putting the same value again with a later deadline. A repair or handoff
+can fill a missing copy but leaves an identical live copy unchanged.
+Kadex does not yet schedule those transfers automatically.
+
+`Kadex.delete/3` uses the same placement rules and gives its tombstone an
+independent deadline. A live tombstone blocks even a value with a later
+deadline. If the marker expires at 12:05 and a delayed copy valid until
+12:10 arrives at 12:06, the value can reappear. This can happen without
+a partition. A former holder outside the replica set can also serve a
+copy until it expires. Choose a tombstone lifetime long enough to cover
+outstanding copies.
+
+Keep clocks synchronized. A slow receiver can keep a new copy too long,
+and a fast receiver can discard it early. After admission the local
+monotonic clock controls expiry. A wall-clock step cannot by itself
+renew an admitted entry. The next transfer still uses the stored UTC
+deadline, so clock skew can affect admission on other nodes.
+
+### Upgrading to protocol v2
+
+Upgrade peers together. UDP v2 rejects v1 packets. Custom transports
+must carry absolute deadlines on writes and successful acknowledgments
+as specified in `Kadex.Message`. The top-level `Kadex.put/4` and
+`Kadex.delete/3` options still take a relative `:ttl` in milliseconds.
+
+Custom store backends must preserve the whole `Kadex.Store.Expiry` struct
+in `{:value, value, expiry}` and `{:tombstone, expiry}`. Direct callers of
+`Kadex.Store.put/5` and `Kadex.Store.delete/4` can construct it with
+`Kadex.Store.Expiry.start/3`. Rebuild old cache entries from the application.
+Monotonic timestamps belong to one VM and cannot be reused after a restart.
+
+The playground uses the same entry format. Rebuild the Wasm bundle with
+the library and reload the page to start a fresh network.
 
 ## Joining and staying current
 

@@ -85,9 +85,8 @@ defmodule Kadex do
       sends or accepts in a reply. Defaults to 1,000.
     * `:max_values` - the most entries the node holds, tombstones included.
       Defaults to 10,000.
-    * `:expire_after` - the longest, in milliseconds, a value or tombstone
-      lives at this node. A write's `ttl` is capped by it, so it is the
-      longest a value lives, not a promise. Defaults to 86,400,000, 24 hours.
+    * `:expire_after` - default write lifetime and local cap for incoming
+      values and tombstones, in milliseconds. Defaults to 86,400,000 (24 hours).
     * `:expire_interval` - how often, in milliseconds, the node drops expired
       entries. Defaults to 60,000, one minute.
     * `:accept_deletes` - whether the node takes `DELETE` writes from peers.
@@ -189,9 +188,10 @@ defmodule Kadex do
 
   ## Options
 
-    * `:ttl` - how long, in milliseconds, the value lives, capped by each
-      holder's `:expire_after`, so it is the longest a value lives, not a
-      promise. Defaults to `:expire_after`.
+    * `:ttl` - lifetime in milliseconds, starting before lookup. The writer
+      sends one UTC deadline to all targets. Each holder caps the remaining
+      lifetime at its own `:expire_after`. Keep peer clocks synchronized.
+      Defaults to the writer's `:expire_after`.
     * `:timeout` - covers both phases, in milliseconds: the lookup gets all
       of it but one `:request_timeout`, and the stores get that last
       `:request_timeout`. It must exceed twice the request timeout. Defaults
@@ -231,12 +231,12 @@ defmodule Kadex do
 
   Uses the same replica selection as `put/4`, sending a `DELETE` instead of
   a `STORE`. Each accepting node writes a tombstone, whether or not it held
-  the key. It lasts `:ttl` from now regardless of the value's expiry, so a
-  `STORE` and a `DELETE` end the same whichever arrives first. A publisher
-  that passes its value's `:ttl` frees the key when the value would have
-  expired. Returns `{:ok, count}` with the number of acknowledged writes,
-  including local acceptance, or `{:error, :not_deleted}` when none were
-  acknowledged.
+  the key. The tombstone has its own deadline starting before lookup.
+  A live tombstone blocks all puts. After it expires a delayed write with a
+  later deadline can restore the value.
+
+  Returns `{:ok, count}` with the number of acknowledged writes, including
+  local acceptance, or `{:error, :not_deleted}` when none were acknowledged.
 
   Delete is best effort. A former holder outside the selected replicas
   keeps its copy until it expires, and a `get` that reaches it first finds

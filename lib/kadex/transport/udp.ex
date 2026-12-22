@@ -19,9 +19,10 @@ defmodule Kadex.Transport.UDP do
 
   ## Wire format
 
-  Version 1 datagrams contain a version byte, a type byte, an 8-byte request
+  Version 2 datagrams contain a version byte, a type byte, an 8-byte request
   identifier and the sender's 20-byte identifier, followed by the payload.
-  Integers are unsigned big-endian, and `ttl` is 64 bits of milliseconds.
+  Integers are unsigned big-endian. Each `deadline` is a positive 64-bit
+  Unix timestamp in milliseconds. Version 1 datagrams are ignored.
 
   | Tag | Message | Payload |
   | --- | --- | --- |
@@ -31,12 +32,16 @@ defmodule Kadex.Transport.UDP do
   | 4 | `find_node` | 20-byte target identifier |
   | 5 | `value` | 32-bit value size, then the value |
   | 6 | `nodes` | 16-bit contact count, then contacts |
-  | 7 | `store` | 20-byte key, `ttl`, 32-bit value size, then the value |
-  | 8 | `delete` | 20-byte key, `ttl` |
-  | 9 | `accepted` | none |
+  | 7 | `store` | 20-byte key, `deadline`, 32-bit value size, then the value |
+  | 8 | `delete` | 20-byte key, `deadline` |
+  | 9 | `accepted` | effective `deadline` |
   | 10 | `exists` | none |
   | 11 | `deleted` | none |
   | 12 | `refused` | none |
+  | 13 | `repair_value` | as for `store` |
+  | 14 | `repair_tombstone` | as for `delete` |
+  | 15 | `handoff_value` | as for `store` |
+  | 16 | `handoff_tombstone` | as for `delete` |
 
   Each contact in `nodes` contains its 20-byte identifier, a family byte (`4`
   or `6`), the 4- or 16-byte address, and a 16-bit port.

@@ -10,8 +10,8 @@ defmodule Kadex.Message do
   | `{:ping, request_id, sender_id}`                   | `{:pong, request_id, sender_id}`                                      |
   | `{:find_node, request_id, sender_id, target}`      | `{:nodes, request_id, sender_id, [{id, endpoint}]}`                   |
   | `{:find_value, request_id, sender_id, key}`        | `{:value, request_id, sender_id, value}`, `{:deleted, request_id, sender_id}` or `{:nodes, ...}` |
-  | `{:store, request_id, sender_id, key, ttl, value}` | `{:accepted, request_id, sender_id}`, `{:exists, ...}`, `{:deleted, ...}` or `{:refused, ...}` |
-  | `{:delete, request_id, sender_id, key, ttl}`       | `{:accepted, request_id, sender_id}` or `{:refused, ...}`               |
+  | `{:store, request_id, sender_id, key, deadline, value}` | `{:accepted, request_id, sender_id, deadline}`, `{:exists, ...}`, `{:deleted, ...}` or `{:refused, ...}` |
+  | `{:delete, request_id, sender_id, key, deadline}`       | `{:accepted, request_id, sender_id, deadline}` or `{:refused, ...}`               |
 
   Request IDs are 8 random bytes. A node takes a reply only when its request
   ID is pending, so a peer must guess 64 bits to forge one.
@@ -20,10 +20,15 @@ defmodule Kadex.Message do
   structs, so a peer never chooses which transport module a node calls. A
   `:nodes` reply lists at most `k` pairs.
 
-  A write's `ttl` is the milliseconds the entry may live, capped by each
-  holder's `:expire_after`. Every well-formed write gets a reply, including
-  a refusal; a malformed one, a key that is not an identifier, a value that
-  is not a binary or a `ttl` that is not a positive integer, gets none.
+  The writer computes a positive 64-bit Unix deadline in milliseconds
+  before lookup. A holder refuses an elapsed deadline and caps a new
+  copy at its own `:expire_after`. Its acceptance reports the actual
+  deadline held. Malformed requests get no reply.
+
+  `:repair_value` and `:handoff_value` use the same fields as `:store`.
+  `:repair_tombstone` and `:handoff_tombstone` use the fields of `:delete`.
+  These transfers cannot renew an identical live entry.
+
   `:accepted` means the node took the write, `:exists` and `:deleted` that
   the key holds another value or a tombstone, and `:refused` that the node
   won't take it.
@@ -47,9 +52,14 @@ defmodule Kadex.Message do
   @type nodes :: {:nodes, request_id(), ID.t(), [{ID.t(), Transport.endpoint()}]}
   @type find_value :: {:find_value, request_id(), ID.t(), ID.t()}
   @type value :: {:value, request_id(), ID.t(), binary()}
-  @type store :: {:store, request_id(), ID.t(), ID.t(), ttl :: pos_integer(), binary()}
-  @type delete :: {:delete, request_id(), ID.t(), ID.t(), ttl :: pos_integer()}
-  @type accepted :: {:accepted, request_id(), ID.t()}
+  @type deadline :: 1..0xFFFFFFFFFFFFFFFF
+  @type store ::
+          {:store | :repair_value | :handoff_value, request_id(), ID.t(), ID.t(), deadline(),
+           binary()}
+  @type delete ::
+          {:delete | :repair_tombstone | :handoff_tombstone, request_id(), ID.t(), ID.t(),
+           deadline()}
+  @type accepted :: {:accepted, request_id(), ID.t(), deadline()}
   @type exists :: {:exists, request_id(), ID.t()}
   @type deleted :: {:deleted, request_id(), ID.t()}
   @type refused :: {:refused, request_id(), ID.t()}

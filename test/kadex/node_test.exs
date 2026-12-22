@@ -126,27 +126,27 @@ defmodule Kadex.NodeTest do
       node: node,
       node_id: node_id
     } do
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "value"})
 
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
       assert Store.get(store(node), id(10), now()) == {:ok, "value"}
       assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
     end
 
     test "answers exists when the key holds another value", %{node: node, node_id: node_id} do
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "first"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "first"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "second"})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "second"})
       assert_node_sent(node, {:exists, @request_id, ^node_id})
       assert Store.get(store(node), id(10), now()) == {:ok, "first"}
     end
 
     test "answers deleted under a tombstone", %{node: node, node_id: node_id} do
-      send_as(self(), node, {:delete, @request_id, id(1), id(10), 60_000})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:delete, @request_id, id(1), id(10), deadline(60_000)})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "value"})
       assert_node_sent(node, {:deleted, @request_id, ^node_id})
       assert Store.get(store(node), id(10), now()) == :deleted
     end
@@ -154,7 +154,12 @@ defmodule Kadex.NodeTest do
     test "refuses a value over max_value_size", %{node_id: node_id} do
       node = start_node(max_value_size: 10)
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "too long value"})
+      send_as(
+        self(),
+        node,
+        {:store, @request_id, id(1), id(10), deadline(60_000), "too long value"}
+      )
+
       assert_node_sent(node, {:refused, @request_id, ^node_id})
       assert store(node).size == 0
     end
@@ -162,10 +167,15 @@ defmodule Kadex.NodeTest do
     test "refuses an oversized value even for a held key", %{node_id: node_id} do
       node = start_node(max_value_size: 10)
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "short"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "short"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "too long value"})
+      send_as(
+        self(),
+        node,
+        {:store, @request_id, id(1), id(10), deadline(60_000), "too long value"}
+      )
+
       assert_node_sent(node, {:refused, @request_id, ^node_id})
       assert Store.get(store(node), id(10), now()) == {:ok, "short"}
     end
@@ -173,7 +183,12 @@ defmodule Kadex.NodeTest do
     test "upserts the writer even when the write is refused", %{node_id: node_id} do
       node = start_node(max_value_size: 10)
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "too long value"})
+      send_as(
+        self(),
+        node,
+        {:store, @request_id, id(1), id(10), deadline(60_000), "too long value"}
+      )
+
       assert_node_sent(node, {:refused, @request_id, ^node_id})
       assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
     end
@@ -183,10 +198,10 @@ defmodule Kadex.NodeTest do
     } do
       node = start_node(max_values: 1)
 
-      send_as(self(), node, {:store, @request_id, id(1), id(1), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(1), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
-      send_as(self(), node, {:store, @request_id, id(1), id(2), 60_000, "value"})
+      send_as(self(), node, {:store, @request_id, id(1), id(2), deadline(60_000), "value"})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
       assert Store.get(store(node), id(1), now()) == {:ok, "value"}
       assert Store.get(store(node), id(2), now()) == :error
@@ -195,20 +210,20 @@ defmodule Kadex.NodeTest do
     test "evicts the farthest value for a nearer key when full", %{node_id: node_id} do
       node = start_node(max_values: 1)
 
-      send_as(self(), node, {:store, @request_id, id(1), id(5), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(5), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
-      send_as(self(), node, {:store, @request_id, id(1), id(3), 60_000, "nearer"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(3), deadline(60_000), "nearer"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
       assert Store.get(store(node), id(5), now()) == :error
       assert Store.get(store(node), id(3), now()) == {:ok, "nearer"}
       assert store(node).size == 1
     end
 
     test "writes a tombstone and answers accepted", %{node: node, node_id: node_id} do
-      send_as(self(), node, {:delete, @request_id, id(1), id(10), 60_000})
+      send_as(self(), node, {:delete, @request_id, id(1), id(10), deadline(60_000)})
 
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
       assert Store.get(store(node), id(10), now()) == :deleted
       assert {:tombstone, _expires_at} = entry(node, id(10))
     end
@@ -216,7 +231,7 @@ defmodule Kadex.NodeTest do
     test "refuses deletes when accept_deletes is off", %{node_id: node_id} do
       node = start_node(accept_deletes: false)
 
-      send_as(self(), node, {:delete, @request_id, id(1), id(10), 60_000})
+      send_as(self(), node, {:delete, @request_id, id(1), id(10), deadline(60_000)})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
       assert store(node).size == 0
     end
@@ -226,14 +241,14 @@ defmodule Kadex.NodeTest do
     } do
       node = start_node(max_values: 1)
 
-      send_as(self(), node, {:store, @request_id, id(1), id(1), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(1), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
-      send_as(self(), node, {:delete, @request_id, id(1), id(2), 60_000})
+      send_as(self(), node, {:delete, @request_id, id(1), id(2), deadline(60_000)})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
 
-      send_as(self(), node, {:delete, @request_id, id(1), id(1), 60_000})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:delete, @request_id, id(1), id(1), deadline(60_000)})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
       assert Store.get(store(node), id(1), now()) == :deleted
       assert store(node).size == 1
     end
@@ -241,11 +256,11 @@ defmodule Kadex.NodeTest do
     test "evicts a value for a nearer delete when full", %{node_id: node_id} do
       node = start_node(max_values: 1)
 
-      send_as(self(), node, {:store, @request_id, id(1), id(5), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(5), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
-      send_as(self(), node, {:delete, @request_id, id(1), id(3), 60_000})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:delete, @request_id, id(1), id(3), deadline(60_000)})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
       assert Store.get(store(node), id(5), now()) == :error
       assert Store.get(store(node), id(3), now()) == :deleted
     end
@@ -257,26 +272,26 @@ defmodule Kadex.NodeTest do
       meet(node, self(), id(1))
       meet(node, self(), id(2))
 
-      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
+      send_as(self(), node, {:store, @request_id, id(9), id(3), deadline(60_000), "value"})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
 
-      send_as(self(), node, {:delete, @request_id, id(9), id(3), 60_000})
+      send_as(self(), node, {:delete, @request_id, id(9), id(3), deadline(60_000)})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
       assert store(node).size == 0
     end
 
     test "uses the receiver's replication factor for unheld keys only", %{node_id: node_id} do
       node = start_node(k: 4, replication_factor: 1)
-      send_as(self(), node, {:store, @request_id, id(1), id(3), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(3), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
-      send_as(self(), node, {:store, @request_id, id(9), id(7), 60_000, "value"})
+      send_as(self(), node, {:store, @request_id, id(9), id(7), deadline(60_000), "value"})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
-      send_as(self(), node, {:delete, @request_id, id(9), id(7), 60_000})
+      send_as(self(), node, {:delete, @request_id, id(9), id(7), deadline(60_000)})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
 
-      send_as(self(), node, {:delete, @request_id, id(9), id(3), 60_000})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:delete, @request_id, id(9), id(3), deadline(60_000)})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
     end
 
     test "takes a write when fewer than k fresh contacts are closer", %{
@@ -285,8 +300,8 @@ defmodule Kadex.NodeTest do
     } do
       meet(node, self(), id(1))
 
-      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(9), id(3), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
       assert Store.get(store(node), id(3), now()) == {:ok, "value"}
     end
 
@@ -296,28 +311,28 @@ defmodule Kadex.NodeTest do
       make_stale(node, id(1))
       meet(node, self(), id(2))
 
-      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(9), id(3), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
     end
 
     test "skips the responsibility check for held keys", %{node: node, node_id: node_id} do
-      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(9), id(3), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
       meet(node, self(), id(1))
       meet(node, self(), id(2))
 
-      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(9), id(3), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
-      send_as(self(), node, {:store, @request_id, id(9), id(3), 60_000, "other"})
+      send_as(self(), node, {:store, @request_id, id(9), id(3), deadline(60_000), "other"})
       assert_node_sent(node, {:exists, @request_id, ^node_id})
 
-      send_as(self(), node, {:delete, @request_id, id(9), id(3), 60_000})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:delete, @request_id, id(9), id(3), deadline(60_000)})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
       assert Store.get(store(node), id(3), now()) == :deleted
 
-      send_as(self(), node, {:store, @request_id, id(9), id(7), 60_000, "value"})
+      send_as(self(), node, {:store, @request_id, id(9), id(7), deadline(60_000), "value"})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
     end
 
@@ -327,8 +342,8 @@ defmodule Kadex.NodeTest do
       node = start_node(request_timeout: 100, stale_after: 1)
       make_stale(node, id(1))
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
       assert_node_sent(node, {:ping, _request_id, ^node_id})
       assert RoutingTable.stale?(table(node), contact(id(1), self()))
     end
@@ -365,16 +380,16 @@ defmodule Kadex.NodeTest do
 
   describe "answering FIND_VALUE" do
     test "answers value when it holds the key", %{node: node, node_id: node_id} do
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
       send_as(self(), node, {:find_value, @request_id, id(2), id(10)})
       assert_node_sent(node, {:value, @request_id, ^node_id, "value"})
     end
 
     test "answers deleted under a tombstone", %{node: node, node_id: node_id} do
-      send_as(self(), node, {:delete, @request_id, id(1), id(10), 60_000})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:delete, @request_id, id(1), id(10), deadline(60_000)})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
       send_as(self(), node, {:find_value, @request_id, id(2), id(10)})
       assert_node_sent(node, {:deleted, @request_id, ^node_id})
@@ -395,8 +410,8 @@ defmodule Kadex.NodeTest do
     test "answers nodes for an expired entry", %{node_id: node_id} do
       node = start_node()
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 30, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(30), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
       eventually(fn -> Store.get(store(node), id(10), now()) == :error end)
 
@@ -422,15 +437,71 @@ defmodule Kadex.NodeTest do
     end
   end
 
+  describe "deadline writes" do
+    test "returns the actual capped deadline, even for an unchanged transfer", %{node_id: node_id} do
+      node = start_node(expire_after: 60_000)
+      before = System.system_time(:millisecond)
+      send_as(self(), node, {:store, @request_id, id(1), id(10), before + 120_000, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, deadline})
+      assert deadline in (before + 60_000)..(System.system_time(:millisecond) + 60_000)
+      assert {:value, "value", %{unix_ms: ^deadline} = expiry} = entry(node, id(10))
+
+      for type <- [:repair_value, :handoff_value], time <- [before + 5_000, before + 120_000] do
+        send_as(self(), node, {type, @request_id, id(1), id(10), time, "value"})
+        assert_node_sent(node, {:accepted, @request_id, ^node_id, ^deadline})
+        assert {:value, "value", ^expiry} = entry(node, id(10))
+      end
+    end
+
+    test "rejects expired transfers before changing data and keeps conflicts", %{
+      node: node,
+      node_id: node_id
+    } do
+      deadline = System.system_time(:millisecond) + 60_000
+      send_as(self(), node, {:repair_value, @request_id, id(1), id(10), 1, "old"})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      assert store(node).size == 0
+      send_as(self(), node, {:handoff_value, @request_id, id(1), id(10), deadline, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, ^deadline})
+      send_as(self(), node, {:delete, @request_id, id(1), id(10), 1})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      send_as(self(), node, {:repair_value, @request_id, id(1), id(10), deadline + 1, "other"})
+      assert_node_sent(node, {:exists, @request_id, ^node_id})
+      send_as(self(), node, {:repair_tombstone, @request_id, id(1), id(10), deadline})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, ^deadline})
+      send_as(self(), node, {:handoff_tombstone, @request_id, id(1), id(10), deadline + 1})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, ^deadline})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline + 1, "value"})
+      assert_node_sent(node, {:deleted, @request_id, ^node_id})
+    end
+
+    test "enforces admission settings on maintenance and application writes", %{node_id: node_id} do
+      node = start_node(accept_deletes: false, max_value_size: 1, replication_factor: 1)
+      deadline = System.system_time(:millisecond) + 60_000
+
+      for type <- [:delete, :repair_tombstone, :handoff_tombstone] do
+        send_as(self(), node, {type, @request_id, id(9), id(3), deadline})
+        assert_node_sent(node, {:refused, @request_id, ^node_id})
+      end
+
+      send_as(self(), node, {:handoff_value, @request_id, id(9), id(3), deadline, "large"})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      meet(node, self(), id(1))
+      send_as(self(), node, {:repair_value, @request_id, id(9), id(3), deadline, "a"})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      assert store(node).size == 0
+    end
+  end
+
   describe "expiring entries" do
     test "caps a write's ttl at expire_after", %{node_id: node_id} do
       node = start_node(expire_after: 100)
       before = now()
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
-      assert {:value, "value", expires_at} = entry(node, id(10))
+      assert {:value, "value", %{monotonic_ms: expires_at}} = entry(node, id(10))
       assert expires_at >= before + 100
       assert expires_at <= now() + 100
     end
@@ -438,21 +509,20 @@ defmodule Kadex.NodeTest do
     test "keeps a ttl below expire_after", %{node: node} do
       before = now()
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 60_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, _node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "value"})
+      assert_node_sent(node, {:accepted, @request_id, _node_id, _deadline})
 
-      assert {:value, "value", expires_at} = entry(node, id(10))
-      assert expires_at >= before + 60_000
-      assert expires_at <= now() + 60_000
+      assert {:value, "value", %{monotonic_ms: expires_at}} = entry(node, id(10))
+      assert_in_delta expires_at, before + 60_000, 100
     end
 
     test "sweeps expired entries on the expiry timer", %{node_id: node_id} do
       node = start_node(expire_interval: 20)
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 1_000, "short"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
-      send_as(self(), node, {:store, @request_id, id(1), id(11), 60_000, "long"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(1_000), "short"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
+      send_as(self(), node, {:store, @request_id, id(1), id(11), deadline(60_000), "long"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
       assert Store.get(store(node), id(10), now()) == {:ok, "short"}
 
@@ -464,8 +534,8 @@ defmodule Kadex.NodeTest do
     test "sweeps on the live expiry timer and ignores stale ones", %{node_id: node_id} do
       node = start_node(expire_interval: 60_000)
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), 30, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(30), "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
       eventually(fn -> Store.get(store(node), id(10), now()) == :error end)
 
@@ -626,6 +696,37 @@ defmodule Kadex.NodeTest do
   end
 
   describe "putting values" do
+    test "a write that expires during lookup reaches no targets and leaves no pending requests",
+         %{node: node} do
+      meet(node, self(), id(1))
+      key = id(10)
+
+      for {operation, reason} <- [
+            {fn -> Node.put(node, key, "value", ttl: 10, timeout: 60_000) end, :not_stored},
+            {fn -> Node.delete(node, key, ttl: 10, timeout: 60_000) end, :not_deleted}
+          ] do
+        task = Task.async(operation)
+        assert_node_sent(node, {:find_node, request_id, _, ^key})
+        Process.sleep(20)
+        send_as(self(), node, {:nodes, request_id, id(1), []})
+        assert Task.await(task) == {:error, reason}
+        assert store(node).size == 0
+        assert :sys.get_state(node).requests == %{}
+        refute_received {LocalProcess, ^node, {:store, _, _, _, _, _}}
+        refute_received {LocalProcess, ^node, {:delete, _, _, _, _}}
+      end
+    end
+
+    test "rejects a TTL whose deadline would overflow the wire field", %{node: node} do
+      assert_raise ArgumentError, fn ->
+        Node.put(node, id(1), "", ttl: 0xFFFFFFFFFFFFFFFF, timeout: 60_000)
+      end
+
+      assert_raise ArgumentError, fn ->
+        Node.delete(node, id(1), ttl: 0xFFFFFFFFFFFFFFFF, timeout: 60_000)
+      end
+    end
+
     test "looks up the key, then stores to the result and locally", %{
       node: node,
       node_id: node_id
@@ -637,9 +738,10 @@ defmodule Kadex.NodeTest do
       assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
       send_as(self(), node, {:nodes, request_id, id(1), []})
 
-      assert_node_sent(node, {:store, write_id, ^node_id, ^key, 60_000, "value"})
+      assert_node_sent(node, {:store, write_id, ^node_id, ^key, deadline, "value"})
       assert Store.get(store(node), key, now()) == {:ok, "value"}
-      send_as(self(), node, {:accepted, write_id, id(1)})
+      assert {:value, "value", %{unix_ms: ^deadline}} = entry(node, key)
+      send_as(self(), node, {:accepted, write_id, id(1), deadline})
 
       assert Task.await(task) == {:ok, 2}
     end
@@ -660,7 +762,7 @@ defmodule Kadex.NodeTest do
 
       assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
       send_as(self(), node, {:nodes, request_id, id(1), []})
-      assert_node_sent(node, {:store, write_id, ^node_id, ^key, 60_000, "value"})
+      assert_node_sent(node, {:store, write_id, ^node_id, ^key, _deadline, "value"})
       send_as(self(), node, {:exists, write_id, id(1)})
 
       assert Task.await(task) == {:error, {:exists, 1}}
@@ -677,8 +779,8 @@ defmodule Kadex.NodeTest do
       task = Task.async(fn -> Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) end)
       assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
       send_as(self(), node, {:nodes, request_id, id(1), []})
-      assert_node_sent(node, {:store, write_id, ^node_id, ^key, 60_000, "value"})
-      send_as(self(), node, {:accepted, write_id, id(1)})
+      assert_node_sent(node, {:store, write_id, ^node_id, ^key, _deadline, "value"})
+      send_as(self(), node, {:accepted, write_id, id(1), deadline(60_000)})
 
       assert Task.await(task) == {:error, {:deleted, 1}}
     end
@@ -701,7 +803,7 @@ defmodule Kadex.NodeTest do
 
       assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
       send_as(self(), node, {:nodes, request_id, id(1), []})
-      assert_node_sent(node, {:store, _write_id, ^node_id, ^key, 60_000, "value"})
+      assert_node_sent(node, {:store, _write_id, ^node_id, ^key, _deadline, "value"})
 
       assert Task.await(task, 3_000) == {:ok, 1}
     end
@@ -715,7 +817,7 @@ defmodule Kadex.NodeTest do
 
       assert_peer_receives(peer, node, {:find_node, request_id, ^node_id, ^key})
       send_as(peer, node, {:nodes, request_id, id(1), []})
-      assert_peer_receives(peer, node, {:store, _write_id, ^node_id, ^key, 60_000, "value"})
+      assert_peer_receives(peer, node, {:store, _write_id, ^node_id, ^key, _deadline, "value"})
 
       exited_process(caller)
       assert_dropped(node, 100)
@@ -738,11 +840,11 @@ defmodule Kadex.NodeTest do
       # id(11) is at distance 1 from the key and id(1) at 11, against the
       # node's own 10, so one of the two is closer than the node: it stores
       # locally and sends the store to the nearer of the two only.
-      assert_peer_receives(peer_a, node, {:store, write_id, _node_id, ^key, 60_000, "value"})
+      assert_peer_receives(peer_a, node, {:store, write_id, _node_id, ^key, _deadline, "value"})
       refute_receive {^peer_b, {LocalProcess, ^node, {:store, _, _, _, _, _}}}, 150
       assert Store.get(store(node), key, now()) == {:ok, "value"}
 
-      send_as(peer_a, node, {:accepted, write_id, id(11)})
+      send_as(peer_a, node, {:accepted, write_id, id(11), deadline(60_000)})
       assert Task.await(task) == {:ok, 2}
     end
 
@@ -763,12 +865,12 @@ defmodule Kadex.NodeTest do
       # Both are closer to the key than the node, at distances 1 and 8
       # against its 10, so it stores nowhere itself and sends the store to
       # both.
-      assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, 60_000, "value"})
-      assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, 60_000, "value"})
+      assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, deadline, "value"})
+      assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, ^deadline, "value"})
       assert Store.get(store(node), key, now()) == :error
 
-      send_as(peer_a, node, {:accepted, write_id_a, id(11)})
-      send_as(peer_b, node, {:accepted, write_id_b, id(2)})
+      send_as(peer_a, node, {:accepted, write_id_a, id(11), deadline})
+      send_as(peer_b, node, {:accepted, write_id_b, id(2), deadline})
       assert Task.await(task) == {:ok, 2}
     end
 
@@ -786,8 +888,18 @@ defmodule Kadex.NodeTest do
         send_as(peer_a, node, {:nodes, request_id, id(11), []})
         assert_peer_receives(peer_b, node, {:find_node, request_id, _node_id, ^key})
         send_as(peer_b, node, {:nodes, request_id, id(2), []})
-        assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, 60_000, "value"})
-        assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, 60_000, "value"})
+
+        assert_peer_receives(
+          peer_a,
+          node,
+          {:store, write_id_a, _node_id, ^key, _deadline, "value"}
+        )
+
+        assert_peer_receives(
+          peer_b,
+          node,
+          {:store, write_id_b, _node_id, ^key, _deadline, "value"}
+        )
 
         send_as(peer_a, node, {first, write_id_a, id(11)})
         send_as(peer_b, node, {second, write_id_b, id(2)})
@@ -809,10 +921,10 @@ defmodule Kadex.NodeTest do
       send_as(peer_a, node, {:nodes, request_id, id(11), []})
       assert_peer_receives(peer_b, node, {:find_node, request_id, _node_id, ^key})
       send_as(peer_b, node, {:nodes, request_id, id(2), []})
-      assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, 60_000, "value"})
-      assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, 60_000, "value"})
+      assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, _deadline, "value"})
+      assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, _deadline, "value"})
 
-      send_as(peer_a, node, {:accepted, write_id_a, id(11)})
+      send_as(peer_a, node, {:accepted, write_id_a, id(11), deadline(60_000)})
       send_as(peer_b, node, {:exists, write_id_b, id(2)})
 
       assert Task.await(task) == {:error, {:exists, 2}}
@@ -838,7 +950,7 @@ defmodule Kadex.NodeTest do
       send_as(near, node, {:nodes, first, id(1), []})
       assert_peer_receives(far, node, {:find_node, second, _node_id, @target})
       send_as(far, node, {:nodes, second, id(2), []})
-      assert_peer_receives(near, node, {:store, write, _node_id, @target, 60_000, "value"})
+      assert_peer_receives(near, node, {:store, write, _node_id, @target, _deadline, "value"})
       send_as(near, node, {:refused, write, id(1)})
 
       assert Task.await(task) == {:ok, 1}
@@ -859,8 +971,8 @@ defmodule Kadex.NodeTest do
       send_as(peer_a, node, {:nodes, request_id, id(11), []})
       assert_peer_receives(peer_b, node, {:find_node, request_id, _node_id, ^key})
       send_as(peer_b, node, {:nodes, request_id, id(2), []})
-      assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, 60_000, "value"})
-      assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, 60_000, "value"})
+      assert_peer_receives(peer_a, node, {:store, write_id_a, _node_id, ^key, _deadline, "value"})
+      assert_peer_receives(peer_b, node, {:store, write_id_b, _node_id, ^key, _deadline, "value"})
 
       send_as(peer_a, node, {:exists, write_id_a, id(11)})
       send_as(peer_b, node, {:refused, write_id_b, id(2)})
@@ -877,10 +989,10 @@ defmodule Kadex.NodeTest do
 
       assert_peer_receives(peer, node, {:find_node, request_id, _node_id, ^key})
       send_as(peer, node, {:nodes, request_id, id(1), []})
-      assert_peer_receives(peer, node, {:store, write_id, _node_id, ^key, 60_000, "value"})
+      assert_peer_receives(peer, node, {:store, write_id, _node_id, ^key, _deadline, "value"})
 
       assert Task.await(task, 3_000) == {:ok, 1}
-      send_as(peer, node, {:accepted, write_id, id(1)})
+      send_as(peer, node, {:accepted, write_id, id(1), deadline(60_000)})
       Process.sleep(50)
 
       assert Process.alive?(node)
@@ -913,11 +1025,11 @@ defmodule Kadex.NodeTest do
       key = id(10)
 
       assert Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) == {:ok, 1}
-      assert {:value, "value", put_expiry} = entry(node, key)
+      assert {:value, "value", %{monotonic_ms: put_expiry}} = entry(node, key)
       assert put_expiry <= now() + 100
 
       assert Node.delete(node, key, ttl: 60_000, timeout: 60_000) == {:ok, 1}
-      assert {:tombstone, delete_expiry} = entry(node, key)
+      assert {:tombstone, %{monotonic_ms: delete_expiry}} = entry(node, key)
       assert delete_expiry <= now() + 100
     end
   end
@@ -934,9 +1046,10 @@ defmodule Kadex.NodeTest do
       assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
       send_as(self(), node, {:nodes, request_id, id(1), []})
 
-      assert_node_sent(node, {:delete, write_id, ^node_id, ^key, 60_000})
+      assert_node_sent(node, {:delete, write_id, ^node_id, ^key, deadline})
       assert Store.get(store(node), key, now()) == :deleted
-      send_as(self(), node, {:accepted, write_id, id(1)})
+      assert {:tombstone, %{unix_ms: ^deadline}} = entry(node, key)
+      send_as(self(), node, {:accepted, write_id, id(1), deadline})
 
       assert Task.await(task) == {:ok, 2}
     end
@@ -949,7 +1062,7 @@ defmodule Kadex.NodeTest do
 
         assert_node_sent(node, {:find_node, request_id, ^node_id, ^key})
         send_as(self(), node, {:nodes, request_id, id(1), []})
-        assert_node_sent(node, {:delete, write_id, ^node_id, ^key, 60_000})
+        assert_node_sent(node, {:delete, write_id, ^node_id, ^key, _deadline})
         send_as(self(), node, {outcome, write_id, id(1)})
 
         assert Task.await(task) == {:ok, 1}
@@ -2081,6 +2194,7 @@ defmodule Kadex.NodeTest do
   defp contact(id, peer), do: %Contact{id: id, transport: LocalProcess, endpoint: peer}
 
   # An identifier at distance n from the target.
+  defp deadline(ttl), do: System.system_time(:millisecond) + ttl
   defp id(n), do: <<n::160>>
 
   # Shares n bits with the target, so closer_id(n + 1) is closer than

@@ -198,6 +198,26 @@ defmodule KadexSite.NetworkTest do
     assert_receive {Transport, ^sender, :delayed}, 500
   end
 
+  test "message latency consumes the same TTL on both holders" do
+    assert %{ok: true} = reset(2, latency: 50, ttl: 5)
+    before = System.system_time(:millisecond)
+    assert %{count: 2} = call(["put", "city", "Madrid"])
+
+    deadlines =
+      for {_, node} <- :sys.get_state(@network).nodes do
+        store = :sys.get_state(node.pid).store
+
+        assert {:ok, {:value, "Madrid", %Kadex.Store.Expiry{} = expiry}} =
+                 store.backend.get(store.backend_state, Kadex.ID.from_key("city"))
+
+        expiry.unix_ms
+      end
+
+    assert [deadline] = Enum.uniq(deadlines)
+    assert deadline >= before + 5_000
+    assert deadline <= System.system_time(:millisecond) + 5_000 - 100
+  end
+
   test "a local write, get and delete need no packets and preserve the tombstone" do
     assert %{ok: true} = reset(1)
     assert %{source: 1, count: 1} = call(["put", "city", "Madrid"])

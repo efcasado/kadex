@@ -52,7 +52,9 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
   Replicas unchanged. **Events** counts acknowledged writes, while the
   ring shows which nodes hold a copy.
 - **TTL** sets how long values and deletion markers live. It defaults to
-  24 hours. Nodes sweep expired entries every second.
+  24 hours. The countdown starts before lookup, so latency consumes part of
+  the lifetime. If the deadline passes before any node accepts a write, the
+  operation fails. Nodes sweep expired entries every second.
 - **Refresh** sets how long a bucket can go without a lookup before it is
   due for a refresh. Choose 15 seconds to one hour, or **Off** to disable
   automatic bucket refreshes. The playground defaults to 30 seconds.

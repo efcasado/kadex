@@ -67,7 +67,7 @@ defmodule Kadex.MixProject do
           Kadex.Transport.UDP,
           Kadex.Message
         ],
-        Storage: [Kadex.Store, Kadex.Store.Map]
+        Storage: [Kadex.Store, Kadex.Store.Expiry, Kadex.Store.Map]
       ]
     ]
   end

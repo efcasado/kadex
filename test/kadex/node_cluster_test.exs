@@ -407,7 +407,7 @@ defmodule Kadex.NodeClusterTest do
   defp corrupt(nodes, id, key, value) do
     :sys.replace_state(nodes[id], fn state ->
       store = state.store
-      entry = {:value, value, now() + 60_000}
+      entry = {:value, value, Store.Expiry.start(60_000, System.system_time(:millisecond), now())}
       backend_state = store.backend.put(store.backend_state, key, entry)
       %{state | store: %{store | backend_state: backend_state}}
     end)
