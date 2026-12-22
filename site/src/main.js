@@ -12,8 +12,7 @@ const elements = {
   removeNode: byId("remove-node"),
   reset: byId("reset"),
   nodeCount: byId("node-count"),
-  k: byId("cluster-k"),
-  ttl: byId("cluster-ttl"),
+  timers: byId("toggle-maintenance"),
   settingsNote: byId("settings-note"),
   bootMessage: byId("boot-message"),
   log: byId("log"),
@@ -26,6 +25,13 @@ const elements = {
   inspectorId: byId("inspector-id"),
   routingTable: byId("routing-table"),
 };
+
+const settings = [
+  ["k", "K", byId("cluster-k")],
+  ["ttl_seconds", "TTL", byId("cluster-ttl")],
+  ["refresh_ms", "Refresh", byId("cluster-refresh")],
+  ["check_ms", "Check after", byId("cluster-check-after")],
+];
 
 const state = {
   popcorn: null,
@@ -68,18 +74,27 @@ function updateControls() {
   const full = state.snapshot.count >= state.snapshot.max_nodes;
   elements.addNode.disabled = unavailable || state.adding || full;
   elements.addNode.title = full && state.ready ? "Stop a node to add another" : "";
-  elements.reset.disabled = elements.k.disabled = elements.ttl.disabled = unavailable;
+  elements.reset.disabled = unavailable;
+  for (const [, , select] of settings) select.disabled = unavailable;
   elements.removeNode.disabled = unavailable || !hasSelection;
   store.disable(unavailable || !state.snapshot.nodes.some((node) => !node.joining));
 }
 
 function updateSettings() {
-  const { k, ttl_seconds: seconds } = state.snapshot;
-  const changed = Number(elements.k.value) !== k || Number(elements.ttl.value) !== seconds;
-  elements.reset.classList.toggle("is-pending", changed);
-  const ttl = elements.ttl.querySelector(`option[value="${seconds}"]`).textContent;
-  elements.settingsNote.textContent = changed
-    ? `Active K ${k} · TTL ${ttl}. Reset to apply changes and clear data.`
+  const changes = [];
+  let timersChanged = false;
+  for (const [key, label, select] of settings) {
+    const active = String(state.snapshot[key]);
+    if (select.value !== active) {
+      if (select.closest("#maintenance")) timersChanged = true;
+      const current = [...select.options].find((option) => option.value === active);
+      changes.push(`${label} ${current.textContent}`);
+    }
+  }
+  elements.reset.classList.toggle("is-pending", changes.length > 0);
+  elements.timers.classList.toggle("is-pending", timersChanged);
+  elements.settingsNote.textContent = changes.length
+    ? `Active ${changes.join(" · ")}. Reset to apply changes and clear data.`
     : "";
 }
 
@@ -440,7 +455,8 @@ async function runAction(action) {
 }
 
 async function buildNetwork(count) {
-  const { snapshot } = await callNetwork(["reset", 0, Number(elements.k.value), Number(elements.ttl.value)]);
+  const values = settings.map(([, , select]) => select.value === "off" ? "off" : Number(select.value));
+  const { snapshot } = await callNetwork(["reset", 0, ...values]);
   closeInspector();
   ring.clear();
   elements.log.replaceChildren();
@@ -522,8 +538,11 @@ function dismissInspector() {
 }
 
 elements.addNode.addEventListener("click", addNode);
-elements.k.addEventListener("change", updateSettings);
-elements.ttl.addEventListener("change", updateSettings);
+for (const [, , select] of settings) select.addEventListener("change", updateSettings);
+elements.timers.addEventListener("click", () => {
+  const expanded = elements.timers.getAttribute("aria-expanded") === "true";
+  elements.timers.setAttribute("aria-expanded", String(!expanded));
+});
 elements.removeNode.addEventListener("click", removeNode);
 elements.reset.addEventListener("click", resetNetwork);
 elements.closeInspector.addEventListener("click", dismissInspector);

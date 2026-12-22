@@ -40,7 +40,7 @@
 
       <main id="playground" aria-label="Interactive Kadex network">
         <div class="stage-bar">
-          <div class="metrics" role="group" aria-label="Cluster">
+          <div class="metrics" id="cluster" role="group" aria-label="Cluster">
             <div><span>Nodes</span><strong id="node-count">0</strong></div>
             <label title="Bucket capacity and maximum copies per write">
               <span>K</span>
@@ -50,7 +50,7 @@
                 <option>9</option><option>10</option>
               </select>
             </label>
-            <label title="Lifetime of values and deletion markers">
+            <label class="ttl" title="Lifetime of values and deletion markers">
               <span>TTL</span>
               <select id="cluster-ttl" aria-label="Data TTL" disabled>
                 <option value="5">5s</option>
@@ -62,13 +62,46 @@
                 <option value="86400" selected>24h</option>
               </select>
             </label>
+            <button type="button" class="button button-quiet" id="toggle-maintenance" aria-label="Maintenance timers" title="Maintenance timers" aria-controls="maintenance" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/>
+                <circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+              </svg>
+            </button>
+          </div>
+          <div class="metrics" id="maintenance" role="group" aria-label="Maintenance timers">
+            <label title="Refresh a bucket after this long without a lookup">
+              <span>Refresh</span>
+              <select id="cluster-refresh" aria-label="Bucket refresh interval" disabled>
+                <option value="15000">15s</option>
+                <option value="30000" selected>30s</option>
+                <option value="60000">1m</option>
+                <option value="300000">5m</option>
+                <option value="900000">15m</option>
+                <option value="3600000">1h</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <label title="Spare a contact from full-bucket probes for this long after a reply">
+              <span>Check after</span>
+              <select id="cluster-check-after" aria-label="Check after a contact replies" disabled>
+                <option value="0">0s</option>
+                <option value="3750">3.75s</option>
+                <option value="7500" selected>7.5s</option>
+                <option value="15000">15s</option>
+                <option value="30000">30s</option>
+                <option value="60000">1m</option>
+                <option value="300000">5m</option>
+                <option value="900000">15m</option>
+              </select>
+            </label>
           </div>
           <div class="stage-actions">
             <button class="button button-quiet" id="reset" type="button" aria-label="Reset" aria-describedby="settings-note" title="Reset the cluster and clear stored data" disabled>
               <span>Reset</span>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1 7"/></svg>
             </button>
-            <button class="button button-quiet" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
+            <button class="button button-quiet" id="add-node" type="button" aria-label="Add node" disabled><span aria-hidden="true">+</span><span>Add<span class="node-word"> node</span></span></button>
           </div>
           <form class="store-form" id="store-form" autocomplete="off">
             <label class="field">

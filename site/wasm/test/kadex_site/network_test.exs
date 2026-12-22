@@ -230,6 +230,26 @@ defmodule KadexSite.NetworkTest do
     assert %{count: 2} = call(["put", "city", "London"])
   end
 
+  test "maintenance settings reach initial and later nodes, including disabled refresh" do
+    for {refresh, check} <- [{15_000, 3_750}, {3_600_000, 900_000}, {"off", 0}] do
+      assert %{snapshot: %{refresh_ms: ^refresh, check_ms: ^check}} =
+               call(["reset", 2, 4, 60, refresh, check])
+
+      add_and_wait()
+      nodes = :sys.get_state(@network).nodes
+      assert map_size(nodes) == 3
+
+      for {_key, node} <- nodes do
+        settings = :sys.get_state(node.pid)
+        assert settings.refresh_interval == if(refresh == "off", do: :infinity, else: refresh)
+        assert settings.check_after == check
+        assert is_reference(settings.refresh_timer) == (refresh != "off")
+      end
+    end
+
+    assert %{snapshot: %{refresh_ms: 30_000, check_ms: 7_500}} = call(["reset", 1])
+  end
+
   test "invalid reset settings leave the current cluster and data intact" do
     assert %{ok: true} = call(["reset", 1])
     assert %{count: 1} = call(["put", "city", "Madrid"])
@@ -238,7 +258,22 @@ defmodule KadexSite.NetworkTest do
       assert {:error, _} = call(["reset", 0, k, ttl])
     end
 
-    assert %{snapshot: %{count: 1, k: 4, ttl_seconds: 86_400}} = call(["snapshot"])
+    for {refresh, check} <- [
+          {0, 0},
+          {1_000, 0},
+          {"invalid", 0},
+          {3_600_001, 0},
+          {30_000, -1},
+          {"off", 900_001},
+          {30_000, 0.5}
+        ] do
+      assert {:error, _} = call(["reset", 0, 4, 60, refresh, check])
+    end
+
+    assert %{
+             snapshot: %{count: 1, k: 4, ttl_seconds: 86_400, refresh_ms: 30_000, check_ms: 7_500}
+           } = call(["snapshot"])
+
     assert %{value: "Madrid"} = call(["get", "city"])
   end
 

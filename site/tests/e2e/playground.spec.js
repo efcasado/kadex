@@ -32,7 +32,14 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator("#node-count")).toHaveText("5");
   const k = page.locator("#cluster-k");
   const ttl = page.locator("#cluster-ttl");
+  const refresh = page.locator("#cluster-refresh");
+  const checkAfter = page.locator("#cluster-check-after");
+  const timers = page.locator("#toggle-maintenance");
   const settings = page.locator("#settings-note");
+  await expect(refresh).toBeVisible();
+  await expect(refresh).toHaveValue("30000");
+  await expect(checkAfter).toHaveValue("7500");
+  await expect(timers).toBeHidden();
   await expect(k).toHaveValue("4");
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
@@ -128,6 +135,21 @@ test("playground runs real Kadex nodes", async ({ page }) => {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("button", { name: "Show all" })).toHaveCount(0);
+  await expect(refresh).toBeHidden();
+  await timers.click();
+  await expect(timers).toHaveAttribute("aria-expanded", "true");
+  await refresh.selectOption("off");
+  await checkAfter.selectOption("0");
+  await expect(settings).toContainText("Active Refresh 30s · Check after 7.5s");
+  await timers.click();
+  await expect(checkAfter).toBeHidden();
+  await expect(timers).toHaveClass(/is-pending/);
+  await timers.click();
+  await refresh.selectOption("30000");
+  await checkAfter.selectOption("7500");
+  await expect(settings).toBeEmpty();
+  await expect(timers).not.toHaveClass(/is-pending/);
+  await timers.click();
   const longValue = "a".repeat(250);
   await page.locator("#store-key").fill("long");
   await run("put", longValue);
@@ -142,7 +164,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.locator("#operations")).toBeHidden();
   const viewports = [
-    [320, 640], [360, 800], [375, 740], [390, 844], [768, 1024],
+    [320, 640], [360, 800], [375, 740], [390, 844], [581, 940], [621, 960], [768, 1024],
     [1024, 768], [1152, 864], [1280, 800], [1440, 1000],
   ];
   for (const [width, height] of viewports) {
@@ -163,13 +185,13 @@ test("playground runs real Kadex nodes", async ({ page }) => {
       expect(box.x).toBe(bar.x);
       expect(box.width).toBe(bar.width);
     }
-    const heights = await page.locator(".stage-bar .button, .metrics select").evaluateAll((buttons) =>
+    const heights = await page.locator(".stage-bar .button:visible, .metrics select:visible").evaluateAll((buttons) =>
       buttons.map((button) => button.offsetHeight),
     );
     expect(new Set(heights).size).toBe(1);
     if (width <= 720) {
       const actions = await page.locator(".stage-actions").boundingBox();
-      const metrics = await page.locator(".metrics").boundingBox();
+      const metrics = await page.locator("#cluster").boundingBox();
       const field = await page.locator(".field").first().boundingBox();
       expect(heights[0]).toBe(34);
       expect(field.height).toBe(heights[0]);
@@ -193,7 +215,9 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   }
   await k.selectOption("2");
   await ttl.selectOption("5");
-  await expect(settings).toContainText("Active K 4 · TTL 24h");
+  await refresh.selectOption("off");
+  await checkAfter.selectOption("900000");
+  await expect(settings).toContainText("Active K 4 · TTL 24h · Refresh 30s · Check after 7.5s");
   await run("get");
   await expect(result).toContainText("city = Madrid");
   expect(await holderIds()).toEqual(cityHolders);
@@ -231,6 +255,12 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(settings).toBeEmpty();
   await expect(k).toHaveValue("2");
   await expect(ttl).toHaveValue("5");
+  await expect(refresh).toHaveValue("off");
+  await expect(checkAfter).toHaveValue("900000");
+  await refresh.selectOption("15000");
+  await expect(settings).toContainText("Active Refresh Off");
+  await refresh.selectOption("off");
+  await expect(settings).toBeEmpty();
   await expect(page.locator("#node-count")).toHaveText("5");
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator(".node-count:visible")).toHaveCount(0);
@@ -279,7 +309,11 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await page.locator("#remove-node").click();
   await expect(count).toHaveText("19");
   await expect(add).toBeEnabled();
+  await page.locator("#toggle-maintenance").click();
+  await page.locator("#cluster-refresh").selectOption("15000");
+  await page.locator("#cluster-check-after").selectOption("3750");
   await reset.click();
+  await expect(page.locator("#settings-note")).toBeEmpty();
   await expect(count).toHaveText("5");
   await expect(joining).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator(".node")).toHaveCount(5);

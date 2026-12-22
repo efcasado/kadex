@@ -11,6 +11,8 @@ defmodule KadexSite.Network do
   @node_supervisor KadexSite.NodeSupervisor
   @default_k 4
   @default_ttl 86_400
+  @default_refresh 30_000
+  @default_check 7_500
   @max_nodes 20
   @max_k 10
   @operation_timeout 15_000
@@ -20,7 +22,13 @@ defmodule KadexSite.Network do
   @slots Enum.to_list(1..21)
   @id_step 0x9E3779B97F4A7C15F39CC0605CEDC8834321ABF3
 
-  defstruct nodes: %{}, next_key: 1, slots: @slots, k: @default_k, ttl_seconds: @default_ttl
+  defstruct nodes: %{},
+            next_key: 1,
+            slots: @slots,
+            k: @default_k,
+            ttl_seconds: @default_ttl,
+            refresh_ms: @default_refresh,
+            check_ms: @default_check
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: @name)
@@ -64,10 +72,16 @@ defmodule KadexSite.Network do
     handle_call(["reset", count, @default_k, @default_ttl], from, state)
   end
 
-  def handle_call(["reset", count, k, ttl_seconds], _from, state)
-      when count in 0..@max_nodes and k in 1..@max_k and ttl_seconds in 1..86_400 do
+  def handle_call(["reset", count, k, ttl_seconds], from, state) do
+    handle_call(["reset", count, k, ttl_seconds, @default_refresh, @default_check], from, state)
+  end
+
+  def handle_call(["reset", count, k, ttl_seconds, refresh_ms, check_ms], _from, state)
+      when count in 0..@max_nodes and k in 1..@max_k and ttl_seconds in 1..86_400 and
+             (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
+             check_ms in 0..900_000 do
     state = stop_all(state)
-    state = %{state | k: k, ttl_seconds: ttl_seconds}
+    state = %{state | k: k, ttl_seconds: ttl_seconds, refresh_ms: refresh_ms, check_ms: check_ms}
     {state, reply} = reset_nodes(state, count)
     {:reply, reply, state}
   end
@@ -211,8 +225,8 @@ defmodule KadexSite.Network do
       expire_interval: :timer.seconds(1),
       alpha: 2,
       stale_after: 2,
-      refresh_interval: :timer.seconds(30),
-      check_after: 7_500,
+      refresh_interval: if(state.refresh_ms == "off", do: :infinity, else: state.refresh_ms),
+      check_after: state.check_ms,
       request_timeout: request_timeout(latency)
     ]
 
@@ -274,7 +288,7 @@ defmodule KadexSite.Network do
       DynamicSupervisor.terminate_child(@node_supervisor, node.pid)
     end)
 
-    %__MODULE__{k: state.k, ttl_seconds: state.ttl_seconds}
+    %{state | nodes: %{}, next_key: 1, slots: @slots}
   end
 
   defp notify(event) do
@@ -340,7 +354,9 @@ defmodule KadexSite.Network do
       count: length(nodes),
       max_nodes: @max_nodes,
       k: state.k,
-      ttl_seconds: state.ttl_seconds
+      ttl_seconds: state.ttl_seconds,
+      refresh_ms: state.refresh_ms,
+      check_ms: state.check_ms
     }
   end
 

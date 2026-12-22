@@ -27,9 +27,11 @@ stay in the browser. Reloading clears the network.
 
 ## Change the cluster
 
-Choose **K** and **TTL** in the toolbar. Edits leave the current nodes and
-their data intact until you press **Reset**. Reset clears the data and starts
-five nodes with the selected settings. Nodes added later inherit them too.
+Choose **K**, **TTL**, **Refresh** and **Check after** in the toolbar.
+On phones, tap the sliders beside **TTL** to reveal the maintenance timers.
+Edits leave the current network intact until you press **Reset**. Reset clears
+the data and starts five nodes with the selected settings. Nodes added later
+inherit them too.
 
 **Add node** starts a join in the background. A dashed node border marks
 a join in progress. You can add more nodes, inspect or stop them, reset the
@@ -41,6 +43,12 @@ The limit of 20 nodes includes joins in progress.
   number of copies targeted by a write. It ranges from 1 to 10 and defaults to 4.
 - **TTL** sets how long values and deletion markers live. It defaults to
   24 hours. Nodes sweep expired entries every second.
+- **Refresh** sets how long a bucket can go without a lookup before it is
+  due for a refresh. Choose 15 seconds to one hour, or **Off** to disable
+  automatic bucket refreshes. The playground defaults to 30 seconds.
+- **Check after** sets how long a reply protects a contact from a full-bucket
+  liveness probe. The playground defaults to 7.5 seconds. **0s** removes
+  this protection. Pings still need a reason to run.
 
 Try **K 2** and **TTL 5s**, press **Reset**, then **Put**. Watch the two
 outlines disappear as the copies expire. **Get** will then report a miss.
@@ -60,10 +68,9 @@ outlines disappear as the copies expire. **Get** will then report a miss.
   Escape to close the table.
 - **Maintenance.** After joins finish, the only traffic comes from Kadex
   maintenance and your store operations. A quiet ring is normal. Nodes check
-  every 7.5 seconds for buckets idle for 30 seconds and refresh them with
-  `find_node`. Pings are conditional. Try reducing K to 2, resetting and
-  adding nodes to put pressure on full buckets. A contact that replied in
-  the past 7.5 seconds is spared a full-bucket probe.
+  for idle buckets every quarter of the refresh interval and refresh them
+  with `find_node`. To see probes, try **K 2**, **Refresh Off** and
+  **Check after 0s**, press **Reset** and add nodes to fill the buckets.
 - **Events.** Up to six recent events appear below the ring, newest first.
   **Join lookup** and **Bucket refresh** identify completed lookups by their
   telemetry reason. The latest result stays in the feed for at least
@@ -92,8 +99,8 @@ contains the stored value.
 The playground transport delays each message by 160 to 580 ms. Nodes farther
 apart on the ring take longer to reach each other. The animation uses the
 same delay. The demo uses `alpha: 2`, `stale_after: 2` and a request timeout
-above the slowest round trip. Only the demo shortens `refresh_interval`
-and `check_after` from their library defaults of one hour and 15 minutes.
+above the slowest round trip. To use the library's maintenance defaults,
+choose **Refresh 1h** (`refresh_interval`) and **Check after 15m** (`check_after`).
 IDs are deterministic to keep the picture stable across resets.
 
 ## Local development
