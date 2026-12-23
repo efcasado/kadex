@@ -323,6 +323,20 @@ defmodule Kadex.TelemetryTest do
                     %{ref: ^ref, result: {:error, :cancelled}}}
   end
 
+  test "a caller exiting while its write is unanswered cancels it", ids do
+    first = start_node(ids.first, request_timeout: 2_000)
+    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
+    caller = Task.async(fn -> Kadex.put(first, ids.first, "value") end)
+
+    assert_receive {LocalProcess, ^first, {:find_node, request_id, _, _}}
+    :ok = LocalProcess.deliver(self(), first, {:nodes, request_id, ids.second, []})
+    assert_receive {LocalProcess, ^first, {:store, _, _, _, _, "value"}}
+    Task.shutdown(caller, :brutal_kill)
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
+                    %{kind: :put, result: {:error, :cancelled}}}
+  end
+
   test "reads and writes report the result of each lookup", ids do
     first = start_node(ids.first)
     second = start_node(ids.second)
