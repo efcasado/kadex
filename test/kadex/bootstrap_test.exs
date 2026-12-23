@@ -3,8 +3,10 @@ defmodule Kadex.BootstrapTest do
 
   import ExUnit.CaptureLog
 
-  alias Kadex.{ID, LossyTransport}
-  alias Kadex.Transport.{LocalProcess, UDP}
+  alias Kadex.ID
+  alias Kadex.LossyTransport
+  alias Kadex.Transport.LocalProcess
+  alias Kadex.Transport.UDP
 
   # Crashed runs and killed nodes log errors.
   @moduletag :capture_log
@@ -36,9 +38,7 @@ defmodule Kadex.BootstrapTest do
     register(peers, [peer])
     name = __MODULE__.Restarted
 
-    start_supervised!(
-      {Kadex, name: name, transport: LocalProcess, bootstrap: fn -> list(peers) end}
-    )
+    start_supervised!({Kadex, name: name, transport: LocalProcess, bootstrap: fn -> list(peers) end})
 
     eventually(fn -> knows?(name, peer) end)
 

@@ -49,7 +49,9 @@ defmodule Kadex do
   follow changes to a node's routing table.
   """
 
-  alias Kadex.{Contact, ID, Transport}
+  alias Kadex.Contact
+  alias Kadex.ID
+  alias Kadex.Transport
 
   @doc """
   Starts a node linked to the caller.

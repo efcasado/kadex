@@ -2,11 +2,11 @@ defmodule Kadex.IDTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  doctest Kadex.ID
-
   import Kadex.Generators
 
   alias Kadex.ID
+
+  doctest ID
 
   describe "new/0" do
     test "returns a valid 160-bit identifier" do

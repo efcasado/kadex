@@ -1,10 +1,12 @@
 defmodule Kadex.ContactTest do
   use ExUnit.Case, async: true
 
-  alias Kadex.{Contact, ID}
+  alias Kadex.Contact
+  alias Kadex.ID
   alias Kadex.Transport.LocalProcess
 
   defmodule UDPTransport do
+    @moduledoc false
     def valid_endpoint?({host, port}) do
       is_binary(host) and is_integer(port) and port in 1..65_535
     end

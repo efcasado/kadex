@@ -117,17 +117,17 @@ defmodule Kadex.Store do
   """
   @spec new(ID.t(), {module(), backend_state()}, max_values: pos_integer()) :: t()
   def new(local_id, {backend, backend_state}, opts \\ []) do
-    unless ID.valid?(local_id) do
+    if !ID.valid?(local_id) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
-    unless valid_backend?(backend) do
+    if !valid_backend?(backend) do
       raise ArgumentError, "expected a valid store backend module"
     end
 
     opts = Keyword.validate!(opts, max_values: @default_max_values)
 
-    unless is_integer(opts[:max_values]) and opts[:max_values] > 0 do
+    if !(is_integer(opts[:max_values]) and opts[:max_values] > 0) do
       raise ArgumentError, "expected a positive :max_values"
     end
 
@@ -169,8 +169,7 @@ defmodule Kadex.Store do
   """
   @spec put(t(), ID.t(), binary(), Expiry.t(), now :: integer()) ::
           {:ok, t()} | {:error, :exists | :deleted | :full | :expired}
-  def put(%__MODULE__{} = store, key, value, expires_at, now)
-      when is_struct(expires_at, Expiry) and is_integer(now) do
+  def put(%__MODULE__{} = store, key, value, expires_at, now) when is_struct(expires_at, Expiry) and is_integer(now) do
     with {:ok, store, _expiry} <- write(store, key, {:value, value}, expires_at, now) do
       {:ok, store}
     end
@@ -195,8 +194,7 @@ defmodule Kadex.Store do
   """
   @spec delete(t(), ID.t(), Expiry.t(), now :: integer()) ::
           {:ok, t()} | {:error, :full | :expired}
-  def delete(%__MODULE__{} = store, key, expires_at, now)
-      when is_struct(expires_at, Expiry) and is_integer(now) do
+  def delete(%__MODULE__{} = store, key, expires_at, now) when is_struct(expires_at, Expiry) and is_integer(now) do
     with {:ok, store, _expiry} <- write(store, key, :tombstone, expires_at, now) do
       {:ok, store}
     end
@@ -212,13 +210,12 @@ defmodule Kadex.Store do
   """
   @spec write(t(), ID.t(), content(), Expiry.t(), now :: integer()) ::
           {:ok, t(), Expiry.t()} | {:error, :exists | :deleted | :full | :expired}
-  def write(%__MODULE__{} = store, key, content, expiry, now)
-      when is_struct(expiry, Expiry) and is_integer(now) do
-    unless ID.valid?(key) do
+  def write(%__MODULE__{} = store, key, content, expiry, now) when is_struct(expiry, Expiry) and is_integer(now) do
+    if !ID.valid?(key) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
-    unless content == :tombstone or match?({:value, value} when is_binary(value), content) do
+    if !(content == :tombstone or match?({:value, value} when is_binary(value), content)) do
       raise ArgumentError, "expected a binary value"
     end
 
@@ -267,7 +264,7 @@ defmodule Kadex.Store do
   """
   @spec get(t(), ID.t(), now :: integer()) :: {:ok, binary()} | :deleted | :error
   def get(%__MODULE__{} = store, key, now) when is_integer(now) do
-    unless ID.valid?(key) do
+    if !ID.valid?(key) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
@@ -317,9 +314,8 @@ defmodule Kadex.Store do
   defp new_entry({:value, value}, expiry), do: {:value, :binary.copy(value), expiry}
   defp new_entry(:tombstone, expiry), do: {:tombstone, expiry}
 
-  defp write_live(store, key, {:value, value}, {:value, stored, current}, expiry)
-       when stored == value,
-       do: put_entry(store, key, {:value, stored, Expiry.later(current, expiry)}, store.size)
+  defp write_live(store, key, {:value, value}, {:value, stored, current}, expiry) when stored == value,
+    do: put_entry(store, key, {:value, stored, Expiry.later(current, expiry)}, store.size)
 
   defp write_live(_store, _key, {:value, _}, {:value, _, _}, _expiry), do: {:error, :exists}
   defp write_live(_store, _key, {:value, _}, {:tombstone, _}, _expiry), do: {:error, :deleted}

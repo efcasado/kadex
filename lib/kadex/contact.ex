@@ -7,7 +7,8 @@ defmodule Kadex.Contact do
   their own representation.
   """
 
-  alias Kadex.{ID, Transport}
+  alias Kadex.ID
+  alias Kadex.Transport
 
   @enforce_keys [:id, :transport, :endpoint]
   defstruct [:id, :transport, :endpoint]
@@ -34,15 +35,15 @@ defmodule Kadex.Contact do
   """
   @spec new(ID.t(), module(), Transport.endpoint()) :: t()
   def new(id, transport, endpoint) do
-    unless ID.valid?(id) do
+    if !ID.valid?(id) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
-    unless valid_transport?(transport) do
+    if !valid_transport?(transport) do
       raise ArgumentError, "expected a valid transport module"
     end
 
-    unless transport.valid_endpoint?(endpoint) do
+    if !transport.valid_endpoint?(endpoint) do
       raise ArgumentError, "invalid transport endpoint"
     end
 

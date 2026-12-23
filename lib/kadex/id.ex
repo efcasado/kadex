@@ -45,7 +45,7 @@ defmodule Kadex.ID do
   """
   @spec from_key(binary()) :: t()
   def from_key(key) do
-    unless is_binary(key) do
+    if !is_binary(key) do
       raise ArgumentError, "expected a binary key"
     end
 
@@ -67,7 +67,7 @@ defmodule Kadex.ID do
   """
   @spec random_in_bucket(t(), 0..159) :: t()
   def random_in_bucket(id, index) do
-    unless valid?(id) and is_integer(index) and index in 0..(@bit_size - 1) do
+    if !(valid?(id) and is_integer(index) and index in 0..(@bit_size - 1)) do
       raise ArgumentError, "expected a 20-byte identifier and a bucket index from 0 to 159"
     end
 
@@ -111,7 +111,7 @@ defmodule Kadex.ID do
   """
   @spec distance(t(), t()) :: non_neg_integer()
   def distance(left, right) do
-    unless valid?(left) and valid?(right) do
+    if !(valid?(left) and valid?(right)) do
       raise ArgumentError, "expected two 20-byte identifiers"
     end
 

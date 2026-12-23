@@ -4,7 +4,8 @@ defmodule KadexSite.Network do
   use GenServer
 
   alias Kadex.RoutingTable
-  alias KadexSite.{Events, Transport}
+  alias KadexSite.Events
+  alias KadexSite.Transport
   alias Popcorn.JS
 
   @name :kadex_network
@@ -75,23 +76,10 @@ defmodule KadexSite.Network do
     {:reply, ok(%{snapshot: snapshot(state)}), state}
   end
 
-  def handle_call(
-        [
-          "reset",
-          k,
-          replication_factor,
-          refresh_ms,
-          repair_ms,
-          stale_after,
-          latency_ms
-        ],
-        _from,
-        state
-      )
-      when k in 1..@max_k and replication_factor in 1..k//1 and
-             (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
-             (repair_ms == "off" or repair_ms in 15_000..3_600_000) and
-             stale_after in 1..5 and latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
+  def handle_call(["reset", k, replication_factor, refresh_ms, repair_ms, stale_after, latency_ms], _from, state)
+      when k in 1..@max_k and replication_factor in 1..k//1 and (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
+             (repair_ms == "off" or repair_ms in 15_000..3_600_000) and stale_after in 1..5 and
+             latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
     state = stop_all(state)
 
     state = %{
@@ -142,9 +130,8 @@ defmodule KadexSite.Network do
   end
 
   def handle_call(["inspect", key], _from, state) do
-    with {:ok, node} <- fetch_node(state, key) do
-      {:reply, ok(%{inspection: inspect_node(node, state)}), state}
-    else
+    case fetch_node(state, key) do
+      {:ok, node} -> {:reply, ok(%{inspection: inspect_node(node, state)}), state}
       {:error, message} -> {:reply, error(message), state}
     end
   end
@@ -189,8 +176,7 @@ defmodule KadexSite.Network do
       else: {:noreply, state}
   end
 
-  defp valid_args?("put", [value, ttl]),
-    do: is_binary(value) and byte_size(value) in 1..1_000 and ttl in 1..@max_ttl
+  defp valid_args?("put", [value, ttl]), do: is_binary(value) and byte_size(value) in 1..1_000 and ttl in 1..@max_ttl
 
   defp valid_args?("get", []), do: true
   defp valid_args?("delete", [ttl]), do: ttl in 1..@max_ttl
@@ -202,13 +188,13 @@ defmodule KadexSite.Network do
     result =
       case {action, args} do
         {"put", [value, ttl]} ->
-          Kadex.put(pid, key, value, ttl: :timer.seconds(ttl), timeout: timeout)
+          Kadex.put(pid, key, value, ttl: to_timeout(second: ttl), timeout: timeout)
 
         {"get", []} ->
           Kadex.get(pid, key, timeout: timeout)
 
         {"delete", [ttl]} ->
-          Kadex.delete(pid, key, ttl: :timer.seconds(ttl), timeout: timeout)
+          Kadex.delete(pid, key, ttl: to_timeout(second: ttl), timeout: timeout)
       end
 
     case result do
@@ -239,7 +225,7 @@ defmodule KadexSite.Network do
       id: id,
       k: state.k,
       replication_factor: state.replication_factor,
-      expire_interval: :timer.seconds(1),
+      expire_interval: to_timeout(second: 1),
       alpha: @alpha,
       stale_after: state.stale_after,
       refresh_interval: interval(state.refresh_ms),

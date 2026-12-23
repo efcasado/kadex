@@ -88,8 +88,8 @@ defmodule Kadex.Transport.UDP.CodecTest do
 
       assert Codec.encode({:nodes, @request_id, @from, [{@target, @ipv6}]}) ==
                {:ok,
-                <<1, 6, @header::binary, 1::16, @target::binary, 6, 0::16, 0::16, 0::16, 0::16,
-                  0::16, 0::16, 0::16, 1::16, 4001::16>>}
+                <<1, 6, @header::binary, 1::16, @target::binary, 6, 0::16, 0::16, 0::16, 0::16, 0::16, 0::16, 0::16,
+                  1::16, 4001::16>>}
     end
 
     test "rejects invalid messages" do
@@ -205,23 +205,19 @@ defmodule Kadex.Transport.UDP.CodecTest do
 
       assert Codec.decode(truncated) == {:error, :malformed}
 
-      assert Codec.decode(
-               <<1, 6, @header::binary, 1::16, @target::binary, 4, 127, 0, 0, 1, 0::16>>
-             ) == {:error, :malformed}
+      assert Codec.decode(<<1, 6, @header::binary, 1::16, @target::binary, 4, 127, 0, 0, 1, 0::16>>) ==
+               {:error, :malformed}
 
-      assert Codec.decode(
-               <<1, 6, @header::binary, 1::16, @target::binary, 5, 127, 0, 0, 1, 4000::16>>
-             ) == {:error, :malformed}
+      assert Codec.decode(<<1, 6, @header::binary, 1::16, @target::binary, 5, 127, 0, 0, 1, 4000::16>>) ==
+               {:error, :malformed}
 
       assert Codec.decode(<<valid::binary, 0>>) == {:error, :malformed}
 
-      assert Codec.decode(
-               <<1, 6, @header::binary, 2::16, @target::binary, 4, 127, 0, 0, 1, 4000::16>>
-             ) == {:error, :malformed}
+      assert Codec.decode(<<1, 6, @header::binary, 2::16, @target::binary, 4, 127, 0, 0, 1, 4000::16>>) ==
+               {:error, :malformed}
 
-      assert Codec.decode(
-               <<1, 6, @header::binary, 1::16, @target::binary, 4, 224, 0, 0, 1, 4000::16>>
-             ) == {:error, :malformed}
+      assert Codec.decode(<<1, 6, @header::binary, 1::16, @target::binary, 4, 224, 0, 0, 1, 4000::16>>) ==
+               {:error, :malformed}
     end
 
     test "copies identifiers out of the datagram" do

@@ -21,8 +21,7 @@ defmodule Kadex.StoreBackendCase do
       @backend unquote(backend)
       @init_opts unquote(init_opts)
 
-      defp expiry(time),
-        do: %Kadex.Store.Expiry{monotonic_ms: time, unix_ms: 1_900_000_000_000 + time}
+      defp expiry(time), do: %Kadex.Store.Expiry{monotonic_ms: time, unix_ms: 1_900_000_000_000 + time}
 
       setup do
         {:ok, state} = @backend.init(@init_opts)

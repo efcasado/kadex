@@ -187,15 +187,15 @@ defmodule Kadex.Transport.UDP do
   defp family?(address, %{family: :inet6}), do: tuple_size(address) == 8
 
   defp validate_open!(host, port, advertised_host) do
-    unless host in @wildcard_hosts or unicast?(host) do
+    if !(host in @wildcard_hosts or unicast?(host)) do
       raise ArgumentError, "expected :host to be a unicast or wildcard address tuple"
     end
 
-    unless is_integer(port) and port in 0..65_535 do
+    if !(is_integer(port) and port in 0..65_535) do
       raise ArgumentError, "expected :port to be an integer from 0 to 65535"
     end
 
-    unless unicast?(advertised_host) and tuple_size(advertised_host) == tuple_size(host) do
+    if !(unicast?(advertised_host) and tuple_size(advertised_host) == tuple_size(host)) do
       raise ArgumentError,
             "expected :advertised_host to be a unicast address of the same family as :host; " <>
               "it is required when :host is a wildcard address"

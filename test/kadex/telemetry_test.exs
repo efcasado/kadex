@@ -1,7 +1,8 @@
 defmodule Kadex.TelemetryTest do
   use ExUnit.Case, async: true
 
-  alias Kadex.{RoutingTable, Transport.LocalProcess}
+  alias Kadex.RoutingTable
+  alias Kadex.Transport.LocalProcess
 
   @events [
     [:kadex, :message, :sent],
@@ -116,8 +117,7 @@ defmodule Kadex.TelemetryTest do
     :ok = LocalProcess.deliver(self(), node, {:pong, request_id, peer_id})
     send(node, :resume)
 
-    assert_receive {[:kadex, :request, :timeout], %{duration: duration},
-                    %{request_id: ^request_id, type: :ping}}
+    assert_receive {[:kadex, :request, :timeout], %{duration: duration}, %{request_id: ^request_id, type: :ping}}
 
     assert System.convert_time_unit(duration, :native, :millisecond) >= 70
   end
@@ -134,8 +134,7 @@ defmodule Kadex.TelemetryTest do
     assert_received {[:kadex, :message, :sent], %{monotonic_time: _},
                      %{node_id: ^second_id, type: :ping, result: :ok, request_id: id}}
 
-    assert_received {[:kadex, :message, :received], _measurements,
-                     %{node_id: ^first_id, type: :ping, request_id: ^id}}
+    assert_received {[:kadex, :message, :received], _measurements, %{node_id: ^first_id, type: :ping, request_id: ^id}}
 
     assert_received {[:kadex, :routing_table, :changed], _measurements,
                      %{node_id: ^first_id, contact: ^second_contact, bucket: 0, change: :added}}
@@ -171,8 +170,7 @@ defmodule Kadex.TelemetryTest do
     assert_received {[:kadex, :lookup, :start], _measurements,
                      %{ref: ref, kind: :find_node, reason: :caller, target: ^id}}
 
-    assert_receive {[:kadex, :lookup, :stop], %{queries: 0},
-                    %{ref: ^ref, reason: :caller, result: []}}
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 0}, %{ref: ^ref, reason: :caller, result: []}}
   end
 
   test "an unanswered request times out and turns its contact stale", ids do
@@ -185,8 +183,7 @@ defmodule Kadex.TelemetryTest do
 
     assert Kadex.find_node(first, <<1::160>>, timeout: 1_000) == []
 
-    assert_received {[:kadex, :request, :timeout], %{duration: duration},
-                     %{contact: ^second_contact, type: :find_node}}
+    assert_received {[:kadex, :request, :timeout], %{duration: duration}, %{contact: ^second_contact, type: :find_node}}
 
     assert duration > 0
 
@@ -227,8 +224,7 @@ defmodule Kadex.TelemetryTest do
     for contact <- [older, newer] do
       assert {:ok, ^contact} = Kadex.ping(first, contact.endpoint)
 
-      assert_receive {[:kadex, :routing_table, :changed], _,
-                      %{node_id: ^id, change: :added, contact: ^contact}}
+      assert_receive {[:kadex, :routing_table, :changed], _, %{node_id: ^id, change: :added, contact: ^contact}}
     end
 
     assert {:ok, ^older} = Kadex.ping(first, older.endpoint)
@@ -290,8 +286,7 @@ defmodule Kadex.TelemetryTest do
                     %{node_id: ^id, ref: ref, kind: :find_node, reason: :refresh}},
                    1_000
 
-    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
-                    %{ref: ^ref, reason: :refresh, result: [^contact]}}
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{ref: ^ref, reason: :refresh, result: [^contact]}}
   end
 
   test "a replica repair has its own reason", %{first: id} = ids do
@@ -306,8 +301,7 @@ defmodule Kadex.TelemetryTest do
                     %{node_id: ^id, ref: ref, kind: :put, reason: :replication, target: ^key}},
                    1_000
 
-    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
-                    %{ref: ^ref, reason: :replication, result: {:ok, 2}}}
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{ref: ^ref, reason: :replication, result: {:ok, 2}}}
   end
 
   test "a caller exiting cancels its lookup", ids do
@@ -319,8 +313,7 @@ defmodule Kadex.TelemetryTest do
     assert_receive {LocalProcess, ^first, {:find_node, _, _, _}}
     Task.shutdown(caller, :brutal_kill)
 
-    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
-                    %{ref: ^ref, result: {:error, :cancelled}}}
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{ref: ^ref, result: {:error, :cancelled}}}
   end
 
   test "a caller exiting while its write is unanswered cancels it", ids do
@@ -333,8 +326,7 @@ defmodule Kadex.TelemetryTest do
     assert_receive {LocalProcess, ^first, {:store, _, _, _, _, "value"}}
     Task.shutdown(caller, :brutal_kill)
 
-    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
-                    %{kind: :put, result: {:error, :cancelled}}}
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{kind: :put, result: {:error, :cancelled}}}
   end
 
   test "reads and writes report the result of each lookup", ids do
@@ -350,12 +342,10 @@ defmodule Kadex.TelemetryTest do
 
     assert {:ok, "value"} = Kadex.get(second, key)
 
-    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
-                    %{kind: :find_value, target: ^key, result: {:ok, "value"}}}
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{kind: :find_value, target: ^key, result: {:ok, "value"}}}
 
     assert {:ok, 2} = Kadex.delete(second, key)
 
-    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
-                    %{kind: :delete, target: ^key, result: {:ok, 2}}}
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{kind: :delete, target: ^key, result: {:ok, 2}}}
   end
 end

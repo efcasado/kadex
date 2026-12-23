@@ -4,14 +4,18 @@ defmodule Kadex.RoutingTableTest do
 
   import Kadex.Generators
 
-  alias Kadex.{Contact, ID, RoutingTable}
+  alias Kadex.Contact
+  alias Kadex.ID
+  alias Kadex.RoutingTable
   alias Kadex.Transport.LocalProcess
 
   defmodule PortTransport do
+    @moduledoc false
     def valid_endpoint?(port), do: is_integer(port)
   end
 
   defmodule OtherPortTransport do
+    @moduledoc false
     def valid_endpoint?(port), do: is_integer(port)
   end
 
@@ -618,7 +622,8 @@ defmodule Kadex.RoutingTableTest do
       [first, second] = for n <- [2, 3], do: Contact.new(<<n::160>>, PortTransport, n)
 
       table =
-        RoutingTable.new(@local_id)
+        @local_id
+        |> RoutingTable.new()
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(first)
@@ -632,7 +637,8 @@ defmodule Kadex.RoutingTableTest do
       [first, second] = for n <- [2, 3], do: Contact.new(<<n::160>>, PortTransport, n)
 
       table =
-        RoutingTable.new(@local_id, k: 1)
+        @local_id
+        |> RoutingTable.new(k: 1)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
 
@@ -760,11 +766,9 @@ defmodule Kadex.RoutingTableTest do
     end
   end
 
-  defp apply_model(%{local_id: id} = model, {:failure, id, _port, _elapsed}),
-    do: {:ignored, model}
+  defp apply_model(%{local_id: id} = model, {:failure, id, _port, _elapsed}), do: {:ignored, model}
 
-  defp apply_model(%{local_id: id} = model, command) when elem(command, 1) == id,
-    do: {:ok, model}
+  defp apply_model(%{local_id: id} = model, command) when elem(command, 1) == id, do: {:ok, model}
 
   defp apply_model(model, {:upsert, id, port}) do
     case model.contacts do

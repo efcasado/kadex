@@ -4,7 +4,8 @@ defmodule Kadex.StoreTest do
 
   import Kadex.Generators
 
-  alias Kadex.{ID, Store}
+  alias Kadex.ID
+  alias Kadex.Store
   alias Kadex.Store.Expiry
   alias Kadex.Store.Map, as: MapBackend
 
@@ -515,11 +516,9 @@ defmodule Kadex.StoreTest do
   defp run_model({:put, _, _, ttl, _}, model) when ttl <= 0, do: {{:error, :expired}, model}
   defp run_model({:delete, _, ttl, _}, model) when ttl <= 0, do: {{:error, :expired}, model}
 
-  defp run_model({:put, key, value, ttl, _elapsed}, model),
-    do: model_put(model, key, value, model.now + ttl)
+  defp run_model({:put, key, value, ttl, _elapsed}, model), do: model_put(model, key, value, model.now + ttl)
 
-  defp run_model({:delete, key, ttl, _elapsed}, model),
-    do: model_delete(model, key, model.now + ttl)
+  defp run_model({:delete, key, ttl, _elapsed}, model), do: model_delete(model, key, model.now + ttl)
 
   defp run_model({:get, key, _elapsed}, model), do: {model_get(model, key), model}
 
@@ -539,8 +538,7 @@ defmodule Kadex.StoreTest do
     end
   end
 
-  defp model_put_live(model, _key, _value, {:tombstone, _current_expiry}, _expires_at),
-    do: {{:error, :deleted}, model}
+  defp model_put_live(model, _key, _value, {:tombstone, _current_expiry}, _expires_at), do: {{:error, :deleted}, model}
 
   defp model_put_live(model, key, value, {:value, stored, current_expiry}, expires_at) do
     if stored == value do

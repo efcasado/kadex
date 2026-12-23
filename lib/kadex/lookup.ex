@@ -31,7 +31,8 @@ defmodule Kadex.Lookup do
   counts.
   """
 
-  alias Kadex.{Contact, ID}
+  alias Kadex.Contact
+  alias Kadex.ID
 
   @default_k 20
   @default_alpha 3
@@ -67,11 +68,11 @@ defmodule Kadex.Lookup do
   """
   @spec new(ID.t(), ID.t(), [Contact.t()], k: pos_integer(), alpha: pos_integer()) :: t()
   def new(local_id, target, contacts, opts \\ []) when is_list(contacts) and is_list(opts) do
-    unless ID.valid?(local_id) and ID.valid?(target) do
+    if !(ID.valid?(local_id) and ID.valid?(target)) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
-    unless Enum.all?(contacts, &valid_contact?/1) do
+    if !Enum.all?(contacts, &valid_contact?/1) do
       raise ArgumentError, "expected contacts with 20-byte identifiers"
     end
 
@@ -79,11 +80,11 @@ defmodule Kadex.Lookup do
     k = Keyword.fetch!(opts, :k)
     alpha = Keyword.fetch!(opts, :alpha)
 
-    unless is_integer(k) and k > 0 do
+    if !(is_integer(k) and k > 0) do
       raise ArgumentError, "expected a positive k"
     end
 
-    unless is_integer(alpha) and alpha > 0 do
+    if !(is_integer(alpha) and alpha > 0) do
       raise ArgumentError, "expected a positive alpha"
     end
 
@@ -103,11 +104,12 @@ defmodule Kadex.Lookup do
   def next_contacts(%__MODULE__{} = lookup) do
     slots = lookup.alpha - Enum.count(Map.values(lookup.contacts), &(elem(&1, 1) == :waiting))
 
-    contacts =
+    for_result =
       for {contact, :new} <- closest(lookup) do
         contact
       end
-      |> Enum.take(max(slots, 0))
+
+    contacts = Enum.take(for_result, max(slots, 0))
 
     {contacts, Enum.reduce(contacts, lookup, &put_status(&2, &1, :waiting))}
   end
@@ -167,10 +169,12 @@ defmodule Kadex.Lookup do
   """
   @spec result(t()) :: [Contact.t()]
   def result(%__MODULE__{} = lookup) do
-    for {contact, :responded} <- sorted(lookup) do
-      contact
-    end
-    |> Enum.take(lookup.k)
+    for_result =
+      for {contact, :responded} <- sorted(lookup) do
+        contact
+      end
+
+    Enum.take(for_result, lookup.k)
   end
 
   defp closest(lookup) do
