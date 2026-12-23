@@ -19,7 +19,6 @@ test("settings stay pending until reset applies them", async ({ page }) => {
   await k.selectOption("10");
   await expect(replicas).toHaveValue("10");
   await expect(replicas.locator("option")).toHaveCount(10);
-  await expect(page.locator(".settings-hint")).toBeVisible();
   const pendingRing = await page.locator(".stage-canvas").boundingBox();
   await page.locator(".site-header").click();
   await expect(k).toBeHidden();

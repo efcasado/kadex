@@ -99,21 +99,13 @@
   border-color: var(--accent);
 }
 
-#settings-note, .settings-hint {
+#settings-note {
   color: var(--accent-bright);
   margin: 0;
   font-size: var(--text-small);
 }
 
-.metrics .settings-actions {
-  flex: 0 0 100%;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  padding-left: 4px;
-}
-
-.settings-hint { color: var(--muted); }
+#reset { margin-left: auto; }
 
 /* Keep the active values in the layout and available to screen readers. */
 .stage-bar:has(#toggle-settings[aria-expanded="true"]) + #settings-note { clip-path: inset(50%); }
