@@ -280,17 +280,11 @@ defmodule Kadex.NodeTest do
       assert store(node).size == 0
     end
 
-    test "uses the receiver's replication factor for unheld keys only", %{node_id: node_id} do
-      node = start_node(k: 4, replication_factor: 1)
-      send_as(self(), node, {:store, @request_id, id(1), id(3), deadline(60_000), "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
+    test "takes a write beyond its replication factor but within k", %{node_id: node_id} do
+      node = start_node(k: 2, replication_factor: 1)
+      meet(node, self(), id(1))
 
-      send_as(self(), node, {:store, @request_id, id(9), id(7), deadline(60_000), "value"})
-      assert_node_sent(node, {:refused, @request_id, ^node_id})
-      send_as(self(), node, {:delete, @request_id, id(9), id(7), deadline(60_000)})
-      assert_node_sent(node, {:refused, @request_id, ^node_id})
-
-      send_as(self(), node, {:delete, @request_id, id(9), id(3), deadline(60_000)})
+      send_as(self(), node, {:store, @request_id, id(9), id(3), deadline(60_000), "value"})
       assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
     end
 
@@ -481,7 +475,7 @@ defmodule Kadex.NodeTest do
     end
 
     test "enforces admission settings", %{node_id: node_id} do
-      node = start_node(accept_deletes: false, max_value_size: 1, replication_factor: 1)
+      node = start_node(accept_deletes: false, max_value_size: 1, k: 1)
       deadline = System.system_time(:millisecond) + 60_000
 
       send_as(self(), node, {:delete, @request_id, id(9), id(3), deadline})
@@ -1691,6 +1685,133 @@ defmodule Kadex.NodeTest do
     end
   end
 
+  describe "repairing replicas" do
+    setup do
+      node = start_node(replication_interval: :timer.hours(24))
+      meet(node, self(), id(8))
+      %{node: node}
+    end
+
+    test "sends each entry with its own deadline to the closest nodes", %{node: node} do
+      deadline = deadline(60_000)
+      hold(node, {:store, @request_id, id(8), id(10), deadline, "value"})
+      hold(node, {:delete, @request_id, id(8), id(11), deadline})
+      before = {entry(node, id(10)), entry(node, id(11))}
+
+      start_repair(node)
+
+      sent =
+        for key <- [id(10), id(11)] do
+          assert_node_sent(node, {:find_node, request_id, _node_id, ^key})
+          send_as(self(), node, {:nodes, request_id, id(8), []})
+
+          assert_receive {LocalProcess, ^node, write}
+                         when elem(write, 3) == key and tuple_size(write) > 4
+
+          send_as(self(), node, {:accepted, elem(write, 1), id(8), deadline})
+          put_elem(write, 1, @request_id)
+        end
+
+      assert Enum.sort(sent) == [
+               {:delete, @request_id, @target, id(11), deadline},
+               {:store, @request_id, @target, id(10), deadline, "value"}
+             ]
+
+      eventually(fn -> :sys.get_state(node).lookups == %{} end)
+      assert {entry(node, id(10)), entry(node, id(11))} == before
+      refute_received {LocalProcess, ^node, _message}
+    end
+
+    test "sends nothing when the entry changed during the lookup", %{node: node} do
+      hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
+      start_repair(node)
+      assert_node_sent(node, {:find_node, request_id, _node_id, key})
+      hold(node, {:delete, @request_id, id(8), key, deadline(60_000)})
+      send_as(self(), node, {:nodes, request_id, id(8), []})
+
+      eventually(fn -> :sys.get_state(node).lookups == %{} end)
+      refute_received {LocalProcess, ^node, _message}
+      assert {:tombstone, _expiry} = entry(node, key)
+    end
+
+    test "skips an entry that expired before its turn", %{node: node} do
+      hold(node, {:store, @request_id, id(8), id(10), deadline(300), "value"})
+      eventually(fn -> Store.get(store(node), id(10), now()) == :error end)
+      assert store(node).size == 1
+
+      start_repair(node)
+      assert %{lookups: lookups, replication_queue: []} = :sys.get_state(node)
+      assert lookups == %{}
+    end
+
+    test "sends ten entries at a time and lets a round finish before another", %{node: node} do
+      for n <- 10..21,
+          do: hold(node, {:store, @request_id, id(8), id(n), deadline(60_000), "value"})
+
+      start_repair(node)
+      queries = for _entry <- 1..10, do: assert_node_sent(node, {:find_node, _, _, _})
+      assert [_, _] = waiting = :sys.get_state(node).replication_queue
+
+      start_repair(node)
+      assert :sys.get_state(node).replication_queue == waiting
+      refute_received {LocalProcess, ^node, _message}
+
+      {LocalProcess, ^node, {:find_node, request_id, _node_id, key}} = hd(queries)
+      send_as(self(), node, {:nodes, request_id, id(8), []})
+      assert_node_sent(node, {:store, write_id, _node_id, ^key, deadline, "value"})
+      send_as(self(), node, {:accepted, write_id, id(8), deadline})
+      next = hd(waiting)
+      assert_node_sent(node, {:find_node, _request_id, _node_id, ^next})
+      assert :sys.get_state(node).replication_queue == tl(waiting)
+    end
+
+    test "drops a value that a delete didn't reach", %{node: node} do
+      hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
+      start_repair(node)
+      assert_node_sent(node, {:find_node, request_id, _node_id, key})
+      send_as(self(), node, {:nodes, request_id, id(8), []})
+      assert_node_sent(node, {:store, write_id, _node_id, ^key, _deadline, "value"})
+      send_as(self(), node, {:deleted, write_id, id(8)})
+
+      eventually(fn -> store(node).size == 0 end)
+    end
+
+    test "keeps its value on a delete when it takes no deletes" do
+      node = start_node(replication_interval: :timer.hours(24), accept_deletes: false)
+      meet(node, self(), id(8))
+      hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
+      start_repair(node)
+      assert_node_sent(node, {:find_node, request_id, _node_id, key})
+      send_as(self(), node, {:nodes, request_id, id(8), []})
+      assert_node_sent(node, {:store, write_id, _node_id, ^key, _deadline, "value"})
+      send_as(self(), node, {:deleted, write_id, id(8)})
+
+      eventually(fn -> :sys.get_state(node).lookups == %{} end)
+      assert store(node).size == 1
+    end
+
+    test "starts at a random time within one interval, then keeps to the interval", %{node: node} do
+      %{replication_timer: timer} = :sys.get_state(node)
+      assert Process.read_timer(timer) in 0..:timer.hours(24)
+
+      send(node, {:timeout, make_ref(), :replicate})
+      assert :sys.get_state(node).replication_timer == timer
+
+      start_repair(node)
+      left = Process.read_timer(:sys.get_state(node).replication_timer)
+      assert left in (:timer.hours(24) - 1_000)..:timer.hours(24)
+    end
+
+    test "is off by default" do
+      node = start_node()
+      meet(node, self(), id(8))
+      hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
+      send(node, {:timeout, nil, :replicate})
+      assert %{replication_timer: nil, lookups: lookups} = :sys.get_state(node)
+      assert lookups == %{}
+    end
+  end
+
   describe "ping/2" do
     test "returns the contact of the node that answered", %{node: node, node_id: node_id} do
       test = self()
@@ -1975,6 +2096,9 @@ defmodule Kadex.NodeTest do
             [transport: LocalProcess, request_timeout: 100, refresh_interval: 100],
             [transport: LocalProcess, refresh_interval: 0xFFFF_FFFF],
             [transport: LocalProcess, request_timeout: 0xFFFF_FFFF, refresh_interval: :infinity],
+            [transport: LocalProcess, replication_interval: 0],
+            [transport: LocalProcess, request_timeout: 100, replication_interval: 100],
+            [transport: LocalProcess, replication_interval: 0xFFFF_FFFF],
             [transport: LocalProcess, id: <<1>>],
             [transport: LocalProcess, port: 1],
             [transport: LocalProcess, store: Kadex.ID],
@@ -2043,6 +2167,14 @@ defmodule Kadex.NodeTest do
     assert_peer_receives(peer, node, {:pong, _request_id, _node_id})
     peer
   end
+
+  defp hold(node, write) do
+    send_as(self(), node, write)
+    assert_node_sent(node, {:accepted, @request_id, _node_id, _deadline})
+  end
+
+  defp start_repair(node),
+    do: send(node, {:timeout, :sys.get_state(node).replication_timer, :replicate})
 
   defp answer_rounds(node, next, queries) when queries <= 40 do
     %{requests: requests} = :sys.get_state(node)

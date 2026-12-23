@@ -244,6 +244,17 @@ defmodule Kadex.Store do
   end
 
   @doc """
+  Removes the entry under `key`, if any, without leaving a tombstone.
+  """
+  @spec drop(t(), ID.t()) :: t()
+  def drop(%__MODULE__{} = store, key) do
+    case fetch(store, key) do
+      {:ok, _entry} -> delete_entry(store, key)
+      :error -> store
+    end
+  end
+
+  @doc """
   Returns the value stored under `key`.
 
   Returns `{:ok, value}` for a live value, `:deleted` for a live tombstone,
@@ -260,17 +271,32 @@ defmodule Kadex.Store do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
-    case fetch(store, key) do
-      {:ok, {:value, value, expires_at}} ->
-        if expires_at.monotonic_ms <= now, do: :error, else: {:ok, value}
-
-      {:ok, {:tombstone, expires_at}} ->
-        if expires_at.monotonic_ms <= now, do: :error, else: :deleted
-
-      :error ->
-        :error
+    case entry(store, key, now) do
+      {:ok, {:value, value, _expiry}} -> {:ok, value}
+      {:ok, {:tombstone, _expiry}} -> :deleted
+      :error -> :error
     end
   end
+
+  @doc """
+  Returns `{:ok, entry}` with the live value or tombstone under `key` and its
+  expiry, or `:error` when the key is missing or its entry expired at or
+  before `now`.
+  """
+  @spec entry(t(), ID.t(), now :: integer()) :: {:ok, entry()} | :error
+  def entry(%__MODULE__{} = store, key, now) when is_integer(now) do
+    with {:ok, entry} <- fetch(store, key) do
+      if expired?(entry, now), do: :error, else: {:ok, entry}
+    end
+  end
+
+  @doc """
+  Returns the keys of every entry, tombstones and expired entries included,
+  in no particular order.
+  """
+  @spec keys(t()) :: [ID.t()]
+  def keys(%__MODULE__{} = store),
+    do: store.backend.fold(store.backend_state, [], fn {key, _entry}, keys -> [key | keys] end)
 
   @doc """
   Drops every entry that expired at or before `now` and returns the store.

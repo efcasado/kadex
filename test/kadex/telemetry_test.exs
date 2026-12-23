@@ -290,6 +290,22 @@ defmodule Kadex.TelemetryTest do
                     %{ref: ^ref, reason: :refresh, result: [^contact]}}
   end
 
+  test "a replica repair has its own reason", %{first: id} = ids do
+    first = start_node(id, replication_interval: 150)
+    second = start_node(ids.second)
+    contact = Kadex.contact(second)
+    assert {:ok, ^contact} = Kadex.ping(first, contact.endpoint)
+    key = <<1::160>>
+    assert {:ok, 2} = Kadex.put(first, key, "value")
+
+    assert_receive {[:kadex, :lookup, :start], _measurements,
+                    %{node_id: ^id, ref: ref, kind: :put, reason: :replication, target: ^key}},
+                   1_000
+
+    assert_receive {[:kadex, :lookup, :stop], %{queries: 1},
+                    %{ref: ^ref, reason: :replication, result: {:ok, 2}}}
+  end
+
   test "a caller exiting cancels its lookup", ids do
     first = start_node(ids.first, request_timeout: 2_000)
     :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})

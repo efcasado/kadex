@@ -146,6 +146,9 @@ The `:kind` is `:find_node`, `:find_value`, `:put` or `:delete`. A local read
 that needs no lookup emits neither event.
 
 The `:reason` is `:join` for lookups made by `Kadex.join/3`, `:refresh` for
-idle bucket refreshes and `:caller` for direct calls. A refresh reports
-the contacts it found as `:result`. For a caller the result is the reply,
+idle bucket refreshes, `:replication` for replica repairs and `:caller` for
+direct calls. A refresh reports the contacts it found as `:result`. A repair
+is a `:put` or a `:delete` and reports the same results, counting the node's
+own copy when it is among the closest, or `{:error, :cancelled}` if the entry
+changed or expired during the lookup. For a caller the result is the reply,
 or `{:error, :cancelled}` if the node observed the caller exit first.
