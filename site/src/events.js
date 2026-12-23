@@ -164,7 +164,7 @@ export function createEventLog({ list, announcement, labelForKey, linkToRing, cl
       kind: change, keys: [node.key], detail: failure || detail, title: failure || title,
       status: failure ? "is-error" : null,
     });
-    if (failure) announce(row);
+    if (failure || change === "stopped") announce(row);
   }
 
   function pair(requestId, on) {

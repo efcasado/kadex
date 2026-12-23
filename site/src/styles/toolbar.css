@@ -39,7 +39,6 @@
   text-transform: uppercase;
 }
 
-.metrics strong,
 .metrics select {
   font: 14px var(--mono);
   font-variant-numeric: tabular-nums;
@@ -51,7 +50,6 @@
 }
 
 .metrics label.replicas { width: 82px; }
-.metrics > div span { line-height: 11px; }
 
 .metrics label span {
   position: absolute;
@@ -100,6 +98,7 @@
   font-size: var(--text-small);
 }
 
+.settings-actions { display: contents; }
 .settings-hint { display: none; }
 
 #settings-note:not(:empty) {

@@ -29,9 +29,10 @@ stay in the browser. Reloading clears the network.
 ## Change the cluster
 
 Choose **K**, **Replicas**, **Refresh**, **Repair**, **Check after**,
-**Stale after** and **Latency** in the toolbar. On phones, tap the sliders beside the node count to open the
-[settings popover](docs/playground-settings.png) over the store controls.
-Tap outside it or press Escape to close it without losing your edits.
+**Stale after** and **Latency** in the toolbar. On phones and tablets, tap
+the sliders button to open them, along with **Reset**, in the [settings
+popover](docs/playground-settings.png) over the store controls. Tap outside
+it or press Escape to close it without losing your edits.
 Changes stay pending until you press **Reset**, which clears the data and
 starts five nodes with the selected settings. Nodes added later inherit
 them too.
@@ -40,6 +41,11 @@ them too.
 a join in progress. You can add more nodes, inspect or stop them, reset the
 cluster or run a store operation while nodes join. The playground chooses a
 random node that has finished joining to start each store operation.
+**Stop node** stops a random node that has finished joining, whether or not
+it holds a key. To choose the node yourself, stop it from its inspector.
+Stopped nodes leave without telling the others and stay on the ring as red
+dashed outlines for 25 seconds. You can stop them all, then add nodes to
+start again.
 The playground supports up to 32 nodes, including joins in progress.
 See the full ring on [desktop](docs/playground-32-desktop.png) and
 [mobile](docs/playground-32-mobile.png).

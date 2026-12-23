@@ -16,19 +16,12 @@
   .tagline { display: none; }
 }
 
-@media (min-width: 801px) and (max-width: 900px) {
-  .metrics { gap: var(--space-sm); }
-  .metrics label.refresh, .metrics label.latency { width: 78px; }
-  .metrics label.check, .metrics label.stale { width: 100px; }
-  .stage-actions .button { padding: 0 9px; }
-}
-
 @media (max-width: 720px) {
   .site-shell { width: calc(100% - 32px); }
   .site-header { height: 58px; }
   .stage-bar { padding: 4px 0 12px; --bar-gap: 10px; }
   .metrics { gap: var(--space-sm); }
-  .metrics strong, .metrics select, .field input { font-size: var(--text-control); }
+  .metrics select, .field input { font-size: var(--text-control); }
   .stage-actions { gap: var(--space-sm); }
   .stage-bar .button { padding: 0 9px; gap: var(--space-xs); font-size: var(--text-small); border-radius: var(--radius-sm); }
   .store-form { gap: var(--space-sm); }
@@ -77,7 +70,7 @@
   .site-footer { text-wrap: balance; line-height: 1.6; }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 1100px) {
   .stage-bar {
     position: relative;
     display: grid;
@@ -95,8 +88,7 @@
     border-width: 1px 0 0 1px;
     background: var(--surface-raised);
   }
-  #cluster { gap: var(--space-lg); }
-  #cluster:has(#toggle-settings[aria-expanded="false"]) + #cluster-settings { display: none; }
+  #toggle-settings[aria-expanded="false"] + #cluster-settings { display: none; }
   /* Overlay the store row without displacing the ring. */
   .store-form, #cluster-settings { grid-area: 2 / 1 / 3 / -1; }
   .store-form { width: 100%; }
@@ -105,8 +97,8 @@
     position: absolute;
     inset: calc(6px - var(--bar-gap)) 0 auto;
     z-index: 3;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: var(--space-sm);
     padding: 8px;
     border: 1px solid var(--line-strong);
@@ -114,19 +106,26 @@
     background: var(--surface-raised);
     box-shadow: var(--shadow-popover);
   }
-  #cluster-settings label { width: auto; }
-  #cluster:has(.is-pending) + #cluster-settings .settings-hint {
-    display: block;
-    grid-column: 1 / -1;
-    height: auto;
-    padding: 2px 4px;
+  /* Four settings, then three, sized to their labels. */
+  #cluster-settings label { flex: 1 1 16%; width: auto; }
+  #cluster-settings .replicas { flex-basis: 26%; }
+  #cluster-settings .refresh, #cluster-settings .latency { flex-basis: 25%; }
+  #cluster-settings .repair { flex-basis: 22%; }
+  #cluster-settings .check, #cluster-settings .stale { flex-basis: 32%; }
+  .settings-actions {
+    display: flex;
+    flex: 0 0 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 4px;
   }
+  .settings-hint { display: block; color: var(--muted); }
   /* Keep the active values in the layout and available to screen readers. */
   .stage-bar:has(#toggle-settings[aria-expanded="true"]) + #settings-note { clip-path: inset(50%); }
 }
 
 @media (max-width: 560px) {
-  #cluster-settings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   /* Leave the outer key badges clear of the three-row settings popover. */
   .workspace:has(.is-dense) { margin-top: 72px; }
 }
