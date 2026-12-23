@@ -61,11 +61,45 @@ defmodule Kadex.NodeClusterTest do
     end
   end
 
-  describe "replacing every holder of a value after its writer left" do
-    @originals for n <- 1..6, do: :crypto.hash(:sha, <<n>>)
-    @newcomers for n <- 7..9, do: :crypto.hash(:sha, <<n>>)
-    @key ID.from_key("city")
+  @originals for n <- 1..6, do: :crypto.hash(:sha, <<n>>)
+  @newcomers for n <- 7..9, do: :crypto.hash(:sha, <<n>>)
+  @key ID.from_key("city")
 
+  test "two halves that marked each other stale find each other at the next lookup" do
+    {left, right} = Enum.split(@originals, 3)
+
+    with_cluster(@originals, [k: 20, replication_factor: 3, stale_after: 1], fn nodes ->
+      join(nodes, @originals, 1)
+      assert Node.put(nodes[hd(right)], @key, "Madrid", ttl: 60_000) == {:ok, 3}
+
+      for {ours, theirs} <- [{left, right}, {right, left}], id <- ours do
+        mark_stale(nodes[id], for(other <- theirs, do: Node.contact(nodes[other])))
+        assert stale_count(nodes[id]) == 3
+      end
+
+      for id <- @originals, do: Node.find_node(nodes[id], id)
+      eventually(fn -> Enum.all?(@originals, &(stale_count(nodes[&1]) == 0)) end)
+      for id <- @originals, do: assert(Node.get(nodes[id], @key) == {:ok, "Madrid"})
+    end)
+  end
+
+  defp mark_stale(node, contacts) do
+    :sys.replace_state(node, fn state ->
+      Enum.reduce(contacts, state, fn contact, state ->
+        {:stale, table} = RoutingTable.record_failure(state.table, contact, now())
+        %{state | table: table}
+      end)
+    end)
+  end
+
+  defp stale_count(node) do
+    table = :sys.get_state(node).table
+
+    for({_, contacts, _} <- RoutingTable.buckets(table), contact <- contacts, do: contact)
+    |> Enum.count(&RoutingTable.stale?(table, &1))
+  end
+
+  describe "replacing every holder of a value after its writer left" do
     test "keeps the value and its deadline when nodes repair" do
       replace_holders([replication_interval: 200], fn nodes, live, deadline ->
         closest = live |> Enum.sort_by(&ID.distance(&1, @key)) |> Enum.take(3)

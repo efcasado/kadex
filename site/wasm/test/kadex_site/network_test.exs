@@ -330,6 +330,15 @@ defmodule KadexSite.NetworkTest do
     assert [_replacement] = Enum.uniq(new)
   end
 
+  test "stale after sets how many failures rule a contact out" do
+    assert %{snapshot: %{stale_after: 1, nodes: [source, target]}} = reset(2, stale_after: 1)
+    assert %{ok: true} = call(["remove_node", target.key])
+    assert %{missing: true} = call(["get", "missing"])
+
+    assert %{inspection: inspection} = call(["inspect", source.key])
+    assert %{failures: 1, stale: true} = first_contact(inspection, target.key)
+  end
+
   test "invalid reset settings leave the current cluster and data intact" do
     assert %{ok: true} = reset(1)
     assert %{count: 1} = put("city", "Madrid")
@@ -339,6 +348,10 @@ defmodule KadexSite.NetworkTest do
     end
 
     for k <- [0, 21, 1.5, "4"], do: assert({:error, _} = reset(0, k: k))
+
+    for stale_after <- [0, 6, 1.5, "2", nil] do
+      assert {:error, _} = reset(0, stale_after: stale_after)
+    end
 
     for repair <- [0, 14_999, 3_600_001, "on", nil] do
       assert {:error, _} = reset(0, repair: repair)
@@ -408,6 +421,7 @@ defmodule KadexSite.NetworkTest do
       Keyword.get(opts, :refresh, 30_000),
       Keyword.get(opts, :repair, "off"),
       Keyword.get(opts, :check, 7_500),
+      Keyword.get(opts, :stale_after, 2),
       Keyword.get(opts, :latency, 0)
     ])
   end

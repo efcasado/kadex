@@ -101,6 +101,15 @@
                 <option value="900000">15m</option>
               </select>
             </label>
+            <label class="stale" title="Failed requests in a row before a node stops using a contact">
+              <span>Stale after</span>
+              <select id="cluster-stale-after" aria-label="Stale after failed requests" disabled>
+                <option>1</option>
+                <option selected>2</option>
+                <option>3</option>
+                <option>5</option>
+              </select>
+            </label>
             <label class="latency" title="One-way delay for every message">
               <span>Latency</span>
               <select id="cluster-latency" aria-label="One-way message latency" disabled>

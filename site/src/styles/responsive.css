@@ -19,7 +19,7 @@
 @media (min-width: 801px) and (max-width: 900px) {
   .metrics { gap: var(--space-sm); }
   .metrics label.refresh, .metrics label.latency { width: 78px; }
-  .metrics label.check { width: 100px; }
+  .metrics label.check, .metrics label.stale { width: 100px; }
   .stage-actions .button { padding: 0 9px; }
 }
 
@@ -106,7 +106,7 @@
     inset: calc(6px - var(--bar-gap)) 0 auto;
     z-index: 3;
     display: grid;
-    grid-template-columns: 0.7fr 1fr 1fr 0.85fr 1.3fr 1fr;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--space-sm);
     padding: 8px;
     border: 1px solid var(--line-strong);
@@ -127,6 +127,8 @@
 
 @media (max-width: 560px) {
   #cluster-settings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* Leave the outer key badges clear of the three-row settings popover. */
+  .workspace:has(.is-dense) { margin-top: 72px; }
 }
 
 @media (max-width: 420px) {
@@ -135,8 +137,6 @@
   /* Keep the endpoints and timing when the packet target cannot fit. */
   .log-row[data-request] .log-detail { display: none; }
   .log-duration { grid-column: 5; }
-  /* Leave the outer key badges clear of the two-row settings popover. */
-  .workspace:has(.is-dense) { margin-top: 32px; }
 }
 
 @media (max-width: 380px) {

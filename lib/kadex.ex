@@ -68,10 +68,12 @@ defmodule Kadex do
       must exceed it.
     * `:stale_after` - the failed requests in a row that make a contact
       stale. Defaults to 5, so a dead contact gives way after five request
-      timeouts, while a live one rarely misses five replies in a row. See
+      timeouts, while a live one rarely misses five replies in a row. A lookup
+      pings stale contacts instead of waiting for them. See
       [How Kadex works](how-kadex-works.md#when-a-bucket-is-full).
     * `:check_after` - how long, in milliseconds, a contact that replied
-      is spared from liveness probes. Defaults to 900,000, 15 minutes. See
+      is spared from the liveness probes of a full bucket. Defaults to
+      900,000, 15 minutes. See
       [How Kadex works](how-kadex-works.md#probes).
     * `:refresh_interval` - how long, in milliseconds, a bucket can go
       without a lookup before the node refreshes it, or `:infinity` to never
@@ -86,8 +88,7 @@ defmodule Kadex do
       timeout. The node sends a few entries at a time, so a round over a large
       store can take longer than the interval, and the next one then waits.
       Repair with a low `:replication_factor`: the traffic grows with its
-      square.
-      Defaults to `:infinity`.
+      square. Defaults to `:infinity`.
     * `:store` - the `Kadex.Store` backend module, or `{module, opts}` to
       pass `opts` to its `init/1`. Defaults to `Kadex.Store.Map`.
     * `:max_value_size` - the largest value, in bytes, the node stores,
@@ -262,8 +263,8 @@ defmodule Kadex do
   Pings the node at `endpoint` and returns its contact.
 
   Any identifier may answer, so this also finds the identifier of a node
-  known only by its endpoint. The node upserts the contact that answers,
-  but neither counts a failure nor resets one, since the ping names an
+  known only by its endpoint. The node upserts the contact that answers and
+  resets its failures, but a ping that fails counts none, since it names an
   endpoint rather than a contact. Returns `{:error, :timeout}` when no reply
   arrives within the node's request timeout, or at once when the transport
   cannot deliver the ping. Raises in the caller when the endpoint is

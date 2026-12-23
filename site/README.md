@@ -28,8 +28,8 @@ stay in the browser. Reloading clears the network.
 
 ## Change the cluster
 
-Choose **K**, **Replicas**, **Refresh**, **Repair**, **Check after** and
-**Latency** in the toolbar. On phones, tap the sliders beside the node count to open the
+Choose **K**, **Replicas**, **Refresh**, **Repair**, **Check after**,
+**Stale after** and **Latency** in the toolbar. On phones, tap the sliders beside the node count to open the
 [settings popover](docs/playground-settings.png) over the store controls.
 Tap outside it or press Escape to close it without losing your edits.
 Changes stay pending until you press **Reset**, which clears the data and
@@ -61,6 +61,10 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
 - **Check after** sets how long a reply protects a contact from a full-bucket
   liveness probe. The playground defaults to 7.5 seconds. **0s** removes
   this protection. Pings still need a reason to run.
+- **Stale after** sets how many requests in a row a contact must fail before
+  the node stops using it. The playground defaults to 2, the library to 5.
+  The node inspector shows the failure count, then **!** for a stale contact.
+  Lookups then ping it instead of waiting for it, in case it comes back.
 - **Latency** sets a fixed one-way delay for every message. Choose **Off**,
   **50ms**, **100ms**, **250ms**, **500ms** (default), **1s** or **2s**.
   At 500 ms, a ping and its reply take about a second in total. With
@@ -144,7 +148,7 @@ therefore includes local writes, evictions and tombstones. The event never
 contains the stored value.
 
 Packets travel for the selected latency regardless of distance on the ring.
-The demo uses `alpha: 2` and `stale_after: 2`. Each request gets a round trip
+The demo uses `alpha: 2`. Each request gets a round trip
 plus 300 ms before timing out. Longer operations also get more time at high
 latencies. To use the library's maintenance defaults,
 choose **Refresh 1h** (`refresh_interval`) and **Check after 15m** (`check_after`).

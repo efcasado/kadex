@@ -48,6 +48,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(refresh).toBeVisible();
   await expect(refresh).toHaveValue("30000");
   await expect(repair).toHaveValue("off");
+  await expect(page.locator("#cluster-stale-after")).toHaveValue("2");
   await expect(checkAfter).toHaveValue("7500");
   await expect(toggleSettings).toBeHidden();
   await expect(latency).toHaveValue("500");
@@ -149,7 +150,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("#cluster-settings")).toBeHidden();
   await toggleSettings.click();
-  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(6);
+  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(7);
   const valueSize = await k.evaluate((select) => parseFloat(getComputedStyle(select).fontSize));
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(800);
@@ -393,9 +394,10 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
   await page.goto("./", { waitUntil: "commit" });
   const run = page.locator("#run");
   await expect(run).toBeEnabled({ timeout: 90_000 });
-  await page.locator("#cluster-refresh").selectOption("off");
+  await page.locator("#cluster-refresh").selectOption("15000");
   await page.locator("#cluster-repair").selectOption("15000");
-  await expect(page.locator("#settings-note")).toContainText("Repair Off");
+  await page.locator("#cluster-stale-after").selectOption("1");
+  await expect(page.locator("#settings-note")).toContainText("Repair Off · Stale after 2");
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();
   await expect(run).toBeEnabled();
@@ -407,9 +409,12 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
   await copies.first().click();
   await page.locator("#remove-node").click();
   await expect(copies).toHaveCount(2);
+  await expect(page.locator(".node.is-ghost")).toHaveCount(1);
   await expect(copies).toHaveCount(3, { timeout: 40_000 });
   await expect(page.locator("#log")).toContainText("repair", { timeout: 40_000 });
   await expect(page.locator("#log .log-row", { hasText: "repair" }).first()).toContainText("city · 3 copies");
+  // Its former contacts still ping it, but it leaves the ring.
+  await expect(page.locator(".node.is-ghost")).toHaveCount(0, { timeout: 30_000 });
 });
 
 test("joins overlap, respect the cap and cannot leak across reset", async ({ page }) => {
@@ -494,7 +499,7 @@ test("mobile settings overlay the store without moving the ring or closing the i
     const before = await ring.boundingBox();
     await toggle.click();
     await expect(form).toBeHidden();
-    await expect(panel.locator("select:visible")).toHaveCount(6);
+    await expect(panel.locator("select:visible")).toHaveCount(7);
     expect(await ring.boundingBox()).toEqual(before);
     const box = await panel.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);
@@ -579,6 +584,17 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
       await page.screenshot({ path: `docs/playground-32-${view}.png`, fullPage: true });
       if (width === 1440) await page.locator("#close-inspector").click();
     }
+  }
+
+  for (const width of [320, 430, 480]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.locator("#toggle-settings").click();
+    const panel = await page.locator("#cluster-settings").boundingBox();
+    const top = await live.locator(".node-core").evaluateAll((cores) =>
+      Math.min(...cores.map((core) => core.getBoundingClientRect().top)),
+    );
+    expect(panel.y + panel.height, `settings over the ring at ${width}px`).toBeLessThan(top);
+    await page.locator("#toggle-settings").click();
   }
 
   await page.setViewportSize({ width: 320, height: 800 });

@@ -625,13 +625,12 @@ defmodule Kadex.Node do
         if ID.valid?(sender_id) do
           Process.cancel_timer(request.timer)
 
-          GenServer.reply(
-            from,
-            {:ok, %Contact{id: sender_id, transport: state.transport, endpoint: endpoint}}
-          )
+          contact = %Contact{id: sender_id, transport: state.transport, endpoint: endpoint}
+          GenServer.reply(from, {:ok, contact})
 
           %{state | requests: Map.delete(state.requests, request_id)}
           |> heard_from(sender_id, endpoint)
+          |> replied(contact)
         else
           state
         end
@@ -664,9 +663,15 @@ defmodule Kadex.Node do
             %Contact{id: id, transport: state.transport, endpoint: pair_endpoint}
           end
 
-        %{state | requests: Map.delete(state.requests, request_id)}
-        |> heard_from(sender_id, endpoint)
-        |> replied(request.contact)
+        state =
+          %{state | requests: Map.delete(state.requests, request_id)}
+          |> heard_from(sender_id, endpoint)
+          |> replied(request.contact)
+
+        {stale, contacts} = Enum.split_with(contacts, &RoutingTable.stale?(state.table, &1))
+
+        state
+        |> probe_all(stale)
         |> update_lookup(ref, &Lookup.put_reply(&1, request.contact, contacts))
         |> send_queries(ref)
 
@@ -790,7 +795,7 @@ defmodule Kadex.Node do
 
   defp closest_pairs(state, target, except_id) do
     state
-    |> closest_fresh_first(target, except_id)
+    |> closest_contacts(target, except_id)
     |> Enum.map(&{&1.id, &1.endpoint})
   end
 
@@ -891,7 +896,8 @@ defmodule Kadex.Node do
 
   defp start_lookup(state, target, owner, timeout, kind, extra) do
     ref = make_ref()
-    closest = closest_fresh_first(state, target)
+    closest = closest_contacts(state, target)
+    state = probe_all(state, RoutingTable.closest_to(state.table, target) -- closest)
 
     entry =
       Map.merge(
@@ -1254,28 +1260,23 @@ defmodule Kadex.Node do
      Map.put(metadata, :node_id, state.id)}
   end
 
-  # The closest contacts to the target, other than `except_id`: the `k`
-  # closest that are not stale, or with stale ones too when fewer than `k`
-  # are fresh, in distance order.
-  defp closest_fresh_first(state, target, except_id \\ nil) do
-    candidates =
+  # The `k` closest contacts to the target, other than `except_id`. Stale ones
+  # count only when no fresh one is left.
+  defp closest_contacts(state, target, except_id \\ nil) do
+    contacts =
       state.table
       |> RoutingTable.closest_to(target, @buckets * state.k)
       |> Enum.reject(&(&1.id == except_id))
 
-    fresh =
-      candidates
-      |> Stream.reject(&RoutingTable.stale?(state.table, &1))
-      |> Enum.take(state.k)
-
-    if length(fresh) == state.k do
-      fresh
-    else
-      (fresh ++ Enum.reject(candidates, &(&1 in fresh)))
-      |> Enum.take(state.k)
-      |> Enum.sort_by(&ID.distance(target, &1.id))
+    case Enum.reject(contacts, &RoutingTable.stale?(state.table, &1)) do
+      [] -> Enum.take(contacts, state.k)
+      fresh -> Enum.take(fresh, state.k)
     end
   end
+
+  # A lookup pings the stale contacts it would have asked, so it doesn't wait
+  # for a dead one, and one that recovered is back for the next lookup.
+  defp probe_all(state, stale), do: Enum.reduce(stale, state, &probe(&2, &1))
 
   # Upserts a peer heard from directly. A claim on a stale identifier from
   # another endpoint probes the old one, and a new identifier waiting for a

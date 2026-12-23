@@ -1303,7 +1303,7 @@ defmodule Kadex.NodeTest do
       assert RoutingTable.stale?(table(node), contact(id(1), self()))
     end
 
-    test "neither counts nor resets on a ping to an endpoint" do
+    test "resets on a reply to a ping to an endpoint, but counts no failure" do
       node = start_node(request_timeout: 100, stale_after: 1)
       make_stale(node, id(1))
       test = self()
@@ -1313,10 +1313,10 @@ defmodule Kadex.NodeTest do
       send_as(self(), node, {:pong, request_id, id(1)})
 
       assert {:ok, _contact} = Task.await(task)
-      assert RoutingTable.stale?(table(node), contact(id(1), self()))
+      assert RoutingTable.failures(table(node), contact(id(1), self())) == 0
       assert {:error, :timeout} = Node.ping(node, self(), timeout: 1_000)
       assert_node_sent(node, {:ping, _request_id, _node_id})
-      assert RoutingTable.stale?(table(node), contact(id(1), self()))
+      assert RoutingTable.failures(table(node), contact(id(1), self())) == 0
     end
 
     test "pings a stale contact back when it sends a request, and resets on the reply",
@@ -1495,31 +1495,20 @@ defmodule Kadex.NodeTest do
   end
 
   describe "stale contacts" do
-    test "make up k in distance order when fewer are fresh" do
+    test "are answered only when no fresh one is left" do
       node = start_node(request_timeout: 100, stale_after: 1)
       make_stale(node, id(1))
-      near = meet(node, start_peer(), id(2))
-
-      send_as(near, node, {:find_node, @request_id, id(2), @target})
-      assert_peer_receives(near, node, {:nodes, @request_id, _node_id, pairs})
-      assert Enum.map(pairs, &elem(&1, 0)) == [id(1)]
+      make_stale(node, id(2))
 
       asker = start_peer()
       send_as(asker, node, {:find_node, @request_id, id(9), @target})
       assert_peer_receives(asker, node, {:nodes, @request_id, _node_id, pairs})
       assert Enum.map(pairs, &elem(&1, 0)) == [id(1), id(2)]
-    end
 
-    test "take every fresh contact before a closer stale one" do
-      node = start_node(request_timeout: 100, stale_after: 1)
-      make_stale(node, id(1))
-      make_stale(node, id(2))
       meet(node, start_peer(), id(3))
-
-      asker = start_peer()
       send_as(asker, node, {:find_node, @request_id, id(9), @target})
       assert_peer_receives(asker, node, {:nodes, @request_id, _node_id, pairs})
-      assert Enum.map(pairs, &elem(&1, 0)) == [id(1), id(3)]
+      assert Enum.map(pairs, &elem(&1, 0)) == [id(3)]
     end
 
     test "come after fresh ones in lookup seeds and FIND_NODE answers" do
@@ -1540,6 +1529,47 @@ defmodule Kadex.NodeTest do
 
       assert Task.await(task) == [contact(id(2), near), contact(id(3), far)]
       refute_received {LocalProcess, ^node, {:find_node, _request_id, _node_id, _target}}
+    end
+
+    test "are pinged, not asked, by a lookup that knows a fresh one" do
+      node = start_node(k: 4, request_timeout: 1_000, stale_after: 1)
+      make_stale(node, id(1))
+      near = meet(node, start_peer(), id(2))
+
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_peer_receives(near, node, {:find_node, request_id, _node_id, @target})
+      send_as(near, node, {:nodes, request_id, id(2), []})
+      # The lookup ends while the ping is still unanswered.
+      assert Task.await(task) == [contact(id(2), near)]
+
+      assert_node_sent(node, {:ping, request_id, _node_id})
+      refute_received {LocalProcess, ^node, _message}
+      send_as(self(), node, {:pong, request_id, id(1)})
+      eventually(fn -> not RoutingTable.stale?(table(node), contact(id(1), self())) end)
+    end
+
+    test "are pinged when a peer lists them" do
+      node = start_node(k: 1, request_timeout: 1_000, stale_after: 1)
+      make_stale(node, closer_id(3))
+      near = meet(node, start_peer(), closer_id(5))
+
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_peer_receives(near, node, {:find_node, request_id, _node_id, @target})
+      refute_received {LocalProcess, ^node, _message}
+      send_as(near, node, {:nodes, request_id, closer_id(5), [{closer_id(3), self()}]})
+
+      assert Task.await(task) == [contact(closer_id(5), near)]
+      assert_node_sent(node, {:ping, _request_id, _node_id})
+      refute_received {LocalProcess, ^node, _message}
+    end
+
+    test "are asked when a lookup knows no other" do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_node_sent(node, {:find_node, request_id, _node_id, @target})
+      send_as(self(), node, {:nodes, request_id, id(1), []})
+      assert Task.await(task) == [contact(id(1), self())]
     end
   end
 

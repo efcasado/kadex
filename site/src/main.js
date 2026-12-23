@@ -37,6 +37,7 @@ const settings = [
   ["refresh_ms", "Refresh", byId("cluster-refresh")],
   ["repair_ms", "Repair", byId("cluster-repair")],
   ["check_ms", "Check after", byId("cluster-check-after")],
+  ["stale_after", "Stale after", byId("cluster-stale-after")],
   ["latency_ms", "Latency", byId("cluster-latency")],
 ];
 
