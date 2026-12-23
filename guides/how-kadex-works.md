@@ -374,12 +374,13 @@ stateDiagram-v2
     Stale --> [*]: a newcomer takes the slot
 ```
 
-A request fails when it times out, even if its lookup has ended or its caller is gone, and
-a lookup query also fails at once when it can't be delivered. Two counting
-rules, which the paper leaves open, keep the count honest. Requests that time
-out together count as one failure, so a single network hiccup doesn't use up
-five. And only a reply to one of the node's own requests resets the count: a
-peer that sends requests of its own proves it can talk, not that it answers.
+A request fails when it times out, even if its lookup has ended or its caller
+is gone, and a reply that comes later doesn't count. A lookup query also fails
+at once when it can't be delivered. Two counting rules, which the paper leaves
+open, keep the count honest. Requests that time out together count as one
+failure, so a single network hiccup doesn't use up five. And only a reply to
+one of the node's own requests resets the count: a peer that sends requests of
+its own proves it can talk, not that it answers.
 
 > #### Stale contacts step back {: .info}
 >
@@ -468,13 +469,14 @@ eclipse attacks built on it, begin.
 
 Once the known contact is stale, the claim makes the node probe the old
 endpoint. This is the paper's rule for a full bucket applied to a single
-identifier: the old contact keeps its place if it answers. The first
-claimant waits on the probe, and takes the identifier over only if a ping of
-that probe fails or the old contact leaves the table; if the old contact
-answers, the claim is dropped. A lookup query that times out doesn't settle
-a claim, so a live old endpoint always gets a full request timeout to answer
-a probe's ping. A claimant can take an identifier over only once its old
-endpoint has stopped answering.
+identifier: the old contact keeps its place if it answers. The first claimant
+waits on the probe, and takes the identifier over only once the probe's ping
+times out; if the old contact answers any request before that, the claim is
+dropped. If a newcomer takes the old contact's slot meanwhile, the identifier
+is free, and goes to whichever endpoint the node hears from next. A lookup
+query that times out doesn't settle a claim, so a live old endpoint always
+gets a full request timeout to answer a probe's ping. A claimant can take an
+identifier over only once its old endpoint has stopped answering.
 
 ## Where to go from here
 
