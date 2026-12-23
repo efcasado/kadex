@@ -136,8 +136,8 @@ ignored.
   life and explains where Kadex departs from the Kademlia paper.
 - [Kadex in a Phoenix app](guides/phoenix.md) sets Kadex up in a cluster and
   recommends settings for rolling deploys.
-- [Telemetry](guides/telemetry.md) shows how to time a lookup and lists all six
-  events.
+- [Telemetry](guides/telemetry.md) shows how to time a lookup and lists every
+  event.
 
 ## Development
 

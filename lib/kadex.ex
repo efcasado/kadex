@@ -62,6 +62,7 @@ defmodule Kadex do
   alias Kadex.Node
   alias Kadex.Operation
   alias Kadex.Store.Expiry
+  alias Kadex.Telemetry
   alias Kadex.Transport
 
   @default_timeout 10_000
@@ -128,8 +129,12 @@ defmodule Kadex do
     %{id: id} = local = Node.info(node, timeout)
     validate_timeout!(timeout, local)
 
+    Telemetry.join(id, endpoint, fn -> join_through(local, endpoint, timeout) end)
+  end
+
+  defp join_through(%{id: id} = local, endpoint, timeout) do
     with {:ok, %Contact{id: bootstrap_id}} when bootstrap_id != id <-
-           ping(node, endpoint, timeout: timeout),
+           ping(local, endpoint, :join, timeout),
          [neighbor | _] <- Operation.find_node(local, id, timeout, :join) do
       Enum.each(0..(ID.bucket_index(id, neighbor.id) - 1)//1, fn index ->
         Operation.find_node(local, ID.random_in_bucket(id, index), timeout, :join)
@@ -250,18 +255,7 @@ defmodule Kadex do
     validate_timeout!(timeout, local)
     accept? = &(byte_size(&1) <= local.max_value_size and verified?(verify, &1))
 
-    case Node.entry(local.pid, key, timeout) do
-      {:tombstone, _expiry} ->
-        {:error, :not_found}
-
-      {{:value, value}, _expiry} ->
-        if accept?.(value),
-          do: {:ok, value},
-          else: Operation.find_value(local, key, timeout, accept?)
-
-      nil ->
-        Operation.find_value(local, key, timeout, accept?)
-    end
+    Operation.find_value(local, key, timeout, accept?)
   end
 
   defp verified?(nil, _value), do: true
@@ -345,8 +339,16 @@ defmodule Kadex do
   def ping(node, endpoint, opts \\ []) when is_list(opts) do
     [timeout: timeout] = Keyword.validate!(opts, timeout: @default_ping_timeout)
     validate_timeout!(timeout)
+    deadline = System.monotonic_time(:millisecond) + timeout
+    local = Node.info(node, timeout)
 
-    case Node.ping(node, endpoint, timeout) do
+    Telemetry.ping(local.id, endpoint, fn ->
+      ping(local, endpoint, :caller, max(deadline - System.monotonic_time(:millisecond), 0))
+    end)
+  end
+
+  defp ping(local, endpoint, reason, timeout) do
+    case Node.ping(local.pid, endpoint, reason, timeout) do
       {:pong, contact} -> {:ok, contact}
       :failed -> {:error, :timeout}
       :invalid_endpoint -> raise ArgumentError, "invalid transport endpoint"

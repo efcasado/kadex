@@ -39,6 +39,33 @@ defmodule Kadex.ErlangCluster do
   # Runs a Kadex node under a supervisor on the peer, which outlives the call.
   def start_kadex(%{peer: peer}, opts), do: :ok = call(peer, __MODULE__, :supervise, [{Kadex, opts}])
 
+  # Calls a function on the peer, and returns its result with the telemetry
+  # events it caused on all `nodes`, as `{node, event, metadata}`.
+  def trace(%{peer: peer}, nodes, events, call) do
+    call(peer, __MODULE__, :trace_call, [Enum.map(nodes, & &1.node), events, call])
+  end
+
+  def trace_call(nodes, events, {module, function, args}) do
+    id = make_ref()
+    handler = [id, events, &__MODULE__.forward/4, self()]
+    for node <- nodes, do: :ok = :erpc.call(node, :telemetry, :attach_many, handler)
+    result = apply(module, function, args)
+    events = forwarded()
+    for node <- nodes, do: :ok = :erpc.call(node, :telemetry, :detach, [id])
+    {result, events}
+  end
+
+  def forward(event, _measurements, metadata, listener), do: send(listener, {:telemetry, {node(), event, metadata}})
+
+  # Events of other Erlang nodes can arrive after the result.
+  defp forwarded do
+    receive do
+      {:telemetry, event} -> [event | forwarded()]
+    after
+      200 -> []
+    end
+  end
+
   def supervise(child) do
     caller = self()
 

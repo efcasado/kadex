@@ -3,6 +3,7 @@ defmodule Kadex.TelemetryTest do
 
   alias Kadex.RoutingTable
   alias Kadex.Transport.LocalProcess
+  alias Kadex.Transport.UDP
 
   defmodule ClosedTransport do
     @moduledoc false
@@ -30,7 +31,13 @@ defmodule Kadex.TelemetryTest do
     [:kadex, :routing_table, :changed],
     [:kadex, :lookup, :start],
     [:kadex, :lookup, :stop],
-    [:kadex, :lookup, :exception]
+    [:kadex, :lookup, :exception],
+    [:kadex, :join, :start],
+    [:kadex, :join, :stop],
+    [:kadex, :join, :exception],
+    [:kadex, :ping, :start],
+    [:kadex, :ping, :stop],
+    [:kadex, :ping, :exception]
   ]
 
   # Other test modules run at the same time, so each test gets identifiers
@@ -182,6 +189,123 @@ defmodule Kadex.TelemetryTest do
     refute_received {[:kadex, :lookup, :start], _, %{node_id: ^id}}
   end
 
+  test "a value or tombstone the node holds answers a get without a query", %{first: id} do
+    first = start_node(id)
+    key = <<1::160>>
+
+    assert {:ok, 1} = Kadex.put(first, key, "value")
+    assert Kadex.get(first, key) == {:ok, "value"}
+
+    assert_received {[:kadex, :lookup, :start], _, %{ref: ref, kind: :find_value, reason: :caller, target: ^key}}
+    assert_received {[:kadex, :lookup, :stop], %{queries: 0}, %{ref: ^ref, result: {:ok, "value"}}}
+
+    assert {:ok, 1} = Kadex.delete(first, key)
+    assert Kadex.get(first, key) == {:error, :not_found}
+    assert_received {[:kadex, :lookup, :stop], %{queries: 0}, %{kind: :find_value, result: {:error, :not_found}}}
+  end
+
+  test "a get that rejects the node's own value asks its peers in the same lookup", ids do
+    first = start_node(ids.first)
+    second = start_node(ids.second)
+    key = <<1::160>>
+    assert {:ok, 1} = Kadex.put(first, key, "value")
+    assert {:ok, _contact} = Kadex.ping(first, Kadex.contact(second).endpoint)
+
+    assert Kadex.get(first, key, verify: &(&1 != "value")) == {:error, :not_found}
+    assert_received {[:kadex, :lookup, :start], _, %{ref: ref, kind: :find_value}}
+    assert_received {[:kadex, :lookup, :stop], %{queries: 1}, %{ref: ^ref}}
+    refute_received {[:kadex, :lookup, :start], _, %{kind: :find_value}}
+  end
+
+  test "a join spans its ping and lookups", %{first: first_id, second: id} do
+    endpoint = Kadex.contact(start_node(first_id)).endpoint
+    second = start_node(id)
+    assert Kadex.join(second, endpoint) == :ok
+
+    assert [
+             [:kadex, :join, :start],
+             [:kadex, :lookup, :start],
+             [:kadex, :lookup, :stop],
+             [:kadex, :join, :stop]
+           ] = spans(id)
+
+    stop_supervised!(first_id)
+    assert Kadex.join(second, endpoint) == {:error, :unreachable}
+    assert_received {[:kadex, :join, :start], _, %{ref: ref, endpoint: ^endpoint}}
+    assert_received {[:kadex, :join, :stop], %{duration: _}, %{ref: ^ref, result: {:error, :unreachable}}}
+
+    assert_raise ArgumentError, fn -> Kadex.join(second, :nowhere) end
+    assert_received {[:kadex, :join, :exception], _, %{endpoint: :nowhere, reason: %ArgumentError{}}}
+  end
+
+  # The names of the span events of a node so far, in order.
+  defp spans(id) do
+    receive do
+      {[:kadex, span, _] = event, _, %{node_id: ^id}} when span in [:join, :ping, :lookup] -> [event | spans(id)]
+    after
+      0 -> []
+    end
+  end
+
+  test "a ping reports its result", %{first: first_id, second: id} do
+    contact = Kadex.contact(start_node(first_id))
+    endpoint = contact.endpoint
+    second = start_node(id)
+
+    assert {:ok, ^contact} = Kadex.ping(second, endpoint)
+    assert_received {[:kadex, :ping, :start], _, %{node_id: ^id, ref: ref, endpoint: ^endpoint}}
+    assert_received {[:kadex, :ping, :stop], %{duration: _}, %{ref: ^ref, result: {:ok, ^contact}}}
+
+    stop_supervised!(first_id)
+    assert Kadex.ping(second, endpoint) == {:error, :timeout}
+    assert_received {[:kadex, :ping, :stop], _, %{result: {:error, :timeout}}}
+
+    assert_raise ArgumentError, fn -> Kadex.ping(second, :nowhere) end
+    assert_received {[:kadex, :ping, :exception], _, %{endpoint: :nowhere, reason: %ArgumentError{}}}
+  end
+
+  for transport <- [LocalProcess, UDP] do
+    test "requests over #{inspect(transport)} tell which operation they are for", ids do
+      requests_tell_their_operation(unquote(transport), ids)
+    end
+  end
+
+  defp requests_tell_their_operation(transport, %{first: first_id, second: id}) do
+    first = start_node(first_id, transport: transport)
+    second = start_node(id, transport: transport)
+    endpoint = Kadex.contact(first).endpoint
+    key = <<1::160>>
+
+    assert Kadex.join(second, endpoint) == :ok
+    assert sent_by(id) == [ping: {:ping, :join}, find_node: {:find_node, :join}]
+
+    assert {:ok, _contact} = Kadex.ping(second, endpoint)
+    assert sent_by(id) == [ping: {:ping, :caller}]
+
+    # Every write starts with a lookup of the nodes to write to.
+    assert {:ok, 2} = Kadex.put(second, key, "value")
+    assert sent_by(id) == [find_node: {:put, :caller}, store: {:put, :caller}]
+
+    assert {:ok, 2} = Kadex.delete(second, key)
+    assert sent_by(id) == [find_node: {:delete, :caller}, delete: {:delete, :caller}]
+
+    assert Kadex.get(second, <<2::160>>) == {:error, :not_found}
+    assert sent_by(id) == [find_value: {:find_value, :caller}]
+
+    # The other node only answered.
+    assert [_ | _] = replies = sent_by(first_id)
+    assert Enum.all?(replies, &match?({_type, {nil, nil}}, &1))
+  end
+
+  # What a node sent since the last call, in order.
+  defp sent_by(id) do
+    receive do
+      {[:kadex, :message, :sent], _, %{node_id: ^id} = sent} -> [{sent.type, {sent.kind, sent.reason}} | sent_by(id)]
+    after
+      0 -> []
+    end
+  end
+
   test "untagged messages are reported without a type or request ID", %{first: id} do
     first = start_node(id)
     test = self()
@@ -254,6 +378,7 @@ defmodule Kadex.TelemetryTest do
     stop_supervised!(ids.second)
     assert {:ok, ^third_contact} = Kadex.ping(first, third_contact.endpoint)
     tick(first)
+    assert_receive {[:kadex, :message, :sent], _, %{node_id: ^id, kind: :ping, reason: :probe}}
 
     # Match the node only, so selective receive cannot hide a change out of order.
     for {change, contact} <- [
@@ -338,6 +463,8 @@ defmodule Kadex.TelemetryTest do
                     %{node_id: ^id, ref: ref, kind: :find_node, reason: :refresh}},
                    1_000
 
+    assert_receive {[:kadex, :message, :sent], _, %{node_id: ^id, type: :find_node, kind: :find_node, reason: :refresh}}
+
     assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{ref: ^ref, reason: :refresh, result: [^contact]}}
   end
 
@@ -352,6 +479,9 @@ defmodule Kadex.TelemetryTest do
     assert_receive {[:kadex, :lookup, :start], _measurements,
                     %{node_id: ^id, ref: ref, kind: :put, reason: :replication, target: ^key}},
                    1_000
+
+    for type <- [:find_node, :store],
+        do: assert_receive({[:kadex, :message, :sent], _, %{type: ^type, kind: :put, reason: :replication}})
 
     assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{ref: ^ref, reason: :replication, result: {:ok, 2}}}
   end
