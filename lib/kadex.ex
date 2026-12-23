@@ -68,7 +68,8 @@ defmodule Kadex do
       must exceed it.
     * `:stale_after` - the failed requests in a row that make a contact
       stale. Defaults to 5, so a dead contact gives way after five request
-      timeouts, while a live one rarely misses five replies in a row. See
+      timeouts, while a live one rarely misses five replies in a row. A node
+      uses stale contacts only when it knows no other. See
       [How Kadex works](how-kadex-works.md#when-a-bucket-is-full).
     * `:check_after` - how long, in milliseconds, a contact that replied
       is spared from liveness probes. Defaults to 900,000, 15 minutes. See

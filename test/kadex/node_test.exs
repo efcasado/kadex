@@ -1495,31 +1495,20 @@ defmodule Kadex.NodeTest do
   end
 
   describe "stale contacts" do
-    test "make up k in distance order when fewer are fresh" do
+    test "are answered only when no fresh one is left" do
       node = start_node(request_timeout: 100, stale_after: 1)
       make_stale(node, id(1))
-      near = meet(node, start_peer(), id(2))
-
-      send_as(near, node, {:find_node, @request_id, id(2), @target})
-      assert_peer_receives(near, node, {:nodes, @request_id, _node_id, pairs})
-      assert Enum.map(pairs, &elem(&1, 0)) == [id(1)]
+      make_stale(node, id(2))
 
       asker = start_peer()
       send_as(asker, node, {:find_node, @request_id, id(9), @target})
       assert_peer_receives(asker, node, {:nodes, @request_id, _node_id, pairs})
       assert Enum.map(pairs, &elem(&1, 0)) == [id(1), id(2)]
-    end
 
-    test "take every fresh contact before a closer stale one" do
-      node = start_node(request_timeout: 100, stale_after: 1)
-      make_stale(node, id(1))
-      make_stale(node, id(2))
       meet(node, start_peer(), id(3))
-
-      asker = start_peer()
       send_as(asker, node, {:find_node, @request_id, id(9), @target})
       assert_peer_receives(asker, node, {:nodes, @request_id, _node_id, pairs})
-      assert Enum.map(pairs, &elem(&1, 0)) == [id(1), id(3)]
+      assert Enum.map(pairs, &elem(&1, 0)) == [id(3)]
     end
 
     test "come after fresh ones in lookup seeds and FIND_NODE answers" do
@@ -1540,6 +1529,46 @@ defmodule Kadex.NodeTest do
 
       assert Task.await(task) == [contact(id(2), near), contact(id(3), far)]
       refute_received {LocalProcess, ^node, {:find_node, _request_id, _node_id, _target}}
+    end
+
+    test "stay out of a lookup even when a peer lists them" do
+      node = start_node(k: 4, request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+      near = meet(node, start_peer(), id(2))
+
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_peer_receives(near, node, {:find_node, request_id, _node_id, @target})
+      send_as(near, node, {:nodes, request_id, id(2), [{id(1), self()}]})
+
+      assert Task.await(task) == [contact(id(2), near)]
+      refute_received {LocalProcess, ^node, _message}
+    end
+
+    test "are asked when a lookup knows no other" do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+      task = Task.async(fn -> Node.find_node(node, @target) end)
+      assert_node_sent(node, {:find_node, request_id, _node_id, @target})
+      send_as(self(), node, {:nodes, request_id, id(1), []})
+      assert Task.await(task) == [contact(id(1), self())]
+    end
+
+    test "are pinged on every refresh tick, even when no bucket is due" do
+      node = start_node(request_timeout: 100, stale_after: 1)
+      make_stale(node, id(1))
+      meet(node, start_peer(), id(2))
+      state = :sys.get_state(node)
+
+      :sys.replace_state(
+        node,
+        &%{&1 | last_lookup: Map.new(0..159, fn index -> {index, now()} end)}
+      )
+
+      tick(node)
+      assert_node_sent(node, {:ping, request_id, _node_id})
+      assert :sys.get_state(node).lookups == state.lookups
+      send_as(self(), node, {:pong, request_id, id(1)})
+      eventually(fn -> not RoutingTable.stale?(table(node), contact(id(1), self())) end)
     end
   end
 

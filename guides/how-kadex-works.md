@@ -354,12 +354,13 @@ doesn't reset it either, since that call asks an endpoint, not a contact.
 > #### Stale contacts step back {: .info}
 >
 > The paper stops sending requests to an unresponsive contact for an
-> exponentially growing time. Kadex has no backoff timers. Instead, when it
-> seeds a lookup or answers `FIND_NODE`, it picks the `k` closest fresh
-> contacts and falls back on stale ones only when it doesn't know `k` fresh
-> ones. Dead contacts therefore stay out of lookups and out of the answers
-> it gives its peers, though a stale contact can still be asked when
-> another peer lists it.
+> exponentially growing time. Kadex has one rule and no backoff timers: a
+> node uses stale contacts only when it knows no fresh one. That holds for
+> its own lookups, even when a peer lists the contact, and for its answers to
+> `FIND_NODE`. A dead contact therefore costs a node a few request timeouts
+> once, not one per lookup, and news of it stops spreading. Every quarter of
+> `:refresh_interval` the node pings its stale contacts, so one that
+> recovered is fresh again.
 
 How much do these rules help? Under 20% packet loss a ping fails 36% of the
 time (1 − 0.8², losing either the ping or the pong), so the paper's first
@@ -409,9 +410,9 @@ could invent identifiers to trigger checks at will and wear down a live
 contact of its choosing.
 
 The second is a **recheck**. Stale contacts step back from lookups, so the
-node might never hear again from one that has recovered. When a stale
-contact sends the node a request, the node probes it, and a reply makes it
-fresh again.
+node might never hear again from one that has recovered. The node probes a
+stale contact when it sends the node a request, and every quarter of
+`:refresh_interval`. A reply makes it fresh again.
 
 The third is a **claim**, which the next section explains.
 
