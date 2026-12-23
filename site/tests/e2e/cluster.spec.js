@@ -4,7 +4,6 @@ import { boot, bootSettled, run } from "./helpers.js";
 test("add node joins the ring and receives copies", async ({ page }) => {
   await bootSettled(page);
   await expect(page.locator(".node")).toHaveCount(5);
-  await expect(page.locator("#log")).toContainText("join_lookup", { timeout: 30_000 });
   await expect(page.locator("#log .log-row")).toHaveCount(6);
 
   const firstNode = page.locator('.node[data-key="1"]');
@@ -73,8 +72,7 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
   await expect(copies).toHaveCount(2);
   await expect(page.locator(".node.is-ghost")).toHaveCount(1);
   await expect(copies).toHaveCount(3, { timeout: 40_000 });
-  await expect(page.locator("#log")).toContainText("repair", { timeout: 40_000 });
-  await expect(page.locator("#log .log-row", { hasText: "repair" }).first()).toContainText("city · 3 copies");
+  await expect(page.locator("#log .log-row", { hasText: "repair" }).first()).toContainText("city · 3 copies", { timeout: 40_000 });
   await expect(page.locator(".node.is-ghost")).toHaveCount(0, { timeout: 30_000 });
 });
 

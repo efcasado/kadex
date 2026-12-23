@@ -2,7 +2,10 @@ import { test, expect } from "@playwright/test";
 import { boot, bootSettled } from "./helpers.js";
 
 test("boots with the default cluster and layout", async ({ page }) => {
-  await bootSettled(page);
+  await boot(page);
+  // The log keeps six events, so check for joins before later ones replace them.
+  await expect(page.locator("#log")).toContainText("join_lookup", { timeout: 30_000 });
+  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
 
   await expect(page.locator(".hero")).toHaveCount(0);
   await expect(page.locator(".library-strip")).toHaveCount(0);
@@ -43,7 +46,6 @@ test("boots with the default cluster and layout", async ({ page }) => {
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
-  await expect(page.locator("#log")).toContainText("join_lookup", { timeout: 30_000 });
   await expect(page.locator("#log .log-row")).toHaveCount(6);
 });
 
