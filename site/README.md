@@ -37,10 +37,13 @@ Changes stay pending until you press **Reset**, which clears the data and
 starts five nodes with the selected settings. Nodes added later inherit
 them too.
 
-**Add node** starts a join in the background. A dashed node border marks
-a join in progress. You can add more nodes, inspect or stop them, reset the
-cluster or run a store operation while nodes join. The playground chooses a
-random node that has finished joining to start each store operation.
+**Add node** starts a node that joins in the background, through the
+`:bootstrap` option. A dashed node border marks a join in progress. If the
+node it joins through stops first, the attempt times out and it tries
+another about two seconds later. You can add more nodes, inspect or stop
+them, reset the cluster or run a store operation while nodes join. The
+playground chooses a random node that has finished joining to start each
+store operation.
 **Stop node** stops a random node that has finished joining, whether or not
 it holds a key. To choose the node yourself, stop it from its inspector.
 Stopped nodes leave without telling the others and stay on the ring as red
@@ -72,9 +75,11 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
   The node inspector shows the failure count, then **!** for a stale contact.
   Lookups then ping it instead of waiting for it, in case it comes back.
 - **Latency** sets a fixed one-way delay for every message. Choose **Off**,
-  **50ms**, **100ms**, **250ms**, **500ms** (default), **1s** or **2s**.
-  At 500 ms, a ping and its reply take about a second in total. With
-  **Off**, nodes send messages immediately and flash on the ring.
+  **50ms**, **100ms**, **250ms**, **500ms** (default), **1s** or **2s**. At
+  500 ms, a ping and its reply take about a second in total. At **2s**, a
+  join in a large ring finds only some of the nodes, because Kadex ends each
+  of its own lookups after ten seconds. With **Off**, nodes send messages
+  immediately and flash on the ring.
 
 To watch a repair, press **Put**, then stop one of the nodes holding the
 key. Within about 15 seconds a `repair` event appears and another node takes

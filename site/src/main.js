@@ -399,7 +399,7 @@ function scheduleInspection(key) {
   });
 }
 
-function handleNodeEvent({ change, node, bootstrap, error }) {
+function handleNodeEvent({ change, node, bootstrap }) {
   // Stopped contacts can still appear in routing tables, packets and timeouts.
   if (change === "started") {
     state.identities.push({ key: node.key, id: node.id });
@@ -410,7 +410,7 @@ function handleNodeEvent({ change, node, bootstrap, error }) {
   else nodes.push(node);
   nodes.sort((left, right) => left.id.localeCompare(right.id));
   applySnapshot({ ...state.snapshot, nodes, count: nodes.length });
-  events.node({ change, node, bootstrap, error });
+  events.node({ change, node, bootstrap });
 }
 
 function handleProtocolEvent(event) {
@@ -486,7 +486,7 @@ async function runAction(action, returnFocus = document.activeElement) {
 
 async function buildNetwork(count) {
   const values = settings.map(([, , select]) => select.value === "off" ? "off" : Number(select.value));
-  const { snapshot } = await callNetwork(["reset", 0, ...values]);
+  const { snapshot } = await callNetwork(["reset", ...values]);
   closeInspector();
   ring.clear();
   state.identities = [];
