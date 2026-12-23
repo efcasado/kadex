@@ -1298,8 +1298,8 @@ defmodule Kadex.NodeTest do
       eventually(fn -> ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)] end)
     end
 
-    test "settle on a late pong to an earlier ping", %{node_id: node_id} do
-      node = start_node(request_timeout: 100, stale_after: 3)
+    test "ignore a late pong to an earlier ping", %{node_id: node_id} do
+      node = start_node(request_timeout: 100, stale_after: 2)
       fill_bucket(node)
       meet(node, start_peer(), id(6))
       tick(node)
@@ -1308,8 +1308,7 @@ defmodule Kadex.NodeTest do
 
       send_as(self(), node, {:pong, first, id(4)})
 
-      refute_receive {LocalProcess, ^node, {:ping, _request_id, _node_id}}, 150
-      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(4)]
+      eventually(fn -> ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)] end)
     end
 
     test "run one at a time per bucket, past an unsolicited message from its contact",
@@ -1533,7 +1532,7 @@ defmodule Kadex.NodeTest do
       assert RoutingTable.bucket(table(node), id(1)) == [contact(id(1), self())]
     end
 
-    test "hands the identifier over as soon as an upsert deletes its stale contact",
+    test "hands the identifier over after an upsert deletes its stale contact",
          %{node_id: node_id} do
       node = start_node(request_timeout: 200, stale_after: 1)
       [_self, peer] = fill_bucket(node)
@@ -1547,9 +1546,31 @@ defmodule Kadex.NodeTest do
       meet(node, start_peer(), id(6))
 
       # id(6) takes the slot of id(4)'s old contact, and the claimant that of
-      # id(5), stale too.
-      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(6), id(4)]
+      # id(5), stale too, once the ping times out.
+      eventually(fn -> ids(RoutingTable.bucket(table(node), id(4))) == [id(6), id(4)] end)
       assert contact(id(4), claimant) in RoutingTable.bucket(table(node), id(4))
+    end
+
+    test "keeps an old contact that lost its slot but is back before the ping times out",
+         %{node_id: node_id} do
+      node = start_node(request_timeout: 200, stale_after: 2)
+      [_self, peer] = fill_bucket(node)
+
+      for _failure <- 1..2 do
+        assert Kadex.find_node(node, @target) == []
+        assert_node_sent(node, {:find_node, _request_id, _node_id, @target})
+        assert_peer_receives(peer, node, {:find_node, _request_id, _node_id, @target})
+      end
+
+      meet(node, start_peer(), id(4))
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+      meet(node, start_peer(), id(6))
+      refute contact(id(4), self()) in RoutingTable.bucket(table(node), id(4))
+      meet(node, self(), id(4))
+
+      # Longer than the ping takes to time out.
+      Process.sleep(300)
+      assert contact(id(4), self()) in RoutingTable.bucket(table(node), id(4))
     end
 
     test "settles a claim only on its probe's own pings", %{node_id: node_id} do

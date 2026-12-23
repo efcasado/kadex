@@ -239,45 +239,22 @@ defmodule Kadex.Node do
 
     case deliver_request(state, endpoint, request, body) do
       {:ok, _request_id, state} -> {:noreply, state}
-      :error -> {:reply, :failed, contact_failed(state, contact)}
+      :error -> {:reply, :failed, count_failure(state, contact)}
     end
-  end
-
-  defp contact_failed(state, nil), do: state
-
-  defp contact_failed(state, contact) do
-    {_outcome, state} = count_failure(state, contact)
-    state
   end
 
   @impl true
-  def handle_info({:request_timeout, request_id}, state) do
-    with %{^request_id => %{timed_out?: false} = request} <- state.requests do
-      Telemetry.request_timed_out(state.id, request_id, request)
-    end
+  def handle_info({:request_timeout, request_id}, state) when is_map_key(state.requests, request_id) do
+    {request, requests} = Map.pop!(state.requests, request_id)
+    Telemetry.request_timed_out(state.id, request_id, request)
 
-    case state.requests do
-      %{^request_id => %{owner: {:caller, from}, contact: contact}} ->
-        state = %{state | requests: Map.delete(state.requests, request_id)}
-        state = contact_failed(state, contact)
-        GenServer.reply(from, :failed)
-        {:noreply, state}
-
-      %{^request_id => %{owner: :probe, timed_out?: false} = request} ->
-        state = put_in(state.requests[request_id].timed_out?, true)
-
-        case count_failure(state, request.contact) do
-          {outcome, state} when outcome in [:counted, :within_window] ->
-            {:noreply, send_probe(state, request.contact)}
-
-          {_outcome, state} ->
-            {:noreply, settle(state, request.contact)}
-        end
-
-      _requests ->
-        {:noreply, state}
-    end
+    # Count the failure first, so the caller sees it once it has its answer.
+    state = count_failure(%{state | requests: requests}, request.contact)
+    {:noreply, timed_out(state, request)}
   end
+
+  # The reply came just before the timeout.
+  def handle_info({:request_timeout, _request_id}, state), do: {:noreply, state}
 
   def handle_info({:timeout, timer, :refresh}, %{refresh_timer: timer} = state) when is_reference(timer) do
     {:noreply, state |> schedule_refresh() |> probe_oldest() |> run_job(:refresh, &Maintenance.refresh/1)}
@@ -439,10 +416,25 @@ defmodule Kadex.Node do
     state
   end
 
+  defp timed_out(state, %{owner: {:caller, from}}) do
+    GenServer.reply(from, :failed)
+    state
+  end
+
+  defp timed_out(state, %{owner: :probe, contact: contact}) do
+    {probe, probes} = Map.pop!(state.probes, contact.id)
+    state = %{state | probes: probes}
+
+    cond do
+      probe.claimant -> hand_over(state, contact, probe.claimant)
+      fresh?(state, contact) -> probe(state, contact)
+      true -> state
+    end
+  end
+
   defp forget_request(state, request_id) do
-    {request, requests} = Map.pop!(state.requests, request_id)
-    Process.cancel_timer(request.timer)
-    %{state | requests: requests}
+    with %{^request_id => request} <- state.requests, do: Process.cancel_timer(request.timer)
+    %{state | requests: Map.delete(state.requests, request_id)}
   end
 
   defp find_value_reply(state, request_id, key, sender_id) do
@@ -535,7 +527,6 @@ defmodule Kadex.Node do
     request =
       Map.merge(request, %{
         timer: timer,
-        timed_out?: false,
         type: elem(message, 0),
         sent_at: System.monotonic_time()
       })
@@ -571,8 +562,7 @@ defmodule Kadex.Node do
   defp probe_all(state, stale), do: Enum.reduce(stale, state, &probe(&2, &1))
 
   # Upserts a peer heard from directly. A claim on a stale identifier from
-  # another endpoint probes the old one. A stale contact the upsert deletes
-  # takes its probe with it.
+  # another endpoint probes the old one.
   defp heard_from(state, id, endpoint) do
     if state.transport.valid_endpoint?(endpoint) do
       contact = %Contact{id: id, transport: state.transport, endpoint: endpoint}
@@ -591,10 +581,7 @@ defmodule Kadex.Node do
 
   defp learn_contact(state, contact, bucket) do
     state = register_claim(state, contact, bucket)
-    state = put_table(state, contact, RoutingTable.upsert(state.table, contact))
-    deleted = bucket -- RoutingTable.bucket(state.table, contact.id)
-
-    Enum.reduce(deleted, state, &settle(&2, &1))
+    put_table(state, contact, RoutingTable.upsert(state.table, contact))
   end
 
   # The first claimant waits on the old contact's probe.
@@ -613,15 +600,6 @@ defmodule Kadex.Node do
       %{state | probes: probes}
     else
       state
-    end
-  end
-
-  # Ends the probe of a contact that turned stale or left the table, and
-  # hands its identifier to the claimant waiting on it.
-  defp settle(state, contact) do
-    case end_probe(state, contact) do
-      {%{claimant: %Contact{} = claimant}, state} -> hand_over(state, contact, claimant)
-      {_probe, state} -> state
     end
   end
 
@@ -761,64 +739,42 @@ defmodule Kadex.Node do
   end
 
   # Pings a contact until it replies, turns stale or leaves the table. A
-  # probe follows its contact: a message the contact sends on its own moves
-  # it to the tail but does not end the probe, since only replies count. At
-  # most one probe runs per identifier.
+  # message the contact sends on its own doesn't end the probe, since only
+  # replies count. At most one probe runs per identifier.
   defp probe(state, contact) do
-    if Map.has_key?(state.probes, contact.id), do: state, else: send_probe(state, contact)
+    if Map.has_key?(state.probes, contact.id) do
+      state
+    else
+      request = %{owner: :probe, endpoint: contact.endpoint, contact: contact}
+      {:ok, request_id, state} = deliver_request(state, contact.endpoint, request, {:ping})
+      put_in(state.probes[contact.id], %{contact: contact, request_id: request_id, claimant: nil})
+    end
   end
 
-  defp send_probe(state, contact) do
-    request = %{owner: :probe, endpoint: contact.endpoint, contact: contact}
-
-    {:ok, request_id, state} =
-      deliver_request(state, contact.endpoint, request, {:ping})
-
-    update_in(state.probes[contact.id], fn
-      %{contact: ^contact} = probe -> %{probe | request_ids: [request_id | probe.request_ids]}
-      nil -> %{contact: contact, request_ids: [request_id], claimant: nil}
-    end)
-  end
-
-  # A reply to one of the node's requests resets the contact's failures and
+  # A reply to any of the node's requests resets the contact's failures and
   # ends its probe.
   defp replied(state, contact) do
     state = put_table(state, contact, RoutingTable.record_reply(state.table, contact, now()))
-    {_probe, state} = end_probe(state, contact)
-    state
-  end
 
-  # A probe ends once its contact is stale or has left the table. A claimed
-  # probe ends only on its own pings, so the old endpoint always gets a full
-  # request timeout to answer a probe ping.
-  defp count_failure(state, %Contact{id: id} = contact) do
-    {outcome, table} = RoutingTable.record_failure(state.table, contact, now())
-    state = put_table(state, contact, table)
+    case state.probes[contact.id] do
+      %{contact: ^contact, request_id: request_id} ->
+        forget_request(%{state | probes: Map.delete(state.probes, contact.id)}, request_id)
 
-    cond do
-      outcome in [:counted, :within_window] ->
-        {outcome, state}
-
-      match?(%{^id => %{contact: ^contact, claimant: %Contact{}}}, state.probes) ->
-        {outcome, state}
-
-      true ->
-        {_probe, state} = end_probe(state, contact)
-        {outcome, state}
+      _none_or_other_endpoint ->
+        state
     end
   end
 
-  # A probe's timed-out pings stay until it ends, so a late pong settles it.
-  defp end_probe(state, %Contact{id: id} = contact) do
-    case state.probes do
-      %{^id => %{contact: ^contact} = probe} ->
-        {pings, requests} = Map.split(state.requests, probe.request_ids)
-        Enum.each(pings, fn {_id, request} -> Process.cancel_timer(request.timer) end)
-        {probe, %{state | requests: requests, probes: Map.delete(state.probes, id)}}
+  defp count_failure(state, nil), do: state
 
-      _probes ->
-        {nil, state}
-    end
+  defp count_failure(state, contact) do
+    {_outcome, table} = RoutingTable.record_failure(state.table, contact, now())
+    put_table(state, contact, table)
+  end
+
+  defp fresh?(state, contact) do
+    contact in RoutingTable.bucket(state.table, contact.id) and
+      not RoutingTable.stale?(state.table, contact)
   end
 
   defp put_table(state, contact, table) do
