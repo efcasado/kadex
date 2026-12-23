@@ -29,6 +29,8 @@ hierarchy separates pure protocol logic from side effects:
 | `Kadex.Operation` | The lookup loop and replica writes behind the API and maintenance |
 | `Kadex.Node` | GenServer owning routing table, transport, and store; sends requests and answers peers |
 | `Kadex.Maintenance` | Bootstrap, refresh and repair rounds, run in tasks the node starts |
+| `Kadex.Options` | The node's options: validation and generated docs |
+| `Kadex.Telemetry` | Builds and emits every telemetry event |
 | `Kadex.Lookup` | Pure state machine for iterative node lookups (α=3 concurrent) |
 | `Kadex.RoutingTable` | Flat array of 160 k-buckets (k=20 default) |
 | `Kadex.ID` | 160-bit node/key identifiers, XOR distance metric |

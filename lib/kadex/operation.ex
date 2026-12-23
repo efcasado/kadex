@@ -9,16 +9,17 @@ defmodule Kadex.Operation do
   alias Kadex.Lookup
   alias Kadex.Node
   alias Kadex.Store.Expiry
+  alias Kadex.Telemetry
 
   def find_node(local, target, timeout, reason) do
-    span(local, :find_node, reason, target, fn ->
+    Telemetry.lookup(local.id, :find_node, reason, target, fn ->
       {_outcome, search} = search(local, {:find_node, target}, deadline(timeout))
       {Lookup.result(search.lookup), search.queries}
     end)
   end
 
   def find_value(local, key, timeout, accept?) do
-    span(local, :find_value, :caller, key, fn ->
+    Telemetry.lookup(local.id, :find_value, :caller, key, fn ->
       case search(local, {:find_value, key}, deadline(timeout), accept?) do
         {{:value, value}, search} -> {{:ok, value}, search.queries}
         {_deleted_or_done, search} -> {{:error, :not_found}, search.queries}
@@ -29,7 +30,7 @@ defmodule Kadex.Operation do
   # Looks up the key and writes to the closest replicas. The last request
   # timeout is left for the writes.
   def write(local, key, {content, _expiry} = write, timeout) do
-    span(local, kind(content), :caller, key, fn ->
+    Telemetry.lookup(local.id, kind(content), :caller, key, fn ->
       deadline = deadline(timeout)
       {_outcome, search} = search(local, {:find_node, key}, deadline - local.request_timeout)
       {_replicas, answers} = replicate(local, key, write, search.lookup, deadline)
@@ -40,7 +41,7 @@ defmodule Kadex.Operation do
   # Writes an entry the node holds to the closest replicas, unless it changed
   # during the lookup.
   def repair(local, key, {content, _expiry} = write, timeout) do
-    span(local, kind(content), :replication, key, fn ->
+    Telemetry.lookup(local.id, kind(content), :replication, key, fn ->
       deadline = deadline(timeout)
       {_outcome, search} = search(local, {:find_node, key}, deadline - local.request_timeout)
 
@@ -206,15 +207,6 @@ defmodule Kadex.Operation do
   defp abandon(pending) do
     with {_answer, _label, pending} <- :gen_server.receive_response(pending, 0, true),
          do: abandon(pending)
-  end
-
-  defp span(local, kind, reason, target, fun) do
-    metadata = %{ref: make_ref(), node_id: local.id, kind: kind, reason: reason, target: target}
-
-    :telemetry.span([:kadex, :lookup], metadata, fn ->
-      {result, queries} = fun.()
-      {result, %{queries: queries}, Map.put(metadata, :result, result)}
-    end)
   end
 
   defp kind({:value, _value}), do: :put

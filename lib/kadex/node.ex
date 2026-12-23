@@ -11,26 +11,17 @@ defmodule Kadex.Node do
   alias Kadex.Contact
   alias Kadex.ID
   alias Kadex.Maintenance
+  alias Kadex.Options
   alias Kadex.RoutingTable
   alias Kadex.Store
   alias Kadex.Store.Expiry
+  alias Kadex.Telemetry
 
-  @default_k 20
-  @default_alpha 3
-  @default_request_timeout 1_000
-  @default_stale_after 5
-  @default_refresh_interval 3_600_000
-  @default_max_value_size 1_000
-  @default_max_values 10_000
-  @default_expire_interval 60_000
-  @default_bootstrap_interval 30_000
   # Ends a run whose callback hangs. A join in a large network with many dead
   # nodes can take more than a minute.
   @bootstrap_limit 120_000
-  @max_timeout 0xFFFF_FFFF - 1_000
   # A routing table has at most 160 buckets of k contacts.
   @buckets 160
-  @routing_change [:kadex, :routing_table, :changed]
 
   defguardp is_deadline(deadline) when is_integer(deadline) and deadline in 1..0xFFFFFFFFFFFFFFFF
   defguardp is_request_id(request_id) when is_binary(request_id) and byte_size(request_id) == 8
@@ -66,135 +57,8 @@ defmodule Kadex.Node do
 
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) when is_list(opts) do
-    {name, opts} =
-      opts
-      |> Keyword.validate!([
-        :transport,
-        :id,
-        :name,
-        :replication_factor,
-        :bootstrap,
-        transport_opts: [],
-        k: @default_k,
-        alpha: @default_alpha,
-        request_timeout: @default_request_timeout,
-        stale_after: @default_stale_after,
-        refresh_interval: @default_refresh_interval,
-        replication_interval: :infinity,
-        store: Store.Map,
-        max_value_size: @default_max_value_size,
-        max_values: @default_max_values,
-        expire_interval: @default_expire_interval,
-        accept_deletes: true,
-        bootstrap_interval: @default_bootstrap_interval
-      ])
-      |> Keyword.pop(:name)
-
-    opts = Keyword.put_new(opts, :replication_factor, Keyword.fetch!(opts, :k))
-    validate!(opts)
+    {name, opts} = opts |> Options.validate!() |> Keyword.pop(:name)
     GenServer.start_link(__MODULE__, opts, if(name, do: [name: name], else: []))
-  end
-
-  defp validate!(opts) do
-    if !transport?(opts[:transport]) do
-      raise ArgumentError, "expected a :transport module that implements Kadex.Transport"
-    end
-
-    if !Keyword.keyword?(opts[:transport_opts]) do
-      raise ArgumentError, "expected :transport_opts to be a keyword list"
-    end
-
-    if !(is_nil(opts[:id]) or ID.valid?(opts[:id])) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
-
-    validate_integers!(opts)
-
-    if opts[:replication_factor] not in 1..opts[:k] do
-      raise ArgumentError, "expected :replication_factor to be an integer from 1 to :k"
-    end
-
-    validate_intervals!(opts)
-    validate_store!(opts)
-    validate_bootstrap!(opts)
-  end
-
-  defp validate_bootstrap!(opts) do
-    case opts[:bootstrap] do
-      nil -> :ok
-      callback when is_function(callback, 0) -> :ok
-      {module, fun, args} when is_atom(module) and is_atom(fun) and is_list(args) -> :ok
-      _invalid -> raise ArgumentError, "expected :bootstrap to be a zero-arity function or an MFA"
-    end
-  end
-
-  defp validate_intervals!(opts) do
-    for key <- [:refresh_interval, :replication_interval] do
-      if !(opts[key] == :infinity or
-             (is_integer(opts[key]) and
-                opts[key] in (opts[:request_timeout] + 1)..@max_timeout//1)) do
-        raise ArgumentError,
-              "expected #{inspect(key)} to be :infinity or above the request timeout, " <>
-                "up to #{@max_timeout} milliseconds"
-      end
-    end
-  end
-
-  defp validate_store!(opts) do
-    if !store_backend?(opts[:store]) do
-      raise ArgumentError,
-            "expected :store to be a Kadex.Store backend module or {module, opts}"
-    end
-
-    if !is_boolean(opts[:accept_deletes]) do
-      raise ArgumentError, "expected :accept_deletes to be a boolean"
-    end
-  end
-
-  defp validate_integers!(opts) do
-    for key <- [
-          :k,
-          :alpha,
-          :request_timeout,
-          :stale_after,
-          :max_value_size,
-          :max_values,
-          :expire_interval,
-          :bootstrap_interval
-        ] do
-      if !(is_integer(opts[key]) and opts[key] > 0) do
-        raise ArgumentError, "expected a positive #{inspect(key)}"
-      end
-    end
-
-    for key <- [:request_timeout, :expire_interval, :bootstrap_interval] do
-      if !(opts[key] <= @max_timeout) do
-        raise ArgumentError, "expected a #{inspect(key)} up to #{@max_timeout} milliseconds"
-      end
-    end
-  end
-
-  defp transport?(module) do
-    is_atom(module) and Code.ensure_loaded?(module) and
-      Enum.all?(
-        [valid_endpoint?: 1, open: 1, deliver: 3, handle_message: 2],
-        fn {name, arity} -> function_exported?(module, name, arity) end
-      )
-  end
-
-  defp store_backend?(store) do
-    case store do
-      {module, opts} -> is_atom(module) and Keyword.keyword?(opts) and store_module?(module)
-      module -> is_atom(module) and store_module?(module)
-    end
-  end
-
-  defp store_module?(module) do
-    Code.ensure_loaded?(module) and
-      Enum.all?(
-        [init: 1, get: 2, put: 3, delete: 2, fold: 3],
-        fn {name, arity} -> function_exported?(module, name, arity) end
-      )
   end
 
   def contact(node), do: GenServer.call(node, :contact)
@@ -286,11 +150,7 @@ defmodule Kadex.Node do
   end
 
   defp open_store(opts, id) do
-    {backend, store_opts} =
-      case Keyword.fetch!(opts, :store) do
-        {module, store_opts} -> {module, store_opts}
-        module -> {module, []}
-      end
+    {backend, store_opts} = Keyword.fetch!(opts, :store)
 
     with {:ok, backend_state} <- backend.init(store_opts) do
       {:ok, Store.new(id, {backend, backend_state}, max_values: Keyword.fetch!(opts, :max_values))}
@@ -390,10 +250,7 @@ defmodule Kadex.Node do
   @impl true
   def handle_info({:request_timeout, request_id}, state) do
     with %{^request_id => %{timed_out?: false} = request} <- state.requests do
-      :telemetry.execute_lazy([:kadex, :request, :timeout], fn ->
-        metadata = %{contact: request.contact, type: request.type, request_id: request_id}
-        {:ok, event(state, metadata, %{duration: System.monotonic_time() - request.sent_at})}
-      end)
+      Telemetry.request_timed_out(state.id, request_id, request)
     end
 
     case state.requests do
@@ -463,11 +320,7 @@ defmodule Kadex.Node do
     case state.transport.handle_message(info, state.transport_state) do
       {:ok, endpoint, message, transport_state} ->
         state = %{state | transport_state: transport_state}
-
-        :telemetry.execute_lazy([:kadex, :message, :received], fn ->
-          {:ok, event(state, message_metadata(endpoint, message))}
-        end)
-
+        Telemetry.message_received(state.id, endpoint, message)
         {:noreply, handle_peer_message(state, endpoint, message)}
 
       {:ignore, transport_state} ->
@@ -663,7 +516,7 @@ defmodule Kadex.Node do
         :error
       end
 
-    emit_sent(state, endpoint, message, result)
+    Telemetry.message_sent(state.id, endpoint, message, result)
     outcome
   end
 
@@ -694,25 +547,8 @@ defmodule Kadex.Node do
 
   defp reply(state, endpoint, message) do
     result = state.transport.deliver(state.transport_state, endpoint, message)
-    emit_sent(state, endpoint, message, result)
+    Telemetry.message_sent(state.id, endpoint, message, result)
     state
-  end
-
-  defp emit_sent(state, endpoint, message, result) do
-    :telemetry.execute_lazy([:kadex, :message, :sent], fn ->
-      metadata = Map.put(message_metadata(endpoint, message), :result, result)
-      {:ok, event(state, metadata)}
-    end)
-  end
-
-  defp message_metadata(endpoint, message) when tuple_size(message) >= 2 and is_atom(elem(message, 0)) do
-    %{endpoint: endpoint, type: elem(message, 0), request_id: elem(message, 1), message: message}
-  end
-
-  defp message_metadata(endpoint, message), do: %{endpoint: endpoint, type: nil, request_id: nil, message: message}
-
-  defp event(state, metadata, measurements \\ %{}) do
-    {Map.put(measurements, :monotonic_time, System.monotonic_time()), Map.put(metadata, :node_id, state.id)}
   end
 
   # The `k` closest contacts to the target, other than `except_id`. Stale ones
@@ -935,15 +771,7 @@ defmodule Kadex.Node do
   # A reply to one of the node's requests resets the contact's failures and
   # ends its probe.
   defp replied(state, contact) do
-    old = state.table
-    state = %{state | table: RoutingTable.record_reply(old, contact, now())}
-
-    :telemetry.execute_lazy(@routing_change, fn ->
-      if RoutingTable.failures(old, contact) > 0,
-        do: {:ok, change_event(state, contact, :recovered)},
-        else: {:ok, :ignore}
-    end)
-
+    state = put_table(state, contact, RoutingTable.record_reply(state.table, contact, now()))
     {_probe, state} = end_probe(state, contact)
     state
   end
@@ -981,79 +809,9 @@ defmodule Kadex.Node do
     end
   end
 
-  # Compare buckets only when someone is listening. A single write can
-  # remove one contact and promote another. Dispatch the first change and
-  # return any remaining changes to emit in order.
   defp put_table(state, contact, table) do
-    old = state.table
-    state = %{state | table: table}
-
-    rest =
-      :telemetry.execute_lazy(@routing_change, [], fn ->
-        case table_changes(old, table, contact) do
-          [] -> {[], :ignore}
-          [{peer, change} | rest] -> {rest, change_event(state, peer, change)}
-        end
-      end)
-
-    Enum.each(rest, fn {peer, change} ->
-      :telemetry.execute_lazy(@routing_change, fn -> {:ok, change_event(state, peer, change)} end)
-    end)
-
-    state
-  end
-
-  defp table_changes(old, table, %Contact{id: id} = contact) do
-    old_bucket = RoutingTable.bucket(old, id)
-    old_waiting = RoutingTable.replacements(old, id)
-    bucket = RoutingTable.bucket(table, id)
-    waiting = RoutingTable.replacements(table, id)
-
-    if old_bucket == bucket and old_waiting == waiting do
-      health_changes(old, table, contact)
-    else
-      membership_changes(old_bucket, bucket, old_waiting, waiting)
-    end
-  end
-
-  # Free slots before filling them so subscribers never overfill a bucket.
-  defp membership_changes(old_bucket, bucket, old_waiting, waiting) do
-    removed = for peer <- old_bucket -- bucket, do: {peer, :removed}
-    dropped = for peer <- old_waiting -- waiting, peer not in bucket, do: {peer, :dropped}
-
-    entered =
-      for peer <- bucket -- old_bucket,
-          do: {peer, if(peer in old_waiting, do: :promoted, else: :added)}
-
-    queued = for peer <- waiting -- old_waiting, do: {peer, :waiting}
-
-    removed ++ dropped ++ entered ++ queued
-  end
-
-  defp change_event(state, contact, change) do
-    event(state, %{
-      contact: contact,
-      bucket: ID.bucket_index(state.id, contact.id),
-      change: change,
-      failures: RoutingTable.failures(state.table, contact)
-    })
-  end
-
-  defp health_changes(old, table, contact) do
-    before = RoutingTable.failures(old, contact)
-    now = RoutingTable.failures(table, contact)
-
-    cond do
-      now > before and RoutingTable.stale?(table, contact) and
-          not RoutingTable.stale?(old, contact) ->
-        [{contact, :stale}]
-
-      now > before ->
-        [{contact, :failed}]
-
-      true ->
-        []
-    end
+    Telemetry.table_changed(state.table, table, contact)
+    %{state | table: table}
   end
 
   defp unix_ms, do: System.system_time(:millisecond)
