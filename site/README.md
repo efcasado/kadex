@@ -191,14 +191,24 @@ through a path dependency. Its tests exercise real nodes natively.
 To test that build in browsers, run
 
 ```sh
-npx playwright install --with-deps chromium firefox webkit
-npm run test:e2e
+mise run test:e2e
 ```
 
-Playwright serves the same static files as GitHub Pages on loopback.
-Chromium, Firefox and WebKit cover startup, store operations, return
-visits and failure recovery. Chromium also exercises the desktop and
-mobile controls, routing, maintenance and cluster settings.
+This installs Playwright browsers and runs the end-to-end suite against
+the built site, serving the same static files as GitHub Pages on loopback.
+Tests run in parallel across workers. Chromium, Firefox and WebKit cover
+startup, store operations, return visits and failure recovery. Chromium
+also exercises the desktop and mobile controls, routing, maintenance and
+cluster settings across these spec files:
+
+- `boot.spec.js` — service worker, cross-origin isolation, recovery
+- `layout.spec.js` — default layout, responsive viewports, full ring
+- `inspector.spec.js` — node inspector, copy ID, keyboard navigation
+- `store.spec.js` — put/get/delete, copies, tombstones, TTL, reset
+- `settings.spec.js` — cluster settings, pending changes, mobile overlay
+- `cluster.spec.js` — add/remove/stop nodes, joins, repair, ring cap
+- `mobile.spec.js` — touch and phone interactions
+
 Run `npm run capture` to regenerate the screenshots in `docs/` with Chromium.
 
 ## GitHub Pages

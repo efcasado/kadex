@@ -1,0 +1,133 @@
+import { test, expect } from "@playwright/test";
+import { boot, bootSettled } from "./helpers.js";
+
+test("settings stay pending until reset applies them", async ({ page }) => {
+  await bootSettled(page);
+  const k = page.locator("#cluster-k");
+  const replicas = page.locator("#cluster-replicas");
+  const refresh = page.locator("#cluster-refresh");
+  const checkAfter = page.locator("#cluster-check-after");
+  const toggleSettings = page.locator("#toggle-settings");
+  const settings = page.locator("#settings-note");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("button", { name: "Show all" })).toHaveCount(0);
+  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(0);
+  await toggleSettings.click();
+  await expect(toggleSettings).toHaveAttribute("aria-expanded", "true");
+  await replicas.selectOption("12");
+  await k.selectOption("10");
+  await expect(replicas).toHaveValue("10");
+  await expect(replicas.locator("option")).toHaveCount(10);
+  await expect(page.locator(".settings-hint")).toBeVisible();
+  const pendingRing = await page.locator(".stage-canvas").boundingBox();
+  await page.locator(".site-header").click();
+  await expect(k).toBeHidden();
+  expect(await page.locator(".stage-canvas").boundingBox()).toEqual(pendingRing);
+  await expect(toggleSettings).toHaveClass(/is-pending/);
+  await toggleSettings.click();
+  await expect(k).toHaveValue("10");
+  await k.selectOption("20");
+  await expect(replicas).toHaveValue("10");
+  await expect(settings).toContainText("Active Replicas 3");
+  await replicas.selectOption("3");
+  await refresh.selectOption("off");
+  await checkAfter.selectOption("0");
+  await expect(settings).toContainText("Active Refresh 30s · Check after 7.5s");
+  await toggleSettings.click();
+  await expect(checkAfter).toBeHidden();
+  await expect(toggleSettings).toHaveClass(/is-pending/);
+  await toggleSettings.click();
+  await refresh.selectOption("30000");
+  await checkAfter.selectOption("7500");
+  await expect(settings).toBeEmpty();
+  await expect(toggleSettings).not.toHaveClass(/is-pending/);
+});
+
+test("mobile settings overlay the store without moving the ring or closing the inspector", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await boot(page);
+  const toggle = page.locator("#toggle-settings");
+  const panel = page.locator("#cluster-settings");
+  const ring = page.locator(".stage-canvas");
+  const form = page.locator("#store-form");
+  for (const width of [320, 390, 560, 561, 800, 1100]) {
+    await page.setViewportSize({ width, height: 844 });
+    const before = await ring.boundingBox();
+    await toggle.click();
+    await expect(form).toBeHidden();
+    await expect(panel.locator("select:visible")).toHaveCount(7);
+    expect(await ring.boundingBox()).toEqual(before);
+    const box = await panel.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#cluster-k")).toBeFocused();
+    await page.locator("#add-node").focus();
+    await expect(panel).toBeHidden();
+    await expect(form).toBeVisible();
+  }
+
+  await page.locator('.node[data-key="1"]').click();
+  await toggle.click();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await expect(page.locator("#inspector")).toBeVisible();
+  await toggle.click();
+  await page.setViewportSize({ width: 1101, height: 844 });
+  await expect(toggle).toBeHidden();
+  await expect(panel).toBeVisible();
+  await expect(form).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(panel).toBeHidden();
+
+  await toggle.click();
+  await page.locator("#cluster-replicas").selectOption("1");
+  await page.locator("#cluster-latency").selectOption("0");
+  await toggle.click();
+  const note = page.locator("#settings-note");
+  await expect(note).toContainText("Active Replicas 3");
+  await toggle.click();
+  await page.locator("#reset").click();
+  await expect(panel).toBeHidden();
+  await expect(note).toBeEmpty();
+  await expect(toggle).toBeFocused();
+  await page.locator("#add-node").click();
+  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(6);
+  await expect(page.locator(".node.is-joining")).toHaveCount(0);
+  await page.locator("#run").click();
+  await expect(page.locator(".node.has-copy")).toHaveCount(1);
+  await expect(page.locator("#log .is-result").first()).toContainText("city · 1 copy");
+});
+
+test("mobile settings font sizes match across fields", async ({ page }) => {
+  await bootSettled(page);
+  const k = page.locator("#cluster-k");
+  const toggleSettings = page.locator("#toggle-settings");
+
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("#cluster-settings")).toBeHidden();
+  await toggleSettings.click();
+  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(7);
+  const valueSize = await k.evaluate((select) => parseFloat(getComputedStyle(select).fontSize));
+  if (process.env.CAPTURE === "1") {
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: "docs/playground-settings.png", fullPage: true });
+  }
+  await toggleSettings.click();
+  for (const input of [page.locator("#store-key"), page.locator("#store-value")]) {
+    await input.focus();
+    const size = await input.evaluate((field) => {
+      const { fontSize, transform } = getComputedStyle(field);
+      return parseFloat(fontSize) * (transform === "none" ? 1 : new DOMMatrix(transform).a);
+    });
+    expect(size).toBeCloseTo(valueSize);
+    await input.blur();
+  }
+  if (process.env.CAPTURE === "1") {
+    await page.screenshot({ path: "docs/playground-mobile.png", fullPage: true });
+  }
+  await page.setViewportSize(desktop);
+});
