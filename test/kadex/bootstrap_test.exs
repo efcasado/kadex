@@ -152,7 +152,7 @@ defmodule Kadex.BootstrapTest do
       )
 
     assert_receive :run, 1_000
-    eventually(fn -> :sys.get_state(node).bootstrap_task == nil end)
+    eventually(fn -> :sys.get_state(node).bootstrap_run == nil end)
     assert :erlang.read_timer(:sys.get_state(node).bootstrap_timer) in 44_000..75_000
   end
 

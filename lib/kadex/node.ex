@@ -57,7 +57,7 @@ defmodule Kadex.Node do
     :bootstrap,
     :bootstrap_interval,
     :bootstrap_timer,
-    :bootstrap_task,
+    :bootstrap_run,
     :task_supervisor,
     requests: %{},
     lookups: %{},
@@ -571,22 +571,18 @@ defmodule Kadex.Node do
   def handle_info({:timeout, timer, :bootstrap_limit}, %{bootstrap_timer: timer} = state)
       when is_reference(timer) do
     :logger.warning("Kadex stopped a bootstrap run after #{@bootstrap_limit} ms")
-    Task.shutdown(state.bootstrap_task, :brutal_kill)
-    {:noreply, end_bootstrap(state)}
+    {pid, _monitor} = state.bootstrap_run
+    Process.exit(pid, :kill)
+    {:noreply, state}
   end
 
   def handle_info({:timeout, _timer, kind}, state) when kind in [:bootstrap, :bootstrap_limit],
     do: {:noreply, state}
 
-  def handle_info({ref, _result}, %{bootstrap_task: %Task{ref: ref}} = state) do
-    Process.demonitor(ref, [:flush])
-    {:noreply, end_bootstrap(state)}
-  end
-
   # The task logs its own crash.
   def handle_info(
-        {:DOWN, ref, :process, _pid, _reason},
-        %{bootstrap_task: %Task{ref: ref}} = state
+        {:DOWN, monitor, :process, pid, _reason},
+        %{bootstrap_run: {pid, monitor}} = state
       ),
       do: {:noreply, end_bootstrap(state)}
 
@@ -1444,15 +1440,15 @@ defmodule Kadex.Node do
     callback = state.bootstrap
     timeout = maintenance_timeout(state)
 
-    task =
-      Task.Supervisor.async_nolink(
+    {:ok, pid} =
+      Task.Supervisor.start_child(
         state.task_supervisor,
         fn -> Enum.each(call(callback), &join(node, &1, timeout: timeout)) end,
         shutdown: :brutal_kill
       )
 
     timer = :erlang.start_timer(@bootstrap_limit, self(), :bootstrap_limit)
-    %{state | bootstrap_task: task, bootstrap_timer: timer}
+    %{state | bootstrap_run: {pid, Process.monitor(pid)}, bootstrap_timer: timer}
   end
 
   defp call({module, fun, args}), do: apply(module, fun, args)
@@ -1463,7 +1459,7 @@ defmodule Kadex.Node do
     :erlang.cancel_timer(state.bootstrap_timer)
     interval = state.bootstrap_interval
     delay = div(3 * interval, 4) + :rand.uniform(div(interval, 2) + 1) - 1
-    schedule_bootstrap(%{state | bootstrap_task: nil}, delay)
+    schedule_bootstrap(%{state | bootstrap_run: nil}, delay)
   end
 
   defp schedule_expiry(state) do
