@@ -6,14 +6,16 @@ defmodule Kadex.Transport do
   `{host, port}`, while a local transport can use a PID.
 
   A transport has per-node state. The node process calls `open/1` once, owns
-  whatever it opens, such as a socket, and makes every other call itself. It
-  sends with `deliver/3`. Every mailbox message the node does not handle
-  itself, such as its own timers, goes to `handle_message/2`, which
-  recognizes the ones the transport delivered. An exception in any of these
-  calls crashes the node.
+  whatever it opens, such as a socket, and makes every other call but
+  `bootstrap/1` itself. It sends with `deliver/3`. Every mailbox message the
+  node does not handle itself, such as its own timers, goes to
+  `handle_message/2`, which recognizes the ones the transport delivered. An
+  exception in a call the node makes itself crashes it.
 
-  There is no callback to close a transport: whatever `open/1` opens or starts
-  must be owned by or linked to the node process, so that it ends with it.
+  There is no callback to close a transport. A socket closes when the node, its
+  owner, exits. A process started in `open/1` should be linked to the node and
+  also monitor it, since a link alone leaves the process running when the node
+  stops normally.
 
   The [transports guide](transports.md#building-your-own) builds a transport
   and shows how to test it.
@@ -34,7 +36,8 @@ defmodule Kadex.Transport do
   Returns whether the endpoint is valid for this transport.
 
   The node also checks the endpoints that peers list in their `:nodes` replies,
-  and sends messages to the valid ones.
+  which can be any term, and sends messages to the valid ones. So return `false`
+  instead of raising, also for endpoints this node can't send to.
   """
   @callback valid_endpoint?(endpoint()) :: boolean()
 

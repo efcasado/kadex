@@ -12,7 +12,7 @@ one up, and ends with a small transport built from scratch.
 | Endpoint | `{name, node}` | `{ip_address, port}` | PID |
 | Finds peers itself | yes | no, give it a `:bootstrap` | no, call `Kadex.join/3` |
 | Largest message | no limit of its own | one datagram, 65,507 bytes | no limit of its own |
-| Who can send messages | any process in the cluster | anyone who can reach the port | any process in the VM |
+| Who can send messages | any process in the cluster | anyone who can reach the port | any process in the VM or its cluster |
 
 Use the default, `Kadex.Transport.DistributedErlang`, if your Erlang nodes are
 already connected. Use `Kadex.Transport.UDP` if they aren't, or if there are
@@ -115,22 +115,24 @@ test or an IEx session:
 ```elixir
 alias Kadex.Transport.LocalProcess
 
-nodes =
+[first | rest] =
+  nodes =
   for _ <- 1..100 do
     {:ok, node} = Kadex.start_link(transport: LocalProcess)
     node
   end
 
-Enum.each(nodes, fn node ->
-  peer = Enum.random(nodes -- [node])
-  :ok = Kadex.join(node, Kadex.contact(peer).endpoint)
+Enum.each(rest, fn node ->
+  :ok = Kadex.join(node, Kadex.contact(first).endpoint)
 end)
 
 contacts = Kadex.find_node(Enum.random(nodes), Kadex.ID.new())
 ```
 
-Every node joins through a random peer, and the final lookup returns the
-closest contacts found for an arbitrary identifier.
+Every node joins through the first one, and the final lookup returns the
+closest contacts it finds for an arbitrary identifier. Don't join each node
+through a random one instead: it may not have joined yet, and the nodes can end
+up in separate networks.
 
 ## Building your own
 
@@ -156,17 +158,24 @@ ignores any that aren't:
 defmodule MyApp.SignedUDP do
   @behaviour Kadex.Transport
 
+  # Room for the largest datagram, so none is refused or cut short.
+  @buffer_size 65_536
+
+  # The socket is IPv4, so it can't send to an IPv6 endpoint.
   @impl true
-  defdelegate valid_endpoint?(endpoint), to: Kadex.Transport.UDP
+  def valid_endpoint?({{_, _, _, _}, _port} = endpoint), do: Kadex.Transport.UDP.valid_endpoint?(endpoint)
+  def valid_endpoint?(_endpoint), do: false
 
   @impl true
   def open(opts) do
     opts = Keyword.validate!(opts, [:host, :key, port: 0])
     host = Keyword.fetch!(opts, :host)
     key = Keyword.fetch!(opts, :key)
+    buffers = [buffer: @buffer_size, recbuf: @buffer_size, sndbuf: @buffer_size]
 
-    with {:ok, socket} <- :gen_udp.open(opts[:port], [:binary, ip: host, active: true]),
+    with {:ok, socket} <- :gen_udp.open(opts[:port], [:binary, ip: host, active: true] ++ buffers),
          {:ok, port} <- :inet.port(socket) do
+      if !valid_endpoint?({host, port}), do: raise(ArgumentError, "peers can't send to #{inspect(host)}")
       {:ok, %{socket: socket, key: key}, {host, port}}
     end
   end
@@ -188,14 +197,25 @@ defmodule MyApp.SignedUDP do
       ) do
     endpoint = {ip, port}
 
-    if valid_endpoint?(endpoint) and :crypto.hash_equals(signature, sign(payload, state.key)),
-      do: {:ok, endpoint, :erlang.binary_to_term(payload, [:safe]), state},
-      else: {:ignore, state}
+    with true <- valid_endpoint?(endpoint),
+         true <- :crypto.hash_equals(signature, sign(payload, state.key)),
+         {:ok, message} <- decode(payload) do
+      {:ok, endpoint, message, state}
+    else
+      _ignored -> {:ignore, state}
+    end
   end
 
   def handle_message(_info, state), do: {:ignore, state}
 
   defp sign(payload, key), do: :crypto.mac(:hmac, :sha256, key, payload)
+
+  # Raises on an atom this node doesn't know, as a newer version may send.
+  defp decode(payload) do
+    {:ok, :erlang.binary_to_term(payload, [:safe])}
+  rescue
+    ArgumentError -> :error
+  end
 end
 ```
 
@@ -209,8 +229,11 @@ Pass the module and its options to the node:
  bootstrap: {MyApp.Peers, :endpoints, [{192, 168, 1, 10}]}}
 ```
 
-It is an example, not a secure channel: messages aren't encrypted, and someone
-who records a datagram can send it again.
+It is an example, not a secure channel. Messages aren't encrypted. The
+signature doesn't cover the sender's address, so someone who records a datagram
+can send it again from any address and pass for its sender. Any node with the
+key can pass for any other. The key is in the node's options and state, so it
+shows up in crash reports.
 
 ### Rules to follow
 
@@ -223,19 +246,24 @@ who records a datagram can send it again.
   process, so a slow `deliver/3` stops it from answering peers. If sending can
   wait, for example to open a connection, hand the message to another process
   and return `:ok`.
-- **Don't raise on what peers send.** An exception in `deliver/3` or
-  `handle_message/2` crashes the node. Return `{:ignore, state}` for data that
-  doesn't decode. The example can call `binary_to_term/2` without a rescue only
-  because the signature shows that the data comes from a node with the key.
-- **Return only valid endpoints from `handle_message/2`.** The node replies to
-  the endpoint before it checks it.
-- **Be strict in `valid_endpoint?/1`.** Peers list endpoints in their `:nodes`
-  replies, and the node sends messages to the ones this function accepts.
+- **Don't raise on what peers send.** An exception in `deliver/3`,
+  `handle_message/2` or `valid_endpoint?/1` crashes the node. Return
+  `{:ignore, state}` for data that doesn't decode, even from peers you trust: a
+  newer version can send something this one doesn't know.
+- **Accept only endpoints you can send to in `valid_endpoint?/1`.** Peers list
+  endpoints in their `:nodes` replies, and the node sends messages to the ones
+  this function accepts. They can list any term, so end with a clause that
+  returns `false`.
+- **Return only valid endpoints from `open/1` and `handle_message/2`.** The node
+  doesn't check either in time: `Kadex.contact/1` crashes it if its own endpoint
+  is invalid, and it replies to a sender's endpoint before it checks it.
 - **Tie what you open to the node.** There is no callback to close a transport.
   A socket closes when the node, its owner, exits. Link any process you start
-  in `open/1`, so that neither outlives the other.
-- **Tag your mailbox messages.** They share the node's mailbox with its own
-  timers. Start them with your module's name, as in
+  in `open/1`, so that a crash of either stops both, and have it monitor the
+  node and stop when the node does. A link alone leaves it running after a
+  normal exit, such as `GenServer.stop/1`.
+- **Tag the messages your own processes send to the node.** They share its
+  mailbox with its timers. Start them with your module's name, as in
   `{MyApp.Transport, sender, message}`.
 
 Return `{:error, reason}` from `deliver/3` when you know a message can't be
@@ -245,7 +273,8 @@ sends bytes chooses its own encoding.
 
 ### Testing it
 
-The callbacks work in any process, so a test can call them without a node:
+This transport's callbacks work in any process, so a test can call them without
+a node:
 
 ```elixir
 test "ignores datagrams signed with another key" do
@@ -254,13 +283,14 @@ test "ignores datagrams signed with another key" do
 
   :ok = SignedUDP.deliver(stranger, endpoint, {:ping, <<0::64>>, Kadex.ID.new()})
 
-  assert_receive datagram
+  assert_receive datagram, 1_000
   assert SignedUDP.handle_message(datagram, state) == {:ignore, state}
 end
 ```
 
-Then check that real nodes can use it. A join and a write cover requests and
-replies in both directions:
+Then check that real nodes can use it. The second node sends the requests for
+the join and the write. The lookup from the first node checks the other
+direction, and that it learned the endpoint the second one advertises:
 
 ```elixir
 test "nodes join and share values" do
@@ -269,6 +299,7 @@ test "nodes join and share values" do
   second = start_supervised!({Kadex, opts}, id: :second)
 
   assert Kadex.join(second, Kadex.contact(first).endpoint) == :ok
+  assert Kadex.find_node(first, Kadex.contact(second).id) == [Kadex.contact(second)]
 
   key = Kadex.ID.from_key("greeting")
   assert Kadex.put(second, key, "hello") == {:ok, 2}
