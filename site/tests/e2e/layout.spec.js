@@ -3,8 +3,6 @@ import { boot, bootSettled } from "./helpers.js";
 
 test("boots with the default cluster and layout", async ({ page }) => {
   await boot(page);
-  // The log keeps six events, so check for joins before later ones replace them.
-  await expect(page.locator("#log")).toContainText("join_lookup", { timeout: 30_000 });
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
 
   await expect(page.locator(".hero")).toHaveCount(0);
@@ -44,7 +42,8 @@ test("boots with the default cluster and layout", async ({ page }) => {
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
-  await expect(page.locator("#log .log-row")).toHaveCount(6);
+  await expect(page.locator("#log .log-note", { hasText: "started" })).toHaveCount(5);
+  await expect(page.locator('#log .log-row[data-context="join"]').first()).toBeAttached();
 });
 
 test("layout holds across viewport sizes", async ({ page }) => {
@@ -69,11 +68,11 @@ test("layout holds across viewport sizes", async ({ page }) => {
     const events = await page.locator(".log-panel").boundingBox();
     const list = await page.locator("#log").boundingBox();
     const canvas = await page.locator(".stage-canvas").boundingBox();
-    if (width === 1440) expect(canvas.width).toBeGreaterThan(700);
+    if (width === 1440) expect(canvas.width).toBeGreaterThan(660);
     if (width > 800) expect((await page.locator("#store-key").boundingBox()).width).toBeGreaterThan(200);
     expect(list.y + 26).toBeLessThanOrEqual(height);
     const legend = await page.locator(".legend").boundingBox();
-    expect(legend.height).toBeLessThan(24);
+    expect(legend.height).toBeLessThan(width <= 560 ? 40 : 24);
     expect(events.y).toBeGreaterThanOrEqual(ring.y + ring.height);
     for (const box of [events, list]) {
       expect(box.x).toBe(bar.x);

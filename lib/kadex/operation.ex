@@ -12,28 +12,48 @@ defmodule Kadex.Operation do
   alias Kadex.Telemetry
 
   def find_node(local, target, timeout, reason) do
-    Telemetry.lookup(local.id, :find_node, reason, target, fn ->
-      {_outcome, search} = search(local, {:find_node, target}, deadline(timeout))
+    purpose = %{kind: :find_node, reason: reason}
+
+    Telemetry.lookup(local.id, purpose, target, fn ->
+      {_outcome, search} = search(local, purpose, {:find_node, target}, deadline(timeout))
       {Lookup.result(search.lookup), search.queries}
     end)
   end
 
+  # Answers from the node's own entry when it can, which takes no queries.
   def find_value(local, key, timeout, accept?) do
-    Telemetry.lookup(local.id, :find_value, :caller, key, fn ->
-      case search(local, {:find_value, key}, deadline(timeout), accept?) do
-        {{:value, value}, search} -> {{:ok, value}, search.queries}
-        {_deleted_or_done, search} -> {{:error, :not_found}, search.queries}
-      end
+    purpose = %{kind: :find_value, reason: :caller}
+
+    Telemetry.lookup(local.id, purpose, key, fn ->
+      with :error <- held_value(local, key, timeout, accept?),
+           do: search_value(local, purpose, key, timeout, accept?)
     end)
+  end
+
+  defp held_value(local, key, timeout, accept?) do
+    case Node.entry(local.pid, key, timeout) do
+      {:tombstone, _expiry} -> {{:error, :not_found}, 0}
+      {{:value, value}, _expiry} -> if accept?.(value), do: {{:ok, value}, 0}, else: :error
+      nil -> :error
+    end
+  end
+
+  defp search_value(local, purpose, key, timeout, accept?) do
+    case search(local, purpose, {:find_value, key}, deadline(timeout), accept?) do
+      {{:value, value}, search} -> {{:ok, value}, search.queries}
+      {_deleted_or_done, search} -> {{:error, :not_found}, search.queries}
+    end
   end
 
   # Looks up the key and writes to the closest replicas. The last request
   # timeout is left for the writes.
   def write(local, key, {content, _expiry} = write, timeout) do
-    Telemetry.lookup(local.id, kind(content), :caller, key, fn ->
+    purpose = %{kind: kind(content), reason: :caller}
+
+    Telemetry.lookup(local.id, purpose, key, fn ->
       deadline = deadline(timeout)
-      {_outcome, search} = search(local, {:find_node, key}, deadline - local.request_timeout)
-      {_replicas, answers} = replicate(local, key, write, search.lookup, deadline)
+      {_outcome, search} = search(local, purpose, {:find_node, key}, deadline - local.request_timeout)
+      {_replicas, answers} = replicate(local, purpose, key, write, search.lookup, deadline)
       {result(content, answers), search.queries}
     end)
   end
@@ -41,18 +61,20 @@ defmodule Kadex.Operation do
   # Writes an entry the node holds to the closest replicas, unless it changed
   # during the lookup.
   def repair(local, key, {content, _expiry} = write, timeout) do
-    Telemetry.lookup(local.id, kind(content), :replication, key, fn ->
+    purpose = %{kind: kind(content), reason: :replication}
+
+    Telemetry.lookup(local.id, purpose, key, fn ->
       deadline = deadline(timeout)
-      {_outcome, search} = search(local, {:find_node, key}, deadline - local.request_timeout)
+      {_outcome, search} = search(local, purpose, {:find_node, key}, deadline - local.request_timeout)
 
       if Node.entry(local.pid, key) == write,
-        do: {renew(local, key, write, search.lookup, deadline), search.queries},
+        do: {renew(local, purpose, key, write, search.lookup, deadline), search.queries},
         else: {{:error, :cancelled}, search.queries}
     end)
   end
 
-  defp renew(local, key, {content, _expiry} = write, lookup, deadline) do
-    {replicas, answers} = replicate(local, key, write, lookup, deadline)
+  defp renew(local, purpose, key, {content, _expiry} = write, lookup, deadline) do
+    {replicas, answers} = replicate(local, purpose, key, write, lookup, deadline)
     if replaced?(local, content, replicas, answers), do: Node.drop(local.pid, key, write)
     result(content, answers)
   end
@@ -71,11 +93,12 @@ defmodule Kadex.Operation do
   # and learns closer ones from their answers. It ends when the lookup is
   # done, at the first value or tombstone, when it has sent `10 * k` queries
   # and none is left to wait for, or at the deadline.
-  defp search(local, {_type, target} = query, deadline, accept? \\ fn _value -> true end) do
+  defp search(local, purpose, {_type, target} = query, deadline, accept? \\ fn _value -> true end) do
     seeds = Node.start_lookup(local.pid, target, deadline - now())
 
     ask(%{
       pid: local.pid,
+      purpose: purpose,
       query: query,
       accept?: accept?,
       deadline: deadline,
@@ -89,7 +112,7 @@ defmodule Kadex.Operation do
   defp ask(search) do
     {contacts, lookup} = Lookup.next_contacts(search.lookup)
     contacts = Enum.take(contacts, search.max_queries - search.queries)
-    pending = Enum.reduce(contacts, search.pending, &request(search.pid, &1, search.query, &2))
+    pending = Enum.reduce(contacts, search.pending, &request(search.pid, search.purpose, &1, search.query, &2))
     queries = search.queries + length(contacts)
 
     wait(%{search | lookup: lookup, pending: pending, queries: queries})
@@ -126,7 +149,7 @@ defmodule Kadex.Operation do
 
   # Writes to every replica at once. A replica that doesn't answer in time
   # leaves no answer.
-  defp replicate(local, key, {content, expiry}, lookup, deadline) do
+  defp replicate(local, purpose, key, {content, expiry}, lookup, deadline) do
     replicas = replicas(local, key, Lookup.result(lookup))
 
     pending =
@@ -139,7 +162,7 @@ defmodule Kadex.Operation do
             Node.send_write(local.pid, key, content, expiry.unix_ms, replica, pending)
 
           true ->
-            request(local.pid, replica, message(key, content, expiry), pending)
+            request(local.pid, purpose, replica, message(key, content, expiry), pending)
         end
       end)
 
@@ -186,7 +209,8 @@ defmodule Kadex.Operation do
 
   defp accepted(answers), do: Enum.count(answers, &(&1 == :accepted))
 
-  defp request(pid, contact, message, pending), do: Node.send_request(pid, contact, message, contact, pending)
+  defp request(pid, purpose, contact, message, pending),
+    do: Node.send_request(pid, contact, message, purpose, contact, pending)
 
   # The next answer with its label, or `nil` when none is left to wait for or
   # the deadline has passed.

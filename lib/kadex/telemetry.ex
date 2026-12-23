@@ -8,19 +8,31 @@ defmodule Kadex.Telemetry do
   alias Kadex.RoutingTable
 
   # Runs a lookup, or a write with its lookup. `fun` returns the result and
-  # the number of queries it took.
-  def lookup(node_id, kind, reason, target, fun) do
-    metadata = %{ref: make_ref(), node_id: node_id, kind: kind, reason: reason, target: target}
-
-    :telemetry.span([:kadex, :lookup], metadata, fn ->
+  # the number of queries it took. The `purpose` is the `:kind` and `:reason`,
+  # which its requests carry too.
+  def lookup(node_id, purpose, target, fun) do
+    span(:lookup, node_id, Map.put(purpose, :target, target), fn ->
       {result, queries} = fun.()
-      {result, %{queries: queries}, Map.put(metadata, :result, result)}
+      {result, %{queries: queries}}
     end)
   end
 
-  def message_sent(node_id, endpoint, message, result) do
+  def join(node_id, endpoint, fun), do: span(:join, node_id, %{endpoint: endpoint}, fn -> {fun.(), %{}} end)
+  def ping(node_id, endpoint, fun), do: span(:ping, node_id, %{endpoint: endpoint}, fn -> {fun.(), %{}} end)
+
+  defp span(name, node_id, metadata, fun) do
+    metadata = Map.merge(metadata, %{ref: make_ref(), node_id: node_id})
+
+    :telemetry.span([:kadex, name], metadata, fn ->
+      {result, measurements} = fun.()
+      {result, measurements, Map.put(metadata, :result, result)}
+    end)
+  end
+
+  # A reply has no purpose of its own.
+  def message_sent(node_id, endpoint, message, result, purpose \\ %{kind: nil, reason: nil}) do
     execute([:message, :sent], node_id, %{}, fn ->
-      endpoint |> message_metadata(message) |> Map.put(:result, result)
+      endpoint |> message_metadata(message) |> Map.put(:result, result) |> Map.merge(purpose)
     end)
   end
 

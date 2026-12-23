@@ -1,6 +1,7 @@
 import { createStore, describeCopies, liveKeysByNode } from "./store.js";
 import { element } from "./dom.js";
 import { createEventLog } from "./events.js";
+import { createRequestTracker } from "./messages.js";
 import { Popcorn } from "@swmansion/popcorn";
 import { enableIsolation } from "./pages.js";
 import { createRing, idFraction, nodePrefixes, shortId } from "./ring.js";
@@ -60,11 +61,15 @@ const ring = createRing(byId("ring"), { onSelect: selectNode });
 const store = createStore({ run: runStore, focus: closeInspector });
 const events = createEventLog({
   list: byId("log"),
+  scroller: byId("log-scroller"),
+  filter: byId("log-filter"),
   announcement: byId("announcement"),
   labelForKey,
+  nameOf: store.nameOf,
   linkToRing,
   clearHighlight,
 });
+let withRequest = createRequestTracker();
 const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 function nodeByKey(key) {
@@ -371,7 +376,8 @@ async function callNetwork(request) {
     throw new Error(response.error?.message ?? "The VM request failed.");
   }
   if (!response.data?.ok) {
-    throw new Error(response.data?.error ?? "Kadex rejected the request.");
+    const { error = "Kadex rejected the request.", source } = response.data ?? {};
+    throw Object.assign(new Error(error), { source });
   }
   return response.data;
 }
@@ -386,7 +392,7 @@ async function refreshInspection({ quiet = true } = {}) {
     if (sequence !== state.inspectionSequence || key !== state.selected) return;
     renderInspection(payload.inspection);
   } catch (error) {
-    if (!quiet && sequence === state.inspectionSequence) events.error(error.message, key);
+    if (!quiet && sequence === state.inspectionSequence) events.error(error.message);
   }
 }
 
@@ -415,7 +421,6 @@ function handleNodeEvent({ change, node, bootstrap }) {
 
 function handleProtocolEvent(event) {
   if (event?.type === "operation") {
-    events.start(event);
     store.start(event);
     ring.showOperation(event.key);
     closeInspector();
@@ -425,19 +430,12 @@ function handleProtocolEvent(event) {
     updateSelection();
   }
   if (event?.type === "message") {
-    ring.showMessage(event);
-    events.message(event);
+    const message = withRequest(event);
+    ring.showMessage(message);
+    events.message(message);
   }
   if (event?.type === "timeout") events.timeout(event);
-  if (event?.type === "repair") {
-    const name = store.nameOf(event.id);
-    if (name) events.repair({ ...event, name });
-  }
-  if (event?.type === "lookup") {
-    events.lookup(event);
-    scheduleInspection(event.key);
-  }
-  if (event?.type === "routing") scheduleInspection(event.key);
+  if (event?.type === "lookup" || event?.type === "routing") scheduleInspection(event.key);
   if (event?.type === "node") handleNodeEvent(event);
 }
 
@@ -491,6 +489,7 @@ async function buildNetwork(count) {
   ring.clear();
   state.identities = [];
   state.labels.clear();
+  withRequest = createRequestTracker();
   events.reset();
   store.reset();
   applySnapshot(snapshot);
@@ -545,8 +544,9 @@ function resetNetwork() {
 
 function runStore(action, name, args) {
   return runAction(async () => {
-    const result = await callNetwork([action, name, ...args]).catch((error) => ({ error: error.message }));
-    events.finish(action, name, result);
+    const result = await callNetwork([action, name, ...args])
+      .catch(({ message, source }) => ({ error: message, source }));
+    events.result(action, name, result);
   });
 }
 

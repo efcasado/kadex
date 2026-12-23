@@ -28,12 +28,45 @@ defmodule KadexSite.NetworkTest do
       refute node.joining
     end
 
-    assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1, request_id: ping}}
-    assert_receive {:kadex_trace, %{kind: "PONG", from: 1, to: 2, request_id: ^ping}}
-    assert_receive {:kadex_trace, %{kind: "FIND_NODE", request_id: query, target_id: _}}
+    assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1, request_id: ping, context: "join"}}
+    assert_receive {:kadex_trace, %{kind: "PONG", from: 1, to: 2, request_id: ^ping, context: nil}}
+    assert_receive {:kadex_trace, %{kind: "FIND_NODE", request_id: query, target_id: _, context: "join"}}
     assert_receive {:kadex_trace, %{kind: "NODES", request_id: ^query, contact_count: _}}
-    assert_receive {:kadex_trace, %{type: "lookup", reason: "join", queries: queries}}
-    assert queries > 0
+    assert_receive {:kadex_trace, %{type: "lookup", key: 2}}
+  end
+
+  test "requests name the operation they serve" do
+    assert %{ok: true} = reset(6)
+    flush_traces()
+
+    assert %{ok: true} = put("city", "Madrid")
+    assert %{"FIND_NODE" => ["put"], "STORE" => ["put"]} = contexts()
+
+    # A missing key makes the lookup ask other nodes.
+    assert %{missing: true} = call(["get", "missing"])
+    assert %{"FIND_VALUE" => ["get"]} = contexts()
+
+    assert %{ok: true} = delete("city")
+    assert %{"FIND_NODE" => ["delete"], "DELETE" => ["delete"]} = contexts()
+  end
+
+  test "refreshes and probes name themselves" do
+    assert %{snapshot: %{nodes: [source, target, _other]}} = reset(3, stale_after: 1)
+    pid = :sys.get_state(@network).nodes[source.key].pid
+    flush_traces()
+
+    # Buckets count as idle once a whole interval has passed since a lookup.
+    :sys.replace_state(pid, fn state ->
+      %{state | last_lookup: Map.new(state.last_lookup, fn {index, at} -> {index, at - 60_000} end)}
+    end)
+
+    send(pid, {:timeout, :sys.get_state(pid).refresh_timer, :refresh})
+    assert_receive {:kadex_trace, %{kind: "FIND_NODE", context: "refresh"}}, 1_000
+
+    assert %{ok: true} = call(["remove_node", target.key])
+    # One of the two nodes left starts twice, and pings the contact that failed.
+    for _ <- 1..3, do: assert(%{missing: true} = call(["get", "missing"]))
+    assert_receive {:kadex_trace, %{kind: "PING", context: "probe"}}, 1_000
   end
 
   test "inspector exposes live non-empty routing buckets" do
@@ -344,7 +377,7 @@ defmodule KadexSite.NetworkTest do
     assert %{snapshot: %{refresh_ms: 30_000, repair_ms: "off"}} = reset(1)
   end
 
-  test "a repair replaces the copy of a stopped holder and reports it" do
+  test "a repair replaces the copy of a stopped holder" do
     assert %{ok: true} = reset(5, repair: 3_600_000)
     assert %{count: 3} = put("city", "Madrid")
     assert_receive {:kadex_trace, %{type: "operation", id: id}}
@@ -362,8 +395,8 @@ defmodule KadexSite.NetworkTest do
     pid = :sys.get_state(@network).nodes[holder].pid
     send(pid, {:timeout, :sys.get_state(pid).replication_timer, :replicate})
 
-    assert_receive {:kadex_trace, %{type: "repair", key: ^holder, action: "put", id: ^id, count: 3}},
-                   3_000
+    assert_receive {:kadex_trace, %{kind: "FIND_NODE", from: ^holder, target_id: ^id, context: "repair"}}, 1_000
+    assert_receive {:kadex_trace, %{kind: "STORE", from: ^holder, target_id: ^id, context: "repair"}}, 3_000
 
     received = (&next_trace/0) |> Stream.repeatedly() |> Enum.take_while(& &1)
     new = for %{type: "entry", kind: "value", key: key} <- received, key not in holders, do: key
@@ -515,6 +548,16 @@ defmodule KadexSite.NetworkTest do
     inspection.buckets
     |> Enum.flat_map(fn bucket -> bucket.contacts ++ bucket.replacements end)
     |> Enum.find(&(&1.key == key))
+  end
+
+  # The contexts of each kind of request since the last flush.
+  defp contexts do
+    (&next_trace/0)
+    |> Stream.repeatedly()
+    |> Enum.take_while(& &1)
+    |> Enum.filter(& &1[:context])
+    |> Enum.group_by(& &1.kind, & &1.context)
+    |> Map.new(fn {kind, contexts} -> {kind, Enum.uniq(contexts)} end)
   end
 
   defp next_trace do

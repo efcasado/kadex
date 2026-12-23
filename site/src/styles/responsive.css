@@ -54,17 +54,14 @@
   #run { width: 56px; padding: 0 6px; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
   #choose-action { width: var(--control-height); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
   .workspace { margin-top: 16px; gap: 16px; }
-  .log-panel .section-head { margin: 0 0 5px; }
   .contact-chip strong { font-size: var(--text-small); }
-  .log {
-    --row-height: 24px;
-    --time-width: 62px;
-    --kind-width: 86px;
-    --route-width: 5ch;
-    --duration-width: 48px;
-    font-size: var(--text-meta);
-  }
-  .log-duration, .log-row:has(.log-duration) .log-detail { font-size: var(--text-label); }
+  .log-scroller { --row-height: 24px; }
+  .log { font-size: var(--text-meta); }
+  .log th, .log td { padding-right: var(--space-sm); }
+  .log th.log-time { width: 66px; }
+  .log th.log-kind { width: 84px; }
+  .log th.log-source, .log th.log-target { width: 46px; }
+  .log th.log-latency { width: 54px; }
   #copy-id, #close-inspector { width: 36px; height: 36px; }
   .legend { gap: 8px 12px; }
   .site-footer { text-wrap: balance; line-height: 1.6; }
@@ -122,6 +119,8 @@
 }
 
 @media (max-width: 560px) {
+  /* Messages are in order, and the detail is in each row's title. */
+  .log .log-time, .log .log-detail, .section-note { display: none; }
   /* Leave the outer key badges clear of the three-row settings popover. */
   .workspace:has(.is-dense) { margin-top: 72px; }
 }
@@ -129,9 +128,6 @@
 @media (max-width: 420px) {
   .stage-bar { --bar-gap: var(--space-md); }
   .stage-actions .button { padding: 0 7px; }
-  /* Keep the endpoints and timing when the packet target cannot fit. */
-  .log-row[data-request] .log-detail { display: none; }
-  .log-duration { grid-column: 5; }
 }
 
 @media (max-width: 380px) {

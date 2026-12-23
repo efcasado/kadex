@@ -17,8 +17,12 @@ test("the ring distinguishes live copies from tombstones after a partial delete"
 test("a conflicting write can still have successful copies", () => {
   const result = describeResult("put", "city", { conflict: "exists", count: 1 });
   assert.match(result, /1 node accepted/);
-  assert.match(result, /Another value/);
-  assert.match(describeResult("put", "city", { conflict: "deleted", count: 0 }), /deletion marker/);
+  assert.match(result, /“city” already has another value/);
+  assert.match(describeResult("put", "city", { conflict: "deleted", count: 0 }), /deletion marker blocks “city”/);
+  assert.equal(
+    describeResult("put", "city", { error: "No node accepted the write." }),
+    "“city” failed. No node accepted the write.",
+  );
 });
 
 test("badges count each live key on its holders and exclude deletion markers", () => {

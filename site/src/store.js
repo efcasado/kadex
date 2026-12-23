@@ -22,10 +22,11 @@ export function describeCopies(record) {
 
 export function describeResult(action, name, result) {
   const nodes = result.count === 1 ? "1 node" : `${result.count} nodes`;
+  if (result.error) return `“${name}” failed. ${result.error}`;
   if (result.conflict) {
     const reason = result.conflict === "exists"
-      ? "Another value already exists. Try a new key."
-      : "A deletion marker blocks this key. Try a new key.";
+      ? `“${name}” already has another value. Try a new key.`
+      : `A deletion marker blocks “${name}”. Try a new key.`;
     return result.count ? `${nodes} accepted the write. ${reason}` : reason;
   }
   if (action === "get") return result.missing ? `“${name}” was not found.` : `${name} = ${result.value}`;

@@ -76,6 +76,36 @@ defmodule Kadex.Transport.DistributedErlangIntegrationTest do
     assert time < 1_000
   end
 
+  test "telemetry fires where the work happens when the caller is on another Erlang node" do
+    [caller, called] = nodes = start_connected()
+    events = [[:kadex, :lookup, :start], [:kadex, :lookup, :stop], [:kadex, :message, :sent]]
+    get = fn key -> trace(caller, nodes, events, {Kadex, :get, [{@name, called.node}, key]}) end
+    %{id: id} = kadex(called, :contact, [])
+    [caller_node, called_node] = [caller.node, called.node]
+
+    {{:error, :not_found}, events} = get.(Kadex.ID.from_key("missing"))
+    assert {^caller_node, _, %{ref: ref}} = find(events, [:lookup, :start], %{node_id: id, kind: :find_value})
+    assert {^caller_node, _, _} = find(events, [:lookup, :stop], %{node_id: id, ref: ref})
+
+    request = %{node_id: id, type: :find_value, kind: :find_value, reason: :caller}
+    assert {^called_node, _, %{request_id: request_id}} = find(events, [:message, :sent], request)
+    # The peer asked happens to run in the caller's VM.
+    reply = %{type: :nodes, request_id: request_id, reason: nil}
+    assert {^caller_node, _, _} = find(events, [:message, :sent], reply)
+
+    key = Kadex.ID.from_key("key")
+    assert kadex(called, :put, [key, "value"]) == {:ok, 2}
+    {{:ok, "value"}, events} = get.(key)
+    assert {^caller_node, _, _} = find(events, [:lookup, :stop], %{node_id: id, result: {:ok, "value"}})
+    refute find(events, [:message, :sent], %{type: :find_value})
+  end
+
+  defp find(events, name, metadata) do
+    Enum.find(events, fn {_node, event, all} ->
+      event == [:kadex | name] and Map.take(all, Map.keys(metadata)) == metadata
+    end)
+  end
+
   defp start_connected(opts \\ []) do
     [first, second] = nodes = [start_node(), start_node()]
     connect(first, second)

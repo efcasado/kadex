@@ -68,7 +68,7 @@ defmodule Kadex.Node do
   def routing_table(node), do: GenServer.call(node, :routing_table)
 
   # Answers `{:pong, contact}`, `:failed` or `:invalid_endpoint`.
-  def ping(node, endpoint, timeout), do: GenServer.call(node, {:ping, endpoint}, timeout)
+  def ping(node, endpoint, reason, timeout), do: GenServer.call(node, {:ping, endpoint, reason}, timeout)
 
   # What an operation needs to know about the node. It carries the node's PID,
   # because a restarted node would take over its name.
@@ -80,9 +80,9 @@ defmodule Kadex.Node do
 
   # Sends `message` to a contact, without its request ID and sender. The
   # response is the contact's answer, or `:failed` if it can't be delivered or
-  # times out.
-  def send_request(node, contact, message, label, pending),
-    do: :gen_server.send_request(node, {:request, contact, message}, label, pending)
+  # times out. The `purpose` is for telemetry.
+  def send_request(node, contact, message, purpose, label, pending),
+    do: :gen_server.send_request(node, {:request, contact, message, purpose}, label, pending)
 
   # Writes to the node's own store. The response is like that of a peer. The
   # deadline is in Unix time, since the caller may run in another VM, with
@@ -182,13 +182,14 @@ defmodule Kadex.Node do
     {:reply, Map.put(info, :pid, self()), state}
   end
 
-  def handle_call({:ping, endpoint}, from, state) do
+  def handle_call({:ping, endpoint, reason}, from, state) do
     if state.transport.valid_endpoint?(endpoint),
-      do: request(state, endpoint, nil, {:ping}, from),
+      do: request(state, endpoint, nil, {:ping}, %{kind: :ping, reason: reason}, from),
       else: {:reply, :invalid_endpoint, state}
   end
 
-  def handle_call({:request, contact, body}, from, state), do: request(state, contact.endpoint, contact, body, from)
+  def handle_call({:request, contact, body, purpose}, from, state),
+    do: request(state, contact.endpoint, contact, body, purpose, from)
 
   # A lookup pings the stale contacts it would have asked, so it doesn't wait
   # for a dead one, and one that recovered is back for the next lookup.
@@ -234,8 +235,8 @@ defmodule Kadex.Node do
 
   # Answers the caller when the peer replies, the request times out, or at
   # once when it cannot be delivered.
-  defp request(state, endpoint, contact, body, from) do
-    request = %{owner: {:caller, from}, endpoint: endpoint, contact: contact}
+  defp request(state, endpoint, contact, body, purpose, from) do
+    request = %{owner: {:caller, from}, endpoint: endpoint, contact: contact, purpose: purpose}
 
     case deliver_request(state, endpoint, request, body) do
       {:ok, _request_id, state} -> {:noreply, state}
@@ -511,7 +512,7 @@ defmodule Kadex.Node do
         :error
       end
 
-    Telemetry.message_sent(state.id, endpoint, message, result)
+    Telemetry.message_sent(state.id, endpoint, message, result, request.purpose)
     outcome
   end
 
@@ -745,7 +746,8 @@ defmodule Kadex.Node do
     if Map.has_key?(state.probes, contact.id) do
       state
     else
-      request = %{owner: :probe, endpoint: contact.endpoint, contact: contact}
+      purpose = %{kind: :ping, reason: :probe}
+      request = %{owner: :probe, endpoint: contact.endpoint, contact: contact, purpose: purpose}
       {:ok, request_id, state} = deliver_request(state, contact.endpoint, request, {:ping})
       put_in(state.probes[contact.id], %{contact: contact, request_id: request_id, claimant: nil})
     end
