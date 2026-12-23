@@ -11,24 +11,15 @@ defmodule Kadex.Node do
   alias Kadex.Contact
   alias Kadex.ID
   alias Kadex.Maintenance
+  alias Kadex.Options
   alias Kadex.RoutingTable
   alias Kadex.Store
   alias Kadex.Store.Expiry
   alias Kadex.Telemetry
 
-  @default_k 20
-  @default_alpha 3
-  @default_request_timeout 1_000
-  @default_stale_after 5
-  @default_refresh_interval 3_600_000
-  @default_max_value_size 1_000
-  @default_max_values 10_000
-  @default_expire_interval 60_000
-  @default_bootstrap_interval 30_000
   # Ends a run whose callback hangs. A join in a large network with many dead
   # nodes can take more than a minute.
   @bootstrap_limit 120_000
-  @max_timeout 0xFFFF_FFFF - 1_000
   # A routing table has at most 160 buckets of k contacts.
   @buckets 160
 
@@ -66,135 +57,8 @@ defmodule Kadex.Node do
 
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) when is_list(opts) do
-    {name, opts} =
-      opts
-      |> Keyword.validate!([
-        :transport,
-        :id,
-        :name,
-        :replication_factor,
-        :bootstrap,
-        transport_opts: [],
-        k: @default_k,
-        alpha: @default_alpha,
-        request_timeout: @default_request_timeout,
-        stale_after: @default_stale_after,
-        refresh_interval: @default_refresh_interval,
-        replication_interval: :infinity,
-        store: Store.Map,
-        max_value_size: @default_max_value_size,
-        max_values: @default_max_values,
-        expire_interval: @default_expire_interval,
-        accept_deletes: true,
-        bootstrap_interval: @default_bootstrap_interval
-      ])
-      |> Keyword.pop(:name)
-
-    opts = Keyword.put_new(opts, :replication_factor, Keyword.fetch!(opts, :k))
-    validate!(opts)
+    {name, opts} = opts |> Options.validate!() |> Keyword.pop(:name)
     GenServer.start_link(__MODULE__, opts, if(name, do: [name: name], else: []))
-  end
-
-  defp validate!(opts) do
-    if !transport?(opts[:transport]) do
-      raise ArgumentError, "expected a :transport module that implements Kadex.Transport"
-    end
-
-    if !Keyword.keyword?(opts[:transport_opts]) do
-      raise ArgumentError, "expected :transport_opts to be a keyword list"
-    end
-
-    if !(is_nil(opts[:id]) or ID.valid?(opts[:id])) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
-
-    validate_integers!(opts)
-
-    if opts[:replication_factor] not in 1..opts[:k] do
-      raise ArgumentError, "expected :replication_factor to be an integer from 1 to :k"
-    end
-
-    validate_intervals!(opts)
-    validate_store!(opts)
-    validate_bootstrap!(opts)
-  end
-
-  defp validate_bootstrap!(opts) do
-    case opts[:bootstrap] do
-      nil -> :ok
-      callback when is_function(callback, 0) -> :ok
-      {module, fun, args} when is_atom(module) and is_atom(fun) and is_list(args) -> :ok
-      _invalid -> raise ArgumentError, "expected :bootstrap to be a zero-arity function or an MFA"
-    end
-  end
-
-  defp validate_intervals!(opts) do
-    for key <- [:refresh_interval, :replication_interval] do
-      if !(opts[key] == :infinity or
-             (is_integer(opts[key]) and
-                opts[key] in (opts[:request_timeout] + 1)..@max_timeout//1)) do
-        raise ArgumentError,
-              "expected #{inspect(key)} to be :infinity or above the request timeout, " <>
-                "up to #{@max_timeout} milliseconds"
-      end
-    end
-  end
-
-  defp validate_store!(opts) do
-    if !store_backend?(opts[:store]) do
-      raise ArgumentError,
-            "expected :store to be a Kadex.Store backend module or {module, opts}"
-    end
-
-    if !is_boolean(opts[:accept_deletes]) do
-      raise ArgumentError, "expected :accept_deletes to be a boolean"
-    end
-  end
-
-  defp validate_integers!(opts) do
-    for key <- [
-          :k,
-          :alpha,
-          :request_timeout,
-          :stale_after,
-          :max_value_size,
-          :max_values,
-          :expire_interval,
-          :bootstrap_interval
-        ] do
-      if !(is_integer(opts[key]) and opts[key] > 0) do
-        raise ArgumentError, "expected a positive #{inspect(key)}"
-      end
-    end
-
-    for key <- [:request_timeout, :expire_interval, :bootstrap_interval] do
-      if !(opts[key] <= @max_timeout) do
-        raise ArgumentError, "expected a #{inspect(key)} up to #{@max_timeout} milliseconds"
-      end
-    end
-  end
-
-  defp transport?(module) do
-    is_atom(module) and Code.ensure_loaded?(module) and
-      Enum.all?(
-        [valid_endpoint?: 1, open: 1, deliver: 3, handle_message: 2],
-        fn {name, arity} -> function_exported?(module, name, arity) end
-      )
-  end
-
-  defp store_backend?(store) do
-    case store do
-      {module, opts} -> is_atom(module) and Keyword.keyword?(opts) and store_module?(module)
-      module -> is_atom(module) and store_module?(module)
-    end
-  end
-
-  defp store_module?(module) do
-    Code.ensure_loaded?(module) and
-      Enum.all?(
-        [init: 1, get: 2, put: 3, delete: 2, fold: 3],
-        fn {name, arity} -> function_exported?(module, name, arity) end
-      )
   end
 
   def contact(node), do: GenServer.call(node, :contact)
@@ -286,11 +150,7 @@ defmodule Kadex.Node do
   end
 
   defp open_store(opts, id) do
-    {backend, store_opts} =
-      case Keyword.fetch!(opts, :store) do
-        {module, store_opts} -> {module, store_opts}
-        module -> {module, []}
-      end
+    {backend, store_opts} = Keyword.fetch!(opts, :store)
 
     with {:ok, backend_state} <- backend.init(store_opts) do
       {:ok, Store.new(id, {backend, backend_state}, max_values: Keyword.fetch!(opts, :max_values))}

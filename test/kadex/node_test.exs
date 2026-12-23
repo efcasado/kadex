@@ -38,6 +38,31 @@ defmodule Kadex.NodeTest do
     end
   end
 
+  defmodule ReportingStore do
+    @moduledoc false
+    @behaviour Store
+
+    # Store.Map, except that it reports the options it is started with.
+
+    @impl true
+    def init(opts) do
+      send(opts[:report_to], {:store_opened, opts})
+      Store.Map.init([])
+    end
+
+    @impl true
+    defdelegate get(state, key), to: Store.Map
+
+    @impl true
+    defdelegate put(state, key, entry), to: Store.Map
+
+    @impl true
+    defdelegate delete(state, key), to: Store.Map
+
+    @impl true
+    defdelegate fold(state, acc, fun), to: Store.Map
+  end
+
   defmodule FailingStore do
     @moduledoc false
     @behaviour Store
@@ -2270,6 +2295,9 @@ defmodule Kadex.NodeTest do
             [transport: LocalProcess, transport_opts: :none],
             [transport: LocalProcess, telemetry: false],
             [transport: LocalProcess, k: 0],
+            [transport: LocalProcess, k: 2, k: 3],
+            [transport: LocalProcess, alpha: 0],
+            [transport: LocalProcess, request_timeout: 4_294_966_296, refresh_interval: :infinity],
             [transport: LocalProcess, replication_factor: 0],
             [transport: LocalProcess, replication_factor: nil],
             [transport: LocalProcess, replication_factor: 1.0],
@@ -2299,7 +2327,9 @@ defmodule Kadex.NodeTest do
     end
 
     test "accepts a store backend with options" do
-      node = start_node(store: {Store.Map, []})
+      store_opts = [report_to: self()]
+      node = start_node(store: {ReportingStore, store_opts})
+      assert_received {:store_opened, ^store_opts}
       assert Kadex.put(node, id(10), "value", timeout: 60_000) == {:ok, 1}
       assert Kadex.get(node, id(10)) == {:ok, "value"}
     end

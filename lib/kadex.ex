@@ -67,78 +67,7 @@ defmodule Kadex do
 
   ## Options
 
-    * `:transport` - the `Kadex.Transport` module. Required.
-    * `:transport_opts` - options passed to the transport's `open/1`.
-      Defaults to `[]`.
-    * `:id` - the node's identifier. Defaults to a random one, drawn again
-      when the node restarts.
-    * `:k` - the bucket size, also the number of contacts in lookups and
-      `FIND_NODE` replies. Defaults to 20.
-    * `:replication_factor` - the target number of copies per key, including
-      the first. Accepts integers from 1 to `:k` and defaults to the configured
-      `:k`. Use the same value across the network.
-    * `:alpha` - the number of queries a lookup keeps in flight. Defaults
-      to 3.
-    * `:request_timeout` - how long to wait for each reply, in
-      milliseconds, up to 4,294,966,295. Defaults to 1,000. Lookup deadlines
-      must exceed it.
-    * `:stale_after` - the failed requests in a row that make a contact
-      stale. Defaults to 5, so a dead contact gives way after five request
-      timeouts, while a live one rarely misses five replies in a row. A lookup
-      pings stale contacts instead of waiting for them. See
-      [How Kadex works](how-kadex-works.md#when-a-bucket-is-full).
-    * `:refresh_interval` - how long, in milliseconds, a bucket can go
-      without a lookup before the node refreshes it, or `:infinity` to never
-      refresh. It must exceed the request timeout, so a refresh's queries
-      can answer before the next is due. The node looks for due buckets
-      every quarter of the interval and refreshes them one at a time, so a
-      bucket can wait a little longer. At the same moments it probes full
-      buckets that newcomers are waiting for, so with `:infinity` a dead
-      contact keeps its slot until other requests to it fail. See
-      [How Kadex works](how-kadex-works.md#probes). Defaults to 3,600,000,
-      one hour.
-    * `:replication_interval` - how often, in milliseconds, the node sends
-      the entries it holds to the `:replication_factor` nodes closest to
-      each key, or `:infinity` to never do so. This replaces copies lost
-      when nodes leave, moves values to closer nodes that join, and never
-      extends an entry's lifetime. It must exceed the request timeout. The
-      node sends a few entries at a time, so a round over a large store can
-      take longer than the interval, and the next one then waits. Repair
-      with a low `:replication_factor`: the traffic grows with its square.
-      Defaults to `:infinity`.
-    * `:store` - the `Kadex.Store` backend module, or `{module, opts}` to
-      pass `opts` to its `init/1`. Defaults to `Kadex.Store.Map`.
-    * `:max_value_size` - the largest value, in bytes, the node stores,
-      sends or accepts in a reply. Defaults to 1,000.
-    * `:max_values` - the most entries the node holds, tombstones included.
-      Defaults to 10,000.
-    * `:expire_interval` - how often, in milliseconds, the node drops expired
-      entries. Defaults to 60,000, one minute.
-    * `:accept_deletes` - whether the node takes `DELETE` writes from peers.
-      Nodes in an open network may turn it off. With
-      `:replication_interval` set, closer peers can still make a node drop a
-      value. Defaults to `true`.
-    * `:bootstrap` - a function without arguments, or a `{module, function,
-      args}` tuple, that returns a list of endpoints. The node calls it when it
-      starts and then every `:bootstrap_interval`, and joins through each
-      endpoint in turn. Return few endpoints, since each one costs a full
-      join, and pick them at random, so that a split network heals. See
-      [How Kadex works](how-kadex-works.md#joining-and-staying-current).
-      Defaults to `nil`, which leaves joining to the caller.
-
-      `start_link/1` doesn't wait for the first run. Until a run has joined,
-      lookups find nobody and a `put/4` stores only locally. Start whatever
-      the function needs before the node.
-
-      The function runs outside the node, so it can block. A function that
-      raises, or returns an endpoint the transport doesn't accept, ends the
-      run and logs the crash. An endpoint that doesn't answer is skipped
-      without a log. A run is stopped after two minutes, whatever is left of
-      it. The next run starts as usual in every case.
-    * `:bootstrap_interval` - how long, in milliseconds, the node waits after
-      a bootstrap run before the next, give or take a quarter. Defaults to
-      30,000.
-    * `:name` - registers the node, as in `GenServer.start_link/3`.
+  #{Kadex.Options.docs()}
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   defdelegate start_link(opts), to: Node
