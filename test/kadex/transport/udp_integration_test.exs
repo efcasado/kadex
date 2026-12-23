@@ -48,6 +48,29 @@ defmodule Kadex.Transport.UDPIntegrationTest do
            ]
   end
 
+  for {family, wildcard, loopback} <- [
+        {"IPv4", {0, 0, 0, 0}, {127, 0, 0, 1}},
+        {"IPv6", {0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 1}}
+      ] do
+    @wildcard wildcard
+    @loopback loopback
+
+    test "a node bound to the #{family} wildcard address joins and can be joined" do
+      start = fn name, transport_opts ->
+        start_supervised!({Kadex, name: name, transport: UDP, transport_opts: transport_opts})
+      end
+
+      peer = start.(:"#{__MODULE__}.Peer", host: @loopback)
+      node = start.(:"#{__MODULE__}.Wildcard", host: @wildcard, advertised_host: @loopback)
+      contact = Kadex.contact(node)
+
+      assert {@loopback, _port} = contact.endpoint
+      assert Kadex.join(node, Kadex.contact(peer).endpoint) == :ok
+      assert Kadex.join(peer, contact.endpoint) == :ok
+      assert Kadex.find_node(peer, contact.id) == [contact]
+    end
+  end
+
   test "a UDP holder reports its deadline and refuses an expired write", %{first: first} do
     {:ok, %{socket: socket} = peer, _} = UDP.open([])
     endpoint = Kadex.contact(first).endpoint
