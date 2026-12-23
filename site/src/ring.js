@@ -444,6 +444,8 @@ export function createRing(container, { onSelect }) {
     const to = nodes.get(event.to);
     if (!from || !to || from === to) return;
 
+    const kindClass = messageClass(event);
+    from.group.querySelector(".node-core").setAttribute("class", `node-core ${kindClass}`);
     flash(from, "is-sending");
 
     const duration = event.latency;
@@ -457,7 +459,6 @@ export function createRing(container, { onSelect }) {
       return;
     }
 
-    const kindClass = messageClass(event);
     const d = curvePath(from.point, to.point, event.kind);
     const group = svg("g", { class: `packet ${kindClass}${to.ghost ? " is-lost" : ""}` });
     const wire = svg("path", { class: "packet-wire", d });
