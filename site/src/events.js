@@ -112,7 +112,7 @@ export function createEventLog({ list, scroller, filter, announcement, labelForK
   function note(text, { keys = [], failed = false } = {}) {
     const row = element("tr", `log-note${failed ? " is-error" : ""}`);
     const content = cell("", keys.length ? highlightButton(text, text) : text);
-    // Phones hide the time and detail columns, so keep those cells separate.
+    // Some layouts hide the time or detail column, so keep those cells separate.
     content.colSpan = 4;
     row.append(time(), content, cell("log-detail", ""), cell("log-latency", ""));
     if (keys.length) linkToRing(row, { keys });

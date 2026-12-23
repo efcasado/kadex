@@ -28,25 +28,13 @@
 }
 
 .inspector {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  translate: 0 -50%;
-  width: var(--inspector-width);
-  max-height: 85%;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  width: min(100%, 380px);
   padding: 10px 14px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: linear-gradient(180deg, rgb(255 255 255 / 2.5%), transparent 120px), var(--surface);
   box-shadow: 0 1px 0 rgb(255 255 255 / 4%) inset, 0 30px 80px -40px rgb(0 0 0 / 80%);
   animation: rise-in 200ms var(--ease-out);
-}
-
-.inspector[data-side="left"] {
-  left: 0;
-  right: auto;
 }
 
 .inspector-header {

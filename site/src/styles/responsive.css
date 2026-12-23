@@ -4,15 +4,53 @@
   .workspace { margin-top: 8px; gap: 16px; }
 }
 
-@media (max-width: 1100px) {
-  .stage-canvas { width: min(100%, var(--ring-size)); }
-  .inspector {
-    position: static;
-    translate: none;
-    width: min(100%, 380px);
-    max-height: none;
-    margin-top: 16px;
+/* The ring sets the height. The inspector and messages scroll beside it. */
+@media (min-width: 1101px) {
+  .workspace {
+    --ring-size: clamp(430px, 100vh - 270px, 740px);
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    column-gap: 32px;
   }
+  .side {
+    display: flex;
+    flex-direction: column;
+    contain: size;
+  }
+  .inspector {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    flex: none;
+    width: 100%;
+    max-height: 55%;
+  }
+  .inspector-header { align-self: stretch; }
+  .inspector-body {
+    align-self: stretch;
+    /* Leave room for focus outlines at the sides and under the sticky header. */
+    margin: 0 -14px;
+    padding: 0 14px;
+    scroll-padding: 32px 0 6px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+  .inspector thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+  .bucket-slots { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .log-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .log-scroller { flex: 1; height: auto; }
+  .log th.log-time { width: 88px; }
+  .log th.log-kind { width: 100px; }
+  .log th.log-source, .log th.log-target { width: 56px; }
+  .log th.log-latency { width: 64px; }
+}
+
+@media (max-width: 560px), (min-width: 1101px) {
+  /* The detail is in each row's title. */
+  .log .log-detail { display: none; }
+}
+
+@media (max-width: 1100px) {
   .tagline { display: none; }
   .stage-bar { grid-template-columns: 1fr auto; }
   #toggle-settings { justify-self: start; }
@@ -75,8 +113,8 @@
 }
 
 @media (max-width: 560px) {
-  /* Messages are in order, and the detail is in each row's title. */
-  .log .log-time, .log .log-detail, .section-note { display: none; }
+  /* Messages are in order. */
+  .log .log-time, .section-note { display: none; }
   /* Leave the outer key badges clear of the three-row settings popover. */
   .workspace:has(.is-dense) { margin-top: 72px; }
 }

@@ -170,7 +170,9 @@
               <li class="kind-data"><b aria-hidden="true">#</b>keys</li>
               <li class="kind-route"><i></i>contact</li>
             </ul>
+          </section>
 
+          <div class="side">
             <aside class="inspector" id="inspector" aria-label="Node inspector" hidden>
               <header class="inspector-header">
                 <h2>Node <code id="inspector-id"></code></h2>
@@ -186,56 +188,58 @@
                 </button>
               </header>
               <input id="full-id" aria-label="Full node ID" readonly hidden />
-              <div id="node-keys" aria-label="Keys on this node"></div>
-              <table aria-label="Live routing table">
-                <thead>
-                  <tr>
-                    <th scope="col">Bucket</th>
-                    <th scope="col">Contacts <span id="stat-contacts"></span></th>
-                  </tr>
-                </thead>
-                <tbody id="routing-table"></tbody>
-              </table>
+              <div class="inspector-body">
+                <div id="node-keys" aria-label="Keys on this node"></div>
+                <table aria-label="Live routing table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Bucket</th>
+                      <th scope="col">Contacts <span id="stat-contacts"></span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="routing-table"></tbody>
+                </table>
+              </div>
               <button class="remove-button" id="remove-node" type="button" disabled>Stop node</button>
             </aside>
-          </section>
 
-          <section class="log-panel" aria-label="Recent messages">
-            <div class="section-head">
-              <h2>Messages</h2>
-              <span class="sr-only" id="announcement" role="status"></span>
-              <span class="section-note">newest first</span>
-              <label class="log-filter">
-                <span>Context</span>
-                <select id="log-filter" aria-label="Filter messages by context">
-                  <option value="" selected>All</option>
-                  <option>join</option>
-                  <option>refresh</option>
-                  <option>probe</option>
-                  <option>put</option>
-                  <option>get</option>
-                  <option>delete</option>
-                  <option>repair</option>
-                </select>
-              </label>
-            </div>
-            <div class="log-scroller" id="log-scroller">
-              <table class="log" aria-label="Messages between nodes">
-                <thead>
-                  <tr>
-                    <th class="log-time" scope="col">Time</th>
-                    <th class="log-kind" scope="col">Message</th>
-                    <th class="log-source" scope="col">Source</th>
-                    <th class="log-target" scope="col">Target</th>
-                    <th class="log-context" scope="col">Context</th>
-                    <th class="log-detail" scope="col">Detail</th>
-                    <th class="log-latency" scope="col">Latency</th>
-                  </tr>
-                </thead>
-                <tbody id="log"></tbody>
-              </table>
-            </div>
-          </section>
+            <section class="log-panel" aria-label="Recent messages">
+              <div class="section-head">
+                <h2>Messages</h2>
+                <span class="sr-only" id="announcement" role="status"></span>
+                <span class="section-note">newest first</span>
+                <label class="log-filter">
+                  <span>Context</span>
+                  <select id="log-filter" aria-label="Filter messages by context">
+                    <option value="" selected>All</option>
+                    <option>join</option>
+                    <option>refresh</option>
+                    <option>probe</option>
+                    <option>put</option>
+                    <option>get</option>
+                    <option>delete</option>
+                    <option>repair</option>
+                  </select>
+                </label>
+              </div>
+              <div class="log-scroller" id="log-scroller">
+                <table class="log" aria-label="Messages between nodes">
+                  <thead>
+                    <tr>
+                      <th class="log-time" scope="col">Time</th>
+                      <th class="log-kind" scope="col">Message</th>
+                      <th class="log-source" scope="col">Source</th>
+                      <th class="log-target" scope="col">Target</th>
+                      <th class="log-context" scope="col">Context</th>
+                      <th class="log-detail" scope="col">Detail</th>
+                      <th class="log-latency" scope="col">Latency</th>
+                    </tr>
+                  </thead>
+                  <tbody id="log"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
         </div>
       </main>
 

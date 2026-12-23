@@ -17,6 +17,8 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
   await expect(page.locator(".node.has-copy")).toHaveCount(3);
   const holderIds = () => page.locator(".node.has-copy").evaluateAll((nodes) => nodes.map((node) => node.dataset.key));
   const cityHolders = await holderIds();
+  await expect(page.locator(".center-title")).toHaveText("5 nodes");
+  await expect(page.locator(".center-caption")).toHaveText("city · 3 copies");
   await expect(page.locator(".node-count:visible")).toHaveCount(3);
   await expect(page.locator("#inspector")).toBeHidden();
 

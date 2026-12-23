@@ -5,8 +5,7 @@
   position: relative;
   display: grid;
   place-items: center;
-  /* Leave room for inspection without shifting the ring. */
-  width: min(var(--ring-size), 100% - 2 * var(--inspector-width) + 20px);
+  width: min(var(--ring-size), 100%);
   aspect-ratio: 1;
 }
 
@@ -419,7 +418,7 @@
   .node-count circle { r: 15px; }
   .node-count text { font-size: 18px; }
   .center-title { font-size: 35px; }
-  .center-caption { font-size: 20px; }
+  .center-caption { font-size: 20px; letter-spacing: 0; }
   .ring-scale-label, .band-label { font-size: 17px; }
 }
 

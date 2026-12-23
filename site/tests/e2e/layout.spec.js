@@ -69,15 +69,22 @@ test("layout holds across viewport sizes", async ({ page }) => {
     const events = await page.locator(".log-panel").boundingBox();
     const list = await page.locator("#log").boundingBox();
     const canvas = await page.locator(".stage-canvas").boundingBox();
-    if (width === 1440) expect(canvas.width).toBeGreaterThan(660);
+    if (width === 1440) expect(canvas.width).toBeGreaterThan(600);
     if (width > 800) expect((await page.locator("#store-key").boundingBox()).width).toBeGreaterThan(150);
     expect(list.y + 26).toBeLessThanOrEqual(height);
     const legend = await page.locator(".legend").boundingBox();
     expect(legend.height).toBeLessThan(width <= 560 ? 40 : 24);
-    expect(events.y).toBeGreaterThanOrEqual(ring.y + ring.height);
-    for (const box of [events, list]) {
-      expect(box.x).toBe(bar.x);
-      expect(box.width).toBe(bar.width);
+    expect(list.width).toBe(events.width);
+    if (width > 1100) {
+      expect(events.x).toBeGreaterThan(ring.x + ring.width);
+      expect(events.x + events.width).toBeCloseTo(bar.x + bar.width, 0);
+      expect(events.y + events.height).toBeCloseTo(ring.y + ring.height, 0);
+      const footer = await page.locator(".site-footer").boundingBox();
+      expect(footer.y + footer.height, `footer at ${width}px`).toBeCloseTo(height, 0);
+    } else {
+      expect(events.y).toBeGreaterThanOrEqual(ring.y + ring.height);
+      expect(events.x).toBe(bar.x);
+      expect(events.width).toBe(bar.width);
     }
     const heights = await page.locator(".stage-bar .button:visible").evaluateAll((buttons) =>
       buttons.map((button) => button.offsetHeight),
@@ -97,11 +104,13 @@ test("layout holds across viewport sizes", async ({ page }) => {
     await firstNode.click();
     const table = await page.locator("#inspector").boundingBox();
     const inspectedCanvas = await page.locator(".stage-canvas").boundingBox();
-    const track = await page.locator(".ring-track").boundingBox();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     if (width > 1100) {
-      expect(table.x + table.width).toBeLessThan(track.x);
-      expect((await page.locator(".log-panel").boundingBox()).y - inspectedCanvas.y).toBe(events.y - canvas.y);
+      expect(inspectedCanvas).toEqual(canvas);
+      expect(table.x).toBe(events.x);
+      const messages = await page.locator(".log-panel").boundingBox();
+      expect(messages.y).toBeGreaterThan(table.y + table.height);
+      expect(messages.y + messages.height).toBeCloseTo(events.y + events.height, 0);
     } else {
       expect(table.y, `inspector at ${width}px`).toBeGreaterThanOrEqual(inspectedCanvas.y + inspectedCanvas.height);
     }
@@ -153,6 +162,19 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
       if (width === 1440) await page.locator("#close-inspector").click();
     }
   }
+
+  // Only the buckets scroll, so the header and the stop button stay in reach.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.locator('.node[data-key="1"]').click();
+  const buckets = page.locator(".inspector-body");
+  await expect(page.locator("#routing-table .bucket-row").last()).toBeAttached();
+  await expect.poll(() => buckets.evaluate((body) => body.scrollHeight - body.clientHeight)).toBeGreaterThan(0);
+  await buckets.evaluate((body) => body.scrollTo(0, body.scrollHeight));
+  await expect(page.locator("#routing-table .bucket-row").last()).toBeInViewport();
+  for (const control of ["#close-inspector", "#remove-node", "#log-filter"]) {
+    await expect(page.locator(control)).toBeInViewport({ ratio: 1 });
+  }
+  await page.locator("#close-inspector").click();
 
   for (const width of [320, 430, 480]) {
     await page.setViewportSize({ width, height: 800 });
