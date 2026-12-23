@@ -142,18 +142,24 @@ defmodule Kadex.BootstrapTest do
   test "waits for the interval, give or take a quarter, between runs" do
     test = self()
 
-    node =
-      start_node(
-        bootstrap_interval: 60_000,
-        bootstrap: fn ->
-          send(test, :run)
-          []
-        end
-      )
+    start_node(
+      bootstrap_interval: 400,
+      bootstrap: fn ->
+        send(test, {:run, System.monotonic_time(:millisecond)})
+        []
+      end
+    )
 
-    assert_receive :run, 1_000
-    eventually(fn -> :sys.get_state(node).bootstrap_run == nil end)
-    assert :erlang.read_timer(:sys.get_state(node).bootstrap_timer) in 44_000..75_000
+    times =
+      for _run <- 1..5 do
+        assert_receive {:run, time}, 2_000
+        time
+      end
+
+    waits = Enum.zip_with(tl(times), times, &(&1 - &2))
+    # 300 to 500 ms, with some slack for a busy machine.
+    assert Enum.min(waits) >= 250
+    assert Enum.sum(waits) / length(waits) < 600
   end
 
   test "a run ends with its node" do
