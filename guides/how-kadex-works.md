@@ -327,6 +327,18 @@ than its closest neighbor, which are empty. And each bucket's clock starts
 at a random moment, so a fleet of nodes started together doesn't refresh in
 step.
 
+A refresh only reaches nodes connected to the ones already known. To find the
+network in the first place, and again after a restart or a split, give the
+node a `:bootstrap` function that returns endpoints. The node calls it when it
+starts and then every `:bootstrap_interval`, and joins through each endpoint.
+It keeps no record of earlier runs: a peer that wasn't ready is simply tried
+again. After a split, joining through a node on the other side links the two
+halves, so the function should pick peers at random. With small buckets this
+can take several runs, because a peer whose bucket is full doesn't get a slot.
+
+Each join repeats those `log2(n)` lookups even when nothing is wrong. Return
+few endpoints per run, or raise the interval, to keep that traffic down.
+
 ## When a bucket is full
 
 The paper's first answer to a full bucket is simple (§2.2). Ping the contact
