@@ -72,6 +72,30 @@ invariants for agents:
 - The routing table is a **flat array of 160 buckets**, not a splitting tree.
   This is a deliberate simplification — see the guide.
 
+## Interactive demo
+
+A browser-based playground lives in [`site/`](site/README.md) — real Kadex
+nodes running via Popcorn's OTP/Wasm VM. Live at
+[efcasado.github.io/kadex](https://efcasado.github.io/kadex/). See
+[`site/README.md`](site/README.md) for full details.
+
+- **Local dev:** `cd site && mise run dev` (serves on loopback)
+- **Check:** `cd site && mise run check` (JS + Elixir tests + build)
+- **E2E:** `cd site && mise run test:e2e` (Playwright: Chromium, Firefox, WebKit)
+- **Screenshots:** `cd site && npm run capture` regenerates `site/docs/*.png`
+
+The demo depends on the root library through a path dependency in
+`site/wasm/`. Changes to public API, telemetry events, or store behavior
+may require corresponding updates in `site/src/` and `site/wasm/`.
+
+### Demo PRs
+
+PRs that change the demo's visual appearance or user interactions **must
+include screenshots** showing both desktop and mobile rendering. Use
+`npm run capture` to regenerate, or take them manually from the local dev
+server. This helps reviewers verify responsive layout and interaction
+changes without pulling the branch.
+
 ## Upstream references
 
 - **Protocol:** [Kademlia paper](https://pdos.csail.mit.edu/~petar/papers/maymounkov-kademlia-lncs.pdf)
