@@ -115,7 +115,7 @@
 .log-row:has(.log-duration) .log-detail { grid-column-end: 5; }
 .log-row:not(:has(.log-route)) .log-detail { grid-column-start: 3; }
 
-.log-row[data-request] .log-detail {
+.log-row:has(.log-duration) .log-detail {
   overflow: hidden;
   text-overflow: ellipsis;
 }

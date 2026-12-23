@@ -188,7 +188,7 @@ code {
 
 .workspace {
   /* Keep the newest event in view on shorter desktop screens. */
-  --ring-size: clamp(470px, 100vh - 272px, 740px);
+  --ring-size: clamp(470px, 100vh - 294px, 740px);
   --inspector-width: 248px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);

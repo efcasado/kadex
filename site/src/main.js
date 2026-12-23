@@ -35,6 +35,7 @@ const settings = [
   ["k", "K", bucketSize],
   ["replication_factor", "Replicas", replicas],
   ["refresh_ms", "Refresh", byId("cluster-refresh")],
+  ["repair_ms", "Repair", byId("cluster-repair")],
   ["check_ms", "Check after", byId("cluster-check-after")],
   ["latency_ms", "Latency", byId("cluster-latency")],
 ];
@@ -427,6 +428,10 @@ function handleProtocolEvent(event) {
     events.message(event);
   }
   if (event?.type === "timeout") events.timeout(event);
+  if (event?.type === "repair") {
+    const name = store.nameOf(event.id);
+    if (name) events.repair({ ...event, name });
+  }
   if (event?.type === "lookup") {
     events.lookup(event);
     scheduleInspection(event.key);

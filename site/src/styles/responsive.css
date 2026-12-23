@@ -16,12 +16,6 @@
   .tagline { display: none; }
 }
 
-@media (max-width: 1220px) {
-  .stage-bar { flex-wrap: wrap; }
-  .stage-actions { margin-left: auto; }
-  .store-form { flex-basis: 100%; max-width: none; }
-}
-
 @media (min-width: 801px) and (max-width: 900px) {
   .metrics { gap: var(--space-sm); }
   .metrics label.refresh, .metrics label.latency { width: 78px; }
@@ -112,7 +106,7 @@
     inset: calc(6px - var(--bar-gap)) 0 auto;
     z-index: 3;
     display: grid;
-    grid-template-columns: 0.7fr 1fr 1fr 1.3fr 1fr;
+    grid-template-columns: 0.7fr 1fr 1fr 0.85fr 1.3fr 1fr;
     gap: var(--space-sm);
     padding: 8px;
     border: 1px solid var(--line-strong);

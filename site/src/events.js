@@ -149,6 +149,14 @@ export function createEventLog({ list, announcement, labelForKey, linkToRing, cl
     });
   }
 
+  function repair({ action, name, key, count, duration }) {
+    const detail = operationDetail(action, name, { count });
+    render({
+      kind: "repair", family: "data", keys: [key], detail, duration,
+      title: `Repair by Node ${labelForKey(key)} · ${detail} · ${duration} ms`,
+    });
+  }
+
   function node({ change, node, bootstrap, error: failure }) {
     const detail = bootstrap ? `via ${labelForKey(bootstrap)}` : "";
     const title = `Node ${labelForKey(node.key)} ${change}${detail ? " " + detail : ""}`;
@@ -165,5 +173,5 @@ export function createEventLog({ list, announcement, labelForKey, linkToRing, cl
     }
   }
 
-  return { start, finish, error, message, timeout, lookup, node, pair, reset };
+  return { start, finish, error, message, timeout, lookup, repair, node, pair, reset };
 }

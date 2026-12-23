@@ -78,6 +78,16 @@
                 <option value="off">Off</option>
               </select>
             </label>
+            <label class="repair" title="How often each node sends its entries to the closest nodes, replacing lost copies">
+              <span>Repair</span>
+              <select id="cluster-repair" aria-label="Replica repair interval" disabled>
+                <option value="15000">15s</option>
+                <option value="30000">30s</option>
+                <option value="60000">1m</option>
+                <option value="300000">5m</option>
+                <option value="off" selected>Off</option>
+              </select>
+            </label>
             <label class="check" title="Spare a contact from full-bucket probes for this long after a reply">
               <span>Check after</span>
               <select id="cluster-check-after" aria-label="Check after a contact replies" disabled>

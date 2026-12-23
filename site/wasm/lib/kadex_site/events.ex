@@ -36,6 +36,22 @@ defmodule KadexSite.Events do
     }
   end
 
+  def format(node, [:kadex, :lookup, :stop], measurements, %{
+        reason: :replication,
+        kind: kind,
+        target: key,
+        result: {:ok, count}
+      }) do
+    %{
+      type: "repair",
+      key: node.key,
+      action: Atom.to_string(kind),
+      id: hex(key),
+      count: count,
+      duration: milliseconds(measurements.duration)
+    }
+  end
+
   def format(node, [:kadex, :request, :timeout], measurements, meta) do
     %{
       type: "timeout",

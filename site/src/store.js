@@ -170,6 +170,7 @@ export function createStore({ run, focus }) {
   return {
     start, entry, remove, reset, disable, selectKey,
     get active() { return active; },
+    nameOf: (id) => records.get(id)?.name,
     get records() { return records.values(); },
   };
 }
