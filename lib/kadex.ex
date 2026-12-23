@@ -3,10 +3,10 @@ defmodule Kadex do
   A Kademlia distributed hash table library for Elixir.
 
   Each Kadex node is a process that owns a routing table and a transport,
-  answers its peers, and looks up nodes for its callers. A node joins the
-  network through any node it can reach, and values live on the nodes
-  closest to their key, which any node finds with a lookup that stops at
-  the first node that answers for it:
+  answers its peers, and sends the queries of its callers' lookups. A node
+  joins the network through any node it can reach, and values live on the
+  nodes closest to their key, which any node finds with a lookup that stops
+  at the first node that answers for it:
 
       iex> {:ok, first} = Kadex.start_link(transport: Kadex.Transport.LocalProcess)
       iex> {:ok, second} = Kadex.start_link(transport: Kadex.Transport.LocalProcess)
@@ -37,13 +37,13 @@ defmodule Kadex do
 
   A node answers `PING`, `FIND_NODE` and `FIND_VALUE`, takes `STORE` and
   `DELETE` writes from peers into a small store whose entries expire, upserts
-  the peers it hears from directly, and finds nodes for its callers with a
-  `Kadex.Lookup`. It counts each contact's failed requests, gives the slot of
-  a contact that stops answering to a newcomer waiting in the bucket's
-  replacement cache, and refreshes the buckets no lookup has touched for
-  `:refresh_interval`. [How Kadex works](how-kadex-works.md) explains each of
-  these, maps them to the Kademlia paper, and says where Kadex departs from
-  it.
+  the peers it hears from directly, and sends the queries of each
+  `Kadex.Lookup`, which runs in the calling process. It counts each contact's
+  failed requests, gives the slot of a contact that stops answering to a
+  newcomer waiting in the bucket's replacement cache, and refreshes the
+  buckets no lookup has touched for `:refresh_interval`.
+  [How Kadex works](how-kadex-works.md) explains each of these, maps them to
+  the Kademlia paper, and says where Kadex departs from it.
 
   The [telemetry guide](telemetry.md) shows how to measure a lookup and
   follow changes to a node's routing table.
@@ -51,7 +51,16 @@ defmodule Kadex do
 
   alias Kadex.Contact
   alias Kadex.ID
+  alias Kadex.Node
+  alias Kadex.Operation
+  alias Kadex.Store.Expiry
   alias Kadex.Transport
+
+  @default_timeout 10_000
+  @default_ping_timeout 5_000
+  @default_ttl to_timeout(day: 1)
+  @max_timeout 0xFFFF_FFFF - 1_000
+  @max_deadline 0xFFFFFFFFFFFFFFFF
 
   @doc """
   Starts a node linked to the caller.
@@ -132,7 +141,7 @@ defmodule Kadex do
     * `:name` - registers the node, as in `GenServer.start_link/3`.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
-  defdelegate start_link(opts), to: Kadex.Node
+  defdelegate start_link(opts), to: Node
 
   @doc """
   Returns a specification to start a node under a supervisor, with the
@@ -176,7 +185,23 @@ defmodule Kadex do
   """
   @spec join(GenServer.server(), Transport.endpoint(), timeout: pos_integer()) ::
           :ok | {:error, :unreachable | :own_endpoint}
-  defdelegate join(node, endpoint, opts \\ []), to: Kadex.Node
+  def join(node, endpoint, opts \\ []) when is_list(opts) do
+    [timeout: timeout] = Keyword.validate!(opts, timeout: @default_timeout)
+    validate_timeout!(timeout)
+    %{id: id} = local = Node.info(node, timeout)
+    validate_timeout!(timeout, local)
+
+    with {:ok, %Contact{id: bootstrap_id}} when bootstrap_id != id <-
+           ping(node, endpoint, timeout: timeout),
+         [neighbor | _] <- Operation.find_node(local, id, timeout, :join) do
+      Enum.each(0..(ID.bucket_index(id, neighbor.id) - 1)//1, fn index ->
+        Operation.find_node(local, ID.random_in_bucket(id, index), timeout, :join)
+      end)
+    else
+      {:ok, %Contact{}} -> {:error, :own_endpoint}
+      _no_answer -> {:error, :unreachable}
+    end
+  end
 
   @doc """
   Looks up the `k` nodes closest to `target` and returns their contacts,
@@ -192,7 +217,15 @@ defmodule Kadex do
       the request timeout. Defaults to 10,000.
   """
   @spec find_node(GenServer.server(), ID.t(), timeout: pos_integer()) :: [Contact.t()]
-  defdelegate find_node(node, target, opts \\ []), to: Kadex.Node
+  def find_node(node, target, opts \\ []) when is_list(opts) do
+    validate_id!(target)
+    [timeout: timeout] = Keyword.validate!(opts, timeout: @default_timeout)
+    validate_timeout!(timeout)
+    local = Node.info(node, timeout)
+    validate_timeout!(timeout, local)
+
+    Operation.find_node(local, target, timeout, :caller)
+  end
 
   @doc """
   Stores `value` under `key` on the nodes closest to it, and returns how
@@ -238,7 +271,11 @@ defmodule Kadex do
   @spec put(GenServer.server(), ID.t(), binary(), keyword()) ::
           {:ok, pos_integer()}
           | {:error, {:exists | :deleted, non_neg_integer()} | :not_stored}
-  defdelegate put(node, key, value, opts \\ []), to: Kadex.Node
+  def put(node, key, value, opts \\ []) when is_list(opts) do
+    validate_id!(key)
+    if !is_binary(value), do: raise(ArgumentError, "expected a binary value")
+    write(node, key, {:value, value}, opts)
+  end
 
   @doc """
   Returns the value stored under `key`, or `{:error, :not_found}`.
@@ -257,11 +294,46 @@ defmodule Kadex do
     * `:verify` - `nil` by default, or a one-argument function that checks
       each candidate value, including a local one. If it returns `false`
       or `nil` or raises, the lookup continues. Tombstones bypass the check
-      and end the lookup. The function runs in the node process, so it
-      must be fast.
+      and end the lookup. The function runs in the caller. A slow one
+      can delay the result past the deadline.
   """
   @spec get(GenServer.server(), ID.t(), keyword()) :: {:ok, binary()} | {:error, :not_found}
-  defdelegate get(node, key, opts \\ []), to: Kadex.Node
+  def get(node, key, opts \\ []) when is_list(opts) do
+    validate_id!(key)
+    opts = Keyword.validate!(opts, timeout: @default_timeout, verify: nil)
+    timeout = opts[:timeout]
+    verify = opts[:verify]
+    validate_timeout!(timeout)
+
+    if !(is_nil(verify) or is_function(verify, 1)) do
+      raise ArgumentError, "expected :verify to be nil or a one-argument function"
+    end
+
+    local = Node.info(node, timeout)
+    validate_timeout!(timeout, local)
+    accept? = &(byte_size(&1) <= local.max_value_size and verified?(verify, &1))
+
+    case Node.entry(local.pid, key, timeout) do
+      {:tombstone, _expiry} ->
+        {:error, :not_found}
+
+      {{:value, value}, _expiry} ->
+        if accept?.(value),
+          do: {:ok, value},
+          else: Operation.find_value(local, key, timeout, accept?)
+
+      nil ->
+        Operation.find_value(local, key, timeout, accept?)
+    end
+  end
+
+  defp verified?(nil, _value), do: true
+
+  defp verified?(verify, value) do
+    !!verify.(value)
+  catch
+    _kind, _reason -> false
+  end
 
   @doc """
   Writes a tombstone under `key` on the nodes a `put` would reach and
@@ -288,7 +360,32 @@ defmodule Kadex do
   """
   @spec delete(GenServer.server(), ID.t(), keyword()) ::
           {:ok, pos_integer()} | {:error, :not_deleted}
-  defdelegate delete(node, key, opts \\ []), to: Kadex.Node
+  def delete(node, key, opts \\ []) when is_list(opts), do: write(node, key, :tombstone, opts)
+
+  defp write(node, key, content, opts) do
+    validate_id!(key)
+    opts = Keyword.validate!(opts, ttl: nil, timeout: @default_timeout)
+    ttl = opts[:ttl] || @default_ttl
+    timeout = opts[:timeout]
+    validate_timeout!(timeout)
+    if !(is_integer(ttl) and ttl > 0), do: raise(ArgumentError, "expected a positive :ttl")
+
+    local = Node.info(node, timeout)
+    validate_size!(content, local.max_value_size)
+
+    if !(timeout > 2 * local.request_timeout) do
+      raise ArgumentError, "expected a timeout longer than twice the request timeout"
+    end
+
+    expiry =
+      Expiry.start(ttl, System.system_time(:millisecond), System.monotonic_time(:millisecond))
+
+    if !(expiry.unix_ms <= @max_deadline) do
+      raise ArgumentError, "expected :ttl to fit a 64-bit Unix deadline"
+    end
+
+    Operation.write(local, key, {content, expiry}, timeout)
+  end
 
   @doc """
   Pings the node at `endpoint` and returns its contact.
@@ -308,13 +405,22 @@ defmodule Kadex do
   """
   @spec ping(GenServer.server(), Transport.endpoint(), timeout: pos_integer()) ::
           {:ok, Contact.t()} | {:error, :timeout}
-  defdelegate ping(node, endpoint, opts \\ []), to: Kadex.Node
+  def ping(node, endpoint, opts \\ []) when is_list(opts) do
+    [timeout: timeout] = Keyword.validate!(opts, timeout: @default_ping_timeout)
+    validate_timeout!(timeout)
+
+    case Node.ping(node, endpoint, timeout) do
+      {:pong, contact} -> {:ok, contact}
+      :failed -> {:error, :timeout}
+      :invalid_endpoint -> raise ArgumentError, "invalid transport endpoint"
+    end
+  end
 
   @doc """
   Returns the node's own contact, for other nodes to reach it.
   """
   @spec contact(GenServer.server()) :: Contact.t()
-  defdelegate contact(node), to: Kadex.Node
+  defdelegate contact(node), to: Node
 
   @doc """
   Returns a snapshot of the node's routing table. Use
@@ -323,5 +429,26 @@ defmodule Kadex do
   in membership and failure counts.
   """
   @spec routing_table(GenServer.server()) :: Kadex.RoutingTable.t()
-  defdelegate routing_table(node), to: Kadex.Node
+  defdelegate routing_table(node), to: Node
+
+  defp validate_id!(id) do
+    if !ID.valid?(id), do: raise(ArgumentError, "expected a 20-byte identifier")
+  end
+
+  defp validate_timeout!(timeout) do
+    if !(is_integer(timeout) and timeout in 1..@max_timeout) do
+      raise ArgumentError, "expected a timeout from 1 to #{@max_timeout} milliseconds"
+    end
+  end
+
+  defp validate_timeout!(timeout, %{request_timeout: request_timeout}) do
+    if !(timeout > request_timeout) do
+      raise ArgumentError, "expected a timeout longer than the request timeout"
+    end
+  end
+
+  defp validate_size!({:value, value}, max) when byte_size(value) > max,
+    do: raise(ArgumentError, "expected a value up to #{max} bytes")
+
+  defp validate_size!(_content, _max), do: :ok
 end
