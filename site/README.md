@@ -56,9 +56,9 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
   automatic bucket refreshes. The playground defaults to 30 seconds.
 - **Repair** sets how often each node sends the entries it holds to the
   closest nodes, replacing copies lost when nodes stop. When closer nodes
-  have joined and all hold the value, a former holder drops its copy. Choose 15 seconds to
-  five minutes. It is **Off** by default, as in the library. A repair never
-  extends a TTL.
+  have joined and all hold the value, a former holder drops its copy. Choose
+  15 seconds to five minutes, or **Off** to disable repairs. The playground
+  defaults to 15 seconds, the library to off. A repair never extends a TTL.
 - **Check after** sets how long a reply protects a contact from a full-bucket
   liveness probe. The playground defaults to 7.5 seconds. **0s** removes
   this protection. Pings still need a reason to run.
@@ -71,10 +71,10 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
   At 500 ms, a ping and its reply take about a second in total. With
   **Off**, nodes send messages immediately and flash on the ring.
 
-To watch a repair, choose **Repair 15s**, press **Reset**, then **Put**. Stop
-one of the nodes holding the key. Within about 15 seconds a `repair` event
-appears and another node takes the missing copy. Then add nodes: when one
-joins closer to the key, a copy moves to it.
+To watch a repair, press **Put**, then stop one of the nodes holding the
+key. Within about 15 seconds a `repair` event appears and another node takes
+the missing copy. Then add nodes: when one joins closer to the key, a copy
+moves to it.
 
 ## Choose a TTL
 
