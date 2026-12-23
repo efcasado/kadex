@@ -157,14 +157,11 @@ export function createEventLog({ list, announcement, labelForKey, linkToRing, cl
     });
   }
 
-  function node({ change, node, bootstrap, error: failure }) {
+  function node({ change, node, bootstrap }) {
     const detail = bootstrap ? `via ${labelForKey(bootstrap)}` : "";
     const title = `Node ${labelForKey(node.key)} ${change}${detail ? " " + detail : ""}`;
-    const row = render({
-      kind: change, keys: [node.key], detail: failure || detail, title: failure || title,
-      status: failure ? "is-error" : null,
-    });
-    if (failure || change === "stopped") announce(row);
+    const row = render({ kind: change, keys: [node.key], detail, title });
+    if (change === "stopped") announce(row);
   }
 
   function pair(requestId, on) {

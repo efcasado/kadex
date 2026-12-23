@@ -72,15 +72,62 @@ defmodule KadexSite.NetworkTest do
     end
   end
 
-  test "stopping or resetting a joining node discards its late completion" do
+  test "a stopped or reset node never finishes joining" do
     assert %{ok: true} = reset(1, latency: 100)
     assert %{node: %{key: 2}} = call(["add_node"])
     assert %{ok: true} = call(["remove_node", 2])
+    refute_receive {:kadex_trace, %{change: "joined"}}, 500
+
     assert %{node: %{key: 3}} = call(["add_node"])
-    assert %{snapshot: %{count: 3}} = reset(3)
+    assert %{ok: true} = configure([])
+    refute_receive {:kadex_trace, %{change: "joined"}}, 500
+    assert %{snapshot: %{count: 0}} = call(["snapshot"])
+  end
+
+  # Before and after the stopped node introduces the other one.
+  for {kind, from, to} <- [{"FIND_NODE", 3, 1}, {"NODES", 1, 3}] do
+    test "a node joins through another one if the first stops after #{kind}" do
+      assert %{ok: true} = reset(2, latency: 250)
+      flush_traces()
+      assert %{node: %{key: 3, joining: true}} = call(["add_node"])
+
+      assert_receive {:kadex_trace, %{kind: unquote(kind), from: unquote(from), to: unquote(to)}},
+                     2_000
+
+      assert %{ok: true} = call(["remove_node", 1])
+      assert_receive {:kadex_trace, %{change: "joined", node: %{key: 3}, bootstrap: peer}}, 15_000
+      assert peer == 2
+    end
+  end
+
+  test "the network survives a crash of a joining node" do
+    assert %{ok: true} = reset(1, latency: 250)
+    network = Process.whereis(@network)
+    assert %{node: %{key: 2, joining: true}} = call(["add_node"])
+    assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1}}, 1_000
+
+    Process.exit(:sys.get_state(network).nodes[2].pid, :kill)
+    assert %{snapshot: %{count: 2}} = call(["snapshot"])
+    Process.sleep(200)
+    assert Process.whereis(@network) == network
+  end
+
+  test "the last node left while joining starts the network anew" do
+    assert %{ok: true} = reset(1, latency: 250)
+    assert %{node: %{key: 2, joining: true}} = call(["add_node"])
+    assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1}}, 1_000
+    assert %{ok: true} = call(["remove_node", 1])
+
+    await_joined(2)
+    assert %{ok: true, source: 2} = call(["put", "city", "Madrid", 60])
+    assert %{key: 3} = add_and_wait()
+  end
+
+  test "joined nodes stop joining" do
+    assert %{ok: true} = reset(3, refresh: "off")
+    Process.sleep(500)
     flush_traces()
-    refute_receive {:kadex_trace, %{type: "node"}}, 300
-    assert %{snapshot: %{count: 3}} = call(["snapshot"])
+    refute_receive {:kadex_trace, _event}, 5_000
   end
 
   test "joining nodes count towards the limit independently of K" do
@@ -91,7 +138,6 @@ defmodule KadexSite.NetworkTest do
     assert message =~ "32 nodes"
     assert %{ok: true} = call(["remove_node", 32])
     assert %{node: %{key: 33, joining: true}} = call(["add_node"])
-    assert {:error, _} = reset(33)
     assert %{snapshot: %{count: 32}} = call(["snapshot"])
   end
 
@@ -425,15 +471,28 @@ defmodule KadexSite.NetworkTest do
 
   defp add_and_wait do
     assert %{node: %{key: key, joining: true}} = call(["add_node"])
+    await_joined(key)
+  end
+
+  defp await_joined(key) do
     # Replacements may have to time out several departed contacts during join.
     assert_receive {:kadex_trace, %{change: "joined", node: %{key: ^key} = node}}, 15_000
     node
   end
 
+  # Nodes join one at a time, and the first has nobody to join.
   defp reset(count, opts \\ []) do
+    with %{ok: true} = reply <- configure(opts) do
+      for index <- 1..count//1,
+          do: if(index == 1, do: call(["add_node"]), else: add_and_wait())
+
+      if count == 0, do: reply, else: call(["snapshot"])
+    end
+  end
+
+  defp configure(opts) do
     call([
       "reset",
-      count,
       Keyword.get(opts, :k, 20),
       Keyword.get(opts, :replication_factor, 3),
       Keyword.get(opts, :refresh, 30_000),
