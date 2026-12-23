@@ -47,6 +47,7 @@ test("the filter keeps one context and the notes", async ({ page }) => {
 
 test("new messages do not move the rows someone is reading", async ({ page }) => {
   await boot(page);
+  await page.locator("#toggle-settings").click();
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#cluster-refresh").selectOption("off");
   await page.locator("#cluster-repair").selectOption("off");

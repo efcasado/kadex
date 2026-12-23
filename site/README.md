@@ -23,16 +23,15 @@ messages together, just like the desktop view.
 
 Values are immutable. Repeating a put with the same value renews it.
 A different value or a tombstone blocks a write at that node until expiry.
-Use another key or **Reset** to start with a fresh network. Keys and values
+Use another key, or **Reset** under **Settings** to start with a fresh network. Keys and values
 stay in the browser. Reloading clears the network.
 
 ## Change the cluster
 
-Choose **K**, **Replicas**, **Refresh**, **Repair**, **Stale after** and
-**Latency** in the toolbar. On phones and tablets, tap the sliders button to
-open them, along with **Reset**, in the
-[settings popover](docs/playground-settings.png) over the store controls. Tap
-outside it or press Escape to close it without losing your edits.
+Press **Settings**, or the sliders button on phones, to choose **K**,
+**Replicas**, **Refresh**, **Repair**, **Stale after** and **Latency** in the
+[settings popover](docs/playground-settings.png). It also holds **Reset**.
+Click outside it or press Escape to close it without losing your edits.
 Changes stay pending until you press **Reset**, which clears the data and
 starts five nodes with the selected settings. Nodes added later inherit
 them too.
@@ -213,7 +212,7 @@ cluster settings across these spec files:
 - `inspector.spec.js` — node inspector, copy ID, keyboard navigation
 - `store.spec.js` — put/get/delete, copies, tombstones, TTL, reset
 - `messages.spec.js` — message table, contexts, filter, scrolling
-- `settings.spec.js` — cluster settings, pending changes, mobile overlay
+- `settings.spec.js` — cluster settings, pending changes, popover
 - `cluster.spec.js` — add/remove/stop nodes, joins, repair, ring cap
 - `mobile.spec.js` — touch and phone interactions
 

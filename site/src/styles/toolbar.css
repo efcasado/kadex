@@ -1,11 +1,10 @@
 .stage-bar {
   scroll-margin-block: var(--space-md);
   --control-height: 34px;
-  --bar-gap: var(--space-lg);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--bar-gap);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: var(--space-md);
   padding: 10px 0 22px;
   border-bottom: 1px solid var(--line);
 }
@@ -13,13 +12,23 @@
 .stage-actions {
   display: flex;
   gap: var(--space-md);
-  margin-left: auto;
 }
 
+/* A popover under the settings button, with two rows of three settings. */
 .metrics {
+  position: absolute;
+  grid-area: 1 / 1 / 2 / -1;
+  top: calc(100% + 6px);
+  z-index: 3;
   display: flex;
-  gap: var(--space-md);
-  margin: 0;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  width: min(100%, 372px);
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-popover);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-popover);
 }
 
 .metrics > * {
@@ -45,11 +54,9 @@
 }
 
 .metrics label {
+  flex: 1 1 30%;
   cursor: pointer;
-  width: 58px;
 }
-
-.metrics label.replicas { width: 82px; }
 
 .metrics label span {
   position: absolute;
@@ -98,18 +105,41 @@
   font-size: var(--text-small);
 }
 
-.settings-actions { display: contents; }
-.settings-hint { display: none; }
+.metrics .settings-actions {
+  flex: 0 0 100%;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 4px;
+}
+
+.settings-hint { color: var(--muted); }
+
+/* Keep the active values in the layout and available to screen readers. */
+.stage-bar:has(#toggle-settings[aria-expanded="true"]) + #settings-note { clip-path: inset(50%); }
 
 #settings-note:not(:empty) {
   margin-top: 10px;
 }
 
 #toggle-settings {
-  display: none;
-  width: var(--control-height);
-  padding: 0;
+  position: relative;
+  z-index: 4;
 }
+
+#toggle-settings[aria-expanded="true"]::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 3px);
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  border: solid var(--line-strong);
+  border-width: 1px 0 0 1px;
+  background: var(--surface-raised);
+}
+
+#toggle-settings[aria-expanded="false"] + .metrics { display: none; }
 
 #toggle-settings svg {
   width: 17px;
@@ -118,10 +148,6 @@
   stroke-width: 1.7;
   stroke-linecap: round;
 }
-
-.metrics label.refresh, .metrics label.latency { width: 90px; }
-.metrics label.repair { width: 72px; }
-.metrics label.stale { width: 118px; }
 
 #toggle-settings[aria-expanded="true"],
 #toggle-settings.is-pending,
@@ -206,7 +232,6 @@
 
 .store-form {
   display: flex;
-  flex: 1 1 100%;
   gap: var(--space-md);
   min-width: 0;
 }

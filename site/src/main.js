@@ -537,9 +537,8 @@ function stopRandomNode() {
 }
 
 function resetNetwork() {
-  const next = settingsOpen() ? elements.toggleSettings : elements.reset;
   setSettingsOpen(false);
-  return runAction(() => buildNetwork(INITIAL_NODES), next);
+  return runAction(() => buildNetwork(INITIAL_NODES), elements.toggleSettings);
 }
 
 function runStore(action, name, args) {
@@ -598,7 +597,6 @@ for (const event of ["pointerdown", "focusin"]) {
     }
   });
 }
-window.matchMedia("(max-width: 1100px)").addEventListener("change", () => setSettingsOpen(false));
 elements.removeNode.addEventListener("click", removeNode);
 elements.stopNode.addEventListener("click", stopRandomNode);
 elements.reset.addEventListener("click", resetNetwork);

@@ -85,6 +85,7 @@ test("delete leaves tombstones and get reports not found", async ({ page }) => {
 test("a local read sends no messages", async ({ page }) => {
   await boot(page);
   const runButton = page.locator("#run");
+  await page.locator("#toggle-settings").click();
   await page.locator("#cluster-k").selectOption("5");
   await page.locator("#cluster-replicas").selectOption("5");
   await page.locator("#cluster-refresh").selectOption("off");
@@ -113,6 +114,7 @@ test("TTL expires values and unblocks keys", async ({ page }) => {
   const result = page.locator("#log .log-note").first();
   const ttl = page.locator("#store-ttl");
 
+  await page.locator("#toggle-settings").click();
   await page.locator("#cluster-k").selectOption("2");
   await expect(page.locator("#cluster-replicas")).toHaveValue("2");
   await page.locator("#cluster-refresh").selectOption("off");
@@ -156,6 +158,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   const latency = page.locator("#cluster-latency");
   const settings = page.locator("#settings-note");
 
+  await page.locator("#toggle-settings").click();
   await k.selectOption("2");
   await expect(replicas).toHaveValue("2");
   await expect(replicas.locator("option")).toHaveCount(2);
@@ -168,6 +171,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await ttl.selectOption("5");
   await choose(page, "put");
   await ttl.selectOption("15");
+  await page.locator("#toggle-settings").click();
   await page.locator("#reset").click();
   await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
   await expect(ttl).toHaveValue("86400");
@@ -183,6 +187,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await expect(page.locator("#log .log-row .log-latency").first()).toHaveText("0 ms");
   await expect(page.locator(".packet")).toHaveCount(0);
 
+  await page.locator("#toggle-settings").click();
   await refresh.selectOption("15000");
   await expect(settings).toContainText("Active Refresh Off");
   await refresh.selectOption("off");

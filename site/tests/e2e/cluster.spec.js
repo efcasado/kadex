@@ -24,6 +24,7 @@ test("add node joins the ring and receives copies", async ({ page }) => {
 
 test("removing nodes down to one causes operation timeouts", async ({ page }) => {
   await boot(page);
+  await page.locator("#toggle-settings").click();
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#cluster-refresh").selectOption("off");
   await page.locator("#reset").click();
@@ -57,6 +58,7 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
 test("repair replaces the copy of a stopped node", async ({ page }) => {
   await boot(page);
   const runButton = page.locator("#run");
+  await page.locator("#toggle-settings").click();
   await page.locator("#cluster-refresh").selectOption("15000");
   await page.locator("#cluster-stale-after").selectOption("1");
   await expect(page.locator("#settings-note")).toContainText("Active Refresh 30s · Stale after 2");
@@ -102,6 +104,7 @@ test("stop node picks random nodes until the ring is empty", async ({ page }) =>
   await expect(page.locator("#announcement")).toContainText("“city” stored on 1 node.");
   await stop.click();
   await expect(live).toHaveCount(0);
+  await page.locator("#toggle-settings").click();
   await page.locator("#reset").click();
   await expect(live).toHaveCount(5);
   await expect(stop).toBeEnabled();
