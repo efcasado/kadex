@@ -35,11 +35,11 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
 
   await page.locator(".node.has-copy").first().click();
   await page.locator("#remove-node").click();
-  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(5);
+  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(4);
   await expect(page.locator("#inspector")).toBeHidden();
   await expect(page.locator(".node:not(.is-ghost):focus")).toHaveCount(1);
 
-  for (let remaining = 5; remaining > 1; remaining--) {
+  for (let remaining = 4; remaining > 1; remaining--) {
     await page.locator(".node:not(.is-ghost)").last().click();
     await page.locator("#remove-node").click();
     await expect(page.locator("#inspector")).toBeHidden();
