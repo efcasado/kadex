@@ -13,6 +13,7 @@ defmodule KadexSite.Network do
   @default_replication_factor 3
   @max_ttl 86_400
   @default_refresh 30_000
+  @default_repair 15_000
   @default_check 7_500
   @default_stale_after 2
   @max_nodes 32
@@ -31,7 +32,7 @@ defmodule KadexSite.Network do
             k: @default_k,
             replication_factor: @default_replication_factor,
             refresh_ms: @default_refresh,
-            repair_ms: "off",
+            repair_ms: @default_repair,
             check_ms: @default_check,
             stale_after: @default_stale_after,
             latency_ms: @default_latency

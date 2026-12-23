@@ -47,7 +47,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   const settings = page.locator("#settings-note");
   await expect(refresh).toBeVisible();
   await expect(refresh).toHaveValue("30000");
-  await expect(repair).toHaveValue("off");
+  await expect(repair).toHaveValue("15000");
   await expect(page.locator("#cluster-stale-after")).toHaveValue("2");
   await expect(checkAfter).toHaveValue("7500");
   await expect(toggleSettings).toBeHidden();
@@ -370,6 +370,7 @@ test("a local read produces one operation row without a network request", async 
   await page.locator("#cluster-k").selectOption("5");
   await page.locator("#cluster-replicas").selectOption("5");
   await page.locator("#cluster-refresh").selectOption("off");
+  await page.locator("#cluster-repair").selectOption("off");
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();
   await expect(run).toBeEnabled();
@@ -395,9 +396,8 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
   const run = page.locator("#run");
   await expect(run).toBeEnabled({ timeout: 90_000 });
   await page.locator("#cluster-refresh").selectOption("15000");
-  await page.locator("#cluster-repair").selectOption("15000");
   await page.locator("#cluster-stale-after").selectOption("1");
-  await expect(page.locator("#settings-note")).toContainText("Repair Off · Stale after 2");
+  await expect(page.locator("#settings-note")).toContainText("Active Refresh 30s · Stale after 2");
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();
   await expect(run).toBeEnabled();
