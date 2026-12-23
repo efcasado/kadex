@@ -14,6 +14,7 @@ defmodule KadexSite.Network do
   @max_ttl 86_400
   @default_refresh 30_000
   @default_check 7_500
+  @default_stale_after 2
   @max_nodes 32
   @max_k 20
   @alpha 2
@@ -32,6 +33,7 @@ defmodule KadexSite.Network do
             refresh_ms: @default_refresh,
             repair_ms: "off",
             check_ms: @default_check,
+            stale_after: @default_stale_after,
             latency_ms: @default_latency
 
   def start_link(opts) do
@@ -73,14 +75,25 @@ defmodule KadexSite.Network do
   end
 
   def handle_call(
-        ["reset", count, k, replication_factor, refresh_ms, repair_ms, check_ms, latency_ms],
+        [
+          "reset",
+          count,
+          k,
+          replication_factor,
+          refresh_ms,
+          repair_ms,
+          check_ms,
+          stale_after,
+          latency_ms
+        ],
         _from,
         state
       )
       when count in 0..@max_nodes and k in 1..@max_k and replication_factor in 1..k//1 and
              (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
              (repair_ms == "off" or repair_ms in 15_000..3_600_000) and
-             check_ms in 0..900_000 and latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
+             check_ms in 0..900_000 and stale_after in 1..5 and
+             latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
     state = stop_all(state)
 
     state = %{
@@ -90,6 +103,7 @@ defmodule KadexSite.Network do
         refresh_ms: refresh_ms,
         repair_ms: repair_ms,
         check_ms: check_ms,
+        stale_after: stale_after,
         latency_ms: latency_ms
     }
 
@@ -243,7 +257,7 @@ defmodule KadexSite.Network do
       replication_factor: state.replication_factor,
       expire_interval: :timer.seconds(1),
       alpha: @alpha,
-      stale_after: 2,
+      stale_after: state.stale_after,
       refresh_interval: interval(state.refresh_ms),
       replication_interval: interval(state.repair_ms),
       check_after: state.check_ms,
@@ -386,6 +400,7 @@ defmodule KadexSite.Network do
       refresh_ms: state.refresh_ms,
       repair_ms: state.repair_ms,
       check_ms: state.check_ms,
+      stale_after: state.stale_after,
       latency_ms: state.latency_ms,
       operation_timeout_ms: operation_timeout(state.latency_ms)
     }
