@@ -64,8 +64,7 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
 - **Stale after** sets how many requests in a row a contact must fail before
   the node stops using it. The playground defaults to 2, the library to 5.
   The node inspector shows the failure count, then **!** for a stale contact.
-  Nodes ping their stale contacts every quarter of the refresh interval, in
-  case one comes back.
+  Lookups then ping it instead of waiting for it, in case it comes back.
 - **Latency** sets a fixed one-way delay for every message. Choose **Off**,
   **50ms**, **100ms**, **250ms**, **500ms** (default), **1s** or **2s**.
   At 500 ms, a ping and its reply take about a second in total. With

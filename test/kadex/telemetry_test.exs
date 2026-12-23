@@ -192,7 +192,7 @@ defmodule Kadex.TelemetryTest do
   end
 
   test "a newcomer waits until the stale contact has left its slot", %{first: id} = ids do
-    first = start_node(ids.first, k: 1, stale_after: 1)
+    first = start_node(ids.first, k: 1, stale_after: 1, check_after: 0)
     second = start_node(ids.second)
     third = start_node(ids.third)
     second_contact = Kadex.contact(second)

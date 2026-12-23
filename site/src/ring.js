@@ -234,11 +234,7 @@ export function createRing(container, { onSelect }) {
     entry.group.setAttribute("aria-hidden", "true");
     entry.group.querySelector("title").textContent = `Node ${entry.label} · stopped`;
     entry.ghost = true;
-    touchGhost(entry);
-  }
-
-  function touchGhost(entry) {
-    window.clearTimeout(entry.ghostTimer);
+    // Nodes keep pinging a stopped contact, so messages must not keep it here.
     entry.ghostTimer = window.setTimeout(() => {
       entry.group.remove();
       nodes.delete(entry.key);
@@ -456,7 +452,6 @@ export function createRing(container, { onSelect }) {
     const from = nodes.get(event.from);
     const to = nodes.get(event.to);
     if (!from || !to || from === to) return;
-    if (to.ghost) touchGhost(to);
 
     flash(from, "is-sending");
 

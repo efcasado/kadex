@@ -521,7 +521,7 @@ defmodule Kadex.Node do
 
   def handle_info({:timeout, timer, :refresh}, %{refresh_timer: timer} = state)
       when is_reference(timer) do
-    {:noreply, state |> schedule_refresh() |> probe_stale() |> refresh_next()}
+    {:noreply, state |> schedule_refresh() |> refresh_next()}
   end
 
   def handle_info({:timeout, _timer, :refresh}, state), do: {:noreply, state}
@@ -625,13 +625,12 @@ defmodule Kadex.Node do
         if ID.valid?(sender_id) do
           Process.cancel_timer(request.timer)
 
-          GenServer.reply(
-            from,
-            {:ok, %Contact{id: sender_id, transport: state.transport, endpoint: endpoint}}
-          )
+          contact = %Contact{id: sender_id, transport: state.transport, endpoint: endpoint}
+          GenServer.reply(from, {:ok, contact})
 
           %{state | requests: Map.delete(state.requests, request_id)}
           |> heard_from(sender_id, endpoint)
+          |> replied(contact)
         else
           state
         end
@@ -664,13 +663,16 @@ defmodule Kadex.Node do
             %Contact{id: id, transport: state.transport, endpoint: pair_endpoint}
           end
 
-        %{state | requests: Map.delete(state.requests, request_id)}
-        |> heard_from(sender_id, endpoint)
-        |> replied(request.contact)
-        |> update_lookup(
-          ref,
-          &Lookup.put_reply(&1, request.contact, reject_stale(state, contacts))
-        )
+        state =
+          %{state | requests: Map.delete(state.requests, request_id)}
+          |> heard_from(sender_id, endpoint)
+          |> replied(request.contact)
+
+        {stale, contacts} = Enum.split_with(contacts, &RoutingTable.stale?(state.table, &1))
+
+        state
+        |> probe_all(stale)
+        |> update_lookup(ref, &Lookup.put_reply(&1, request.contact, contacts))
         |> send_queries(ref)
 
       _requests ->
@@ -895,6 +897,7 @@ defmodule Kadex.Node do
   defp start_lookup(state, target, owner, timeout, kind, extra) do
     ref = make_ref()
     closest = closest_contacts(state, target)
+    state = probe_all(state, RoutingTable.closest_to(state.table, target) -- closest)
 
     entry =
       Map.merge(
@@ -1265,14 +1268,15 @@ defmodule Kadex.Node do
       |> RoutingTable.closest_to(target, @buckets * state.k)
       |> Enum.reject(&(&1.id == except_id))
 
-    case reject_stale(state, contacts) do
+    case Enum.reject(contacts, &RoutingTable.stale?(state.table, &1)) do
       [] -> Enum.take(contacts, state.k)
       fresh -> Enum.take(fresh, state.k)
     end
   end
 
-  defp reject_stale(state, contacts),
-    do: Enum.reject(contacts, &RoutingTable.stale?(state.table, &1))
+  # A lookup pings the stale contacts it would have asked, so it doesn't wait
+  # for a dead one, and one that recovered is back for the next lookup.
+  defp probe_all(state, stale), do: Enum.reduce(stale, state, &probe(&2, &1))
 
   # Upserts a peer heard from directly. A claim on a stale identifier from
   # another endpoint probes the old one, and a new identifier waiting for a
@@ -1389,17 +1393,6 @@ defmodule Kadex.Node do
   end
 
   defp sweep_expired(state), do: %{state | store: Store.expire(state.store, now())}
-
-  # Lookups pass stale contacts over, so without a ping one that recovered
-  # could stay stale for good.
-  defp probe_stale(state) do
-    for {_index, contacts, _replacements} <- RoutingTable.buckets(state.table),
-        contact <- contacts,
-        RoutingTable.stale?(state.table, contact),
-        reduce: state do
-      state -> probe(state, contact)
-    end
-  end
 
   # Refreshes the farthest due bucket, unless a refresh is running.
   defp refresh_next(state) do

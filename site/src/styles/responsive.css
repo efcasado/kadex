@@ -127,6 +127,8 @@
 
 @media (max-width: 560px) {
   #cluster-settings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* Leave the outer key badges clear of the three-row settings popover. */
+  .workspace:has(.is-dense) { margin-top: 72px; }
 }
 
 @media (max-width: 420px) {
@@ -135,8 +137,6 @@
   /* Keep the endpoints and timing when the packet target cannot fit. */
   .log-row[data-request] .log-detail { display: none; }
   .log-duration { grid-column: 5; }
-  /* Leave the outer key badges clear of the two-row settings popover. */
-  .workspace:has(.is-dense) { margin-top: 32px; }
 }
 
 @media (max-width: 380px) {

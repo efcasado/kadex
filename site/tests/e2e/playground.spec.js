@@ -394,7 +394,7 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
   await page.goto("./", { waitUntil: "commit" });
   const run = page.locator("#run");
   await expect(run).toBeEnabled({ timeout: 90_000 });
-  await page.locator("#cluster-refresh").selectOption("off");
+  await page.locator("#cluster-refresh").selectOption("15000");
   await page.locator("#cluster-repair").selectOption("15000");
   await page.locator("#cluster-stale-after").selectOption("1");
   await expect(page.locator("#settings-note")).toContainText("Repair Off · Stale after 2");
@@ -409,9 +409,12 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
   await copies.first().click();
   await page.locator("#remove-node").click();
   await expect(copies).toHaveCount(2);
+  await expect(page.locator(".node.is-ghost")).toHaveCount(1);
   await expect(copies).toHaveCount(3, { timeout: 40_000 });
   await expect(page.locator("#log")).toContainText("repair", { timeout: 40_000 });
   await expect(page.locator("#log .log-row", { hasText: "repair" }).first()).toContainText("city · 3 copies");
+  // Its former contacts still ping it, but it leaves the ring.
+  await expect(page.locator(".node.is-ghost")).toHaveCount(0, { timeout: 30_000 });
 });
 
 test("joins overlap, respect the cap and cannot leak across reset", async ({ page }) => {
@@ -581,6 +584,17 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
       await page.screenshot({ path: `docs/playground-32-${view}.png`, fullPage: true });
       if (width === 1440) await page.locator("#close-inspector").click();
     }
+  }
+
+  for (const width of [320, 430, 480]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.locator("#toggle-settings").click();
+    const panel = await page.locator("#cluster-settings").boundingBox();
+    const top = await live.locator(".node-core").evaluateAll((cores) =>
+      Math.min(...cores.map((core) => core.getBoundingClientRect().top)),
+    );
+    expect(panel.y + panel.height, `settings over the ring at ${width}px`).toBeLessThan(top);
+    await page.locator("#toggle-settings").click();
   }
 
   await page.setViewportSize({ width: 320, height: 800 });

@@ -347,20 +347,20 @@ A request fails when it times out, and a lookup query also fails at once
 when it can't be delivered. Two counting rules, which the paper leaves open,
 keep the count honest. Requests that time out together count as one failure,
 so a single network hiccup doesn't use up five. And only a reply to one of
-the node's lookups or probes resets the count: a peer that sends requests of
-its own proves it can talk, not that it answers. A reply to `Kadex.ping/3`
-doesn't reset it either, since that call asks an endpoint, not a contact.
+the node's own requests resets the count: a peer that sends requests of its
+own proves it can talk, not that it answers.
 
 > #### Stale contacts step back {: .info}
 >
 > The paper stops sending requests to an unresponsive contact for an
-> exponentially growing time. Kadex has one rule and no backoff timers: a
-> node uses stale contacts only when it knows no fresh one. That holds for
-> its own lookups, even when a peer lists the contact, and for its answers to
-> `FIND_NODE`. A dead contact therefore costs a node a few request timeouts
-> once, not one per lookup, and news of it stops spreading. Every quarter of
-> `:refresh_interval` the node pings its stale contacts, so one that
-> recovered is fresh again.
+> exponentially growing time. Kadex has no backoff timers. Instead, a lookup
+> doesn't wait for a stale contact. It carries on with the fresh ones and
+> pings the stale ones it would have asked: those among the `k` closest it
+> knows, and those a peer lists. A dead contact then holds up a node's
+> lookups only until it is stale, for as long as it keeps its slot. Once a
+> newcomer takes the slot, a peer that lists the dead contact can hold them
+> up again. A contact that recovered is back for the next lookup. Only a lookup that knows no fresh contact asks stale ones. Answers
+> to `FIND_NODE` leave stale contacts out in the same way.
 
 How much do these rules help? Under 20% packet loss a ping fails 36% of the
 time (1 − 0.8², losing either the ping or the pong), so the paper's first
@@ -411,8 +411,8 @@ contact of its choosing.
 
 The second is a **recheck**. Stale contacts step back from lookups, so the
 node might never hear again from one that has recovered. The node probes a
-stale contact when it sends the node a request, and every quarter of
-`:refresh_interval`. A reply makes it fresh again.
+stale contact when a lookup would have asked it, and when it sends the node a
+request. A reply makes it fresh again.
 
 The third is a **claim**, which the next section explains.
 
