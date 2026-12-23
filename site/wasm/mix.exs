@@ -22,7 +22,8 @@ defmodule KadexSite.MixProject do
     [
       {:kadex, path: "../.."},
       {:telemetry, "~> 1.4.3"},
-      {:popcorn, "~> 1.0.2"}
+      {:popcorn, "~> 1.0.2"},
+      {:styler, "~> 1.12", only: [:dev, :test], runtime: false}
     ]
   end
 end
