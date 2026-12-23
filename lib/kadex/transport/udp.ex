@@ -8,10 +8,16 @@ defmodule Kadex.Transport.UDP do
   without a DNS lookup, and neither are unspecified, broadcast or multicast
   addresses, so a peer cannot point a node at them.
 
-  `open/1` accepts `:host` and `:port`. It binds to loopback and an ephemeral
-  port by default. The calling process owns the socket. Bind to an address your
-  peers can reach; a wildcard or NAT-facing socket's local name is not
-  necessarily an endpoint they can use.
+  `open/1` binds to loopback and an ephemeral port by default. The calling
+  process owns the socket. Bind to an address your peers can reach, or bind to
+  a wildcard address and advertise the one they can reach:
+
+      transport_opts: [host: {0, 0, 0, 0}, port: 4040, advertised_host: {192, 168, 1, 10}]
+
+  The advertised address is the one in `Kadex.contact/1`. It must also be the one
+  the node's datagrams come from: peers learn that address when they hear from
+  the node, and drop a reply that comes from another address than the one they
+  asked. On a machine with several addresses, bind to the one your peers use.
 
   A socket speaks one address family, so a network is either IPv4 or IPv6:
   the transport drops contacts of the other family from `nodes` replies, and
@@ -69,6 +75,7 @@ defmodule Kadex.Transport.UDP do
   # Room for the largest datagram, so none is cut short or refused locally.
   @buffer_size 65_536
   @default_host {127, 0, 0, 1}
+  @wildcard_hosts [{0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0}]
 
   @impl true
   def valid_endpoint?(endpoint), do: Codec.valid_endpoint?(endpoint)
@@ -76,15 +83,25 @@ defmodule Kadex.Transport.UDP do
   @doc """
   Opens a UDP socket owned by the calling process.
 
+  ## Options
+
+    * `:host` - the address to bind to: one that peers can send to, or a
+      wildcard address. Defaults to `{127, 0, 0, 1}`.
+    * `:port` - the port to bind to. Defaults to 0, an ephemeral port.
+    * `:advertised_host` - the address in the endpoint returned, of the same
+      family as `:host`. The port is always the one bound. Defaults to `:host`,
+      and is required when `:host` is a wildcard address.
+
   Invalid options raise `ArgumentError`. Runtime failures, such as a port
   already being in use, return `{:error, reason}`.
   """
   @impl true
   def open(opts) do
-    opts = Keyword.validate!(opts, [:host, :port])
+    opts = Keyword.validate!(opts, [:host, :port, :advertised_host])
     host = Keyword.get(opts, :host, @default_host)
     port = Keyword.get(opts, :port, 0)
-    validate_open!(host, port)
+    advertised_host = Keyword.get(opts, :advertised_host, host)
+    validate_open!(host, port, advertised_host)
 
     family = if tuple_size(host) == 4, do: :inet, else: :inet6
 
@@ -94,8 +111,8 @@ defmodule Kadex.Transport.UDP do
 
     with {:ok, socket} <- :gen_udp.open(port, options) do
       case prepare(socket) do
-        {:ok, endpoint} ->
-          {:ok, %{socket: socket, family: family}, endpoint}
+        {:ok, {_host, port}} ->
+          {:ok, %{socket: socket, family: family}, {advertised_host, port}}
 
         {:error, reason} ->
           :gen_udp.close(socket)
@@ -169,13 +186,21 @@ defmodule Kadex.Transport.UDP do
   defp family?(address, %{family: :inet}), do: tuple_size(address) == 4
   defp family?(address, %{family: :inet6}), do: tuple_size(address) == 8
 
-  defp validate_open!(host, port) do
-    unless :inet.is_ip_address(host) do
-      raise ArgumentError, "expected :host to be an IPv4 or IPv6 address tuple"
+  defp validate_open!(host, port, advertised_host) do
+    unless host in @wildcard_hosts or unicast?(host) do
+      raise ArgumentError, "expected :host to be a unicast or wildcard address tuple"
     end
 
     unless is_integer(port) and port in 0..65_535 do
       raise ArgumentError, "expected :port to be an integer from 0 to 65535"
     end
+
+    unless unicast?(advertised_host) and tuple_size(advertised_host) == tuple_size(host) do
+      raise ArgumentError,
+            "expected :advertised_host to be a unicast address of the same family as :host; " <>
+              "it is required when :host is a wildcard address"
+    end
   end
+
+  defp unicast?(host), do: valid_endpoint?({host, 1})
 end

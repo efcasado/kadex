@@ -50,12 +50,39 @@ defmodule Kadex.Transport.UDPTest do
       for opts <- [
             [host: "localhost"],
             [host: {256, 0, 0, 1}],
+            [host: {224, 0, 0, 1}],
+            [host: {224, 0, 0, 1}, advertised_host: {127, 0, 0, 1}],
             [port: -1],
             [port: 65_536],
             [port: "4000"],
             [unknown: true]
           ] do
         assert_raise ArgumentError, fn -> UDP.open(opts) end
+      end
+    end
+
+    test "advertises another address than the one it binds to" do
+      for {host, advertised_host} <- [
+            {{0, 0, 0, 0}, {192, 168, 1, 10}},
+            {{127, 0, 0, 1}, {192, 168, 1, 10}},
+            {{0, 0, 0, 0, 0, 0, 0, 0}, {0xFD00, 0, 0, 0, 0, 0, 0, 1}}
+          ] do
+        assert {:ok, %{socket: socket}, {^advertised_host, port}} =
+                 UDP.open(host: host, advertised_host: advertised_host)
+
+        assert {:ok, {^host, ^port}} = :inet.sockname(socket)
+      end
+    end
+
+    test "rejects an advertised address peers cannot send to" do
+      for opts <- [
+            [host: {0, 0, 0, 0}],
+            [host: {0, 0, 0, 0, 0, 0, 0, 0}],
+            [host: {0, 0, 0, 0}, advertised_host: {0, 0, 0, 0}],
+            [host: {0, 0, 0, 0}, advertised_host: "localhost"],
+            [host: {0, 0, 0, 0}, advertised_host: {0, 0, 0, 0, 0, 0, 0, 1}]
+          ] do
+        assert_raise ArgumentError, ~r/:advertised_host/, fn -> UDP.open(opts) end
       end
     end
 

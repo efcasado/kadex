@@ -100,6 +100,9 @@ Kadex.contact(node).endpoint
 # => {{192, 168, 1, 10}, 4040}
 ```
 
+To bind to `{0, 0, 0, 0}` instead, set `:advertised_host` to the address your
+peers can reach.
+
 See `Kadex.Transport.UDP` for the wire format. Malformed datagrams are
 ignored.
 
