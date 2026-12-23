@@ -1,14 +1,19 @@
 defmodule Kadex.NodeTest do
   use ExUnit.Case, async: true
 
-  alias Kadex.{Contact, ID, Node, RoutingTable, Store}
-  alias Kadex.Transport.LocalProcess
+  alias Kadex.Contact
 
   # The test plays every peer. The test process is one peer: the node's
   # messages to it arrive in order with the node's other replies, so the test
   # can check that nothing was sent. Other peers are processes that forward
   # what they receive to the test. LocalProcess sends as the PID in its
   # state, so the test sends as any peer by passing that peer's PID.
+
+  alias Kadex.ID
+  alias Kadex.Node
+  alias Kadex.RoutingTable
+  alias Kadex.Store
+  alias Kadex.Transport.LocalProcess
 
   defmodule UndeliverableTransport do
     @moduledoc false
@@ -35,7 +40,7 @@ defmodule Kadex.NodeTest do
 
   defmodule FailingStore do
     @moduledoc false
-    @behaviour Kadex.Store
+    @behaviour Store
 
     @impl true
     def init(_opts), do: {:error, :no_space}
@@ -79,7 +84,7 @@ defmodule Kadex.NodeTest do
       send_as(self(), node, {:ping, @request_id, id(1)})
 
       assert_node_sent(node, {:pong, @request_id, ^node_id})
-      assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
+      assert node |> table() |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
     end
 
     test "answers FIND_NODE with at most k contacts, never the requester",
@@ -130,7 +135,7 @@ defmodule Kadex.NodeTest do
 
       assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
       assert Store.get(store(node), id(10), now()) == {:ok, "value"}
-      assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
+      assert node |> table() |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
     end
 
     test "answers exists when the key holds another value", %{node: node, node_id: node_id} do
@@ -190,7 +195,7 @@ defmodule Kadex.NodeTest do
       )
 
       assert_node_sent(node, {:refused, @request_id, ^node_id})
-      assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
+      assert node |> table() |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
     end
 
     test "refuses a new key when the store is full and nothing can make room", %{
@@ -490,7 +495,7 @@ defmodule Kadex.NodeTest do
 
   describe "expiring entries" do
     test "keeps far deadlines, however often they are sent", %{node: node, node_id: node_id} do
-      far = deadline(:timer.hours(24 * 365))
+      far = deadline(to_timeout(day: 365))
 
       for message <- [
             {:store, @request_id, id(1), id(10), far, "value"},
@@ -717,7 +722,7 @@ defmodule Kadex.NodeTest do
     test "sends a ttl over 24 hours unchanged", %{node: node} do
       meet(node, self(), id(1))
       key = id(10)
-      ttl = :timer.hours(48)
+      ttl = to_timeout(day: 2)
       earliest = deadline(ttl)
       task = Task.async(fn -> Kadex.put(node, key, "value", ttl: ttl, timeout: 60_000) end)
 
@@ -1029,16 +1034,16 @@ defmodule Kadex.NodeTest do
 
     test "puts and deletes default to 24 hours", %{node: node} do
       key = id(10)
-      earliest = deadline(:timer.hours(24))
+      earliest = deadline(to_timeout(day: 1))
       assert Kadex.put(node, key, "value", timeout: 60_000) == {:ok, 1}
       assert {:value, "value", %{unix_ms: put_expiry}} = entry(node, key)
       assert put_expiry >= earliest
-      assert put_expiry <= deadline(:timer.hours(24))
+      assert put_expiry <= deadline(to_timeout(day: 1))
 
       assert Kadex.delete(node, key, timeout: 60_000) == {:ok, 1}
       assert {:tombstone, %{unix_ms: delete_expiry}} = entry(node, key)
       assert delete_expiry >= put_expiry
-      assert delete_expiry <= deadline(:timer.hours(24))
+      assert delete_expiry <= deadline(to_timeout(day: 1))
     end
   end
 
@@ -1298,11 +1303,10 @@ defmodule Kadex.NodeTest do
       node = start_node(request_timeout: 100, stale_after: 2)
       meet(node, self(), id(1))
 
-      [
+      Task.await_many([
         Task.async(fn -> Kadex.find_node(node, @target) end),
         Task.async(fn -> Kadex.find_node(node, @target) end)
-      ]
-      |> Task.await_many()
+      ])
 
       refute RoutingTable.stale?(table(node), contact(id(1), self()))
       assert Kadex.find_node(node, @target) == []
@@ -1678,17 +1682,11 @@ defmodule Kadex.NodeTest do
   end
 
   # Tells the test when each lookup of any node starts.
-  def forward_start(_event, %{monotonic_time: time}, %{node_id: id}, test),
-    do: send(test, {:lookup_started, id, time})
+  def forward_start(_event, %{monotonic_time: time}, %{node_id: id}, test), do: send(test, {:lookup_started, id, time})
 
   # Tells the test the result of each repair the node finishes.
-  def forward_repair(
-        _event,
-        _measurements,
-        %{node_id: @target, reason: :replication} = lookup,
-        test
-      ),
-      do: send(test, {:repaired, lookup.result})
+  def forward_repair(_event, _measurements, %{node_id: @target, reason: :replication} = lookup, test),
+    do: send(test, {:repaired, lookup.result})
 
   def forward_repair(_event, _measurements, _metadata, _test), do: :ok
 
@@ -1699,7 +1697,7 @@ defmodule Kadex.NodeTest do
       :ok = :telemetry.attach(handler, event, &__MODULE__.forward_repair/4, self())
       on_exit(fn -> :telemetry.detach(handler) end)
 
-      node = start_node(replication_interval: :timer.hours(24))
+      node = start_node(replication_interval: to_timeout(day: 1))
       meet(node, self(), id(8))
       %{node: node}
     end
@@ -1796,7 +1794,7 @@ defmodule Kadex.NodeTest do
     end
 
     test "drops a value only in a round that every closer node accepts, each counted once" do
-      node = start_node(replication_interval: :timer.hours(24), request_timeout: 100)
+      node = start_node(replication_interval: to_timeout(day: 1), request_timeout: 100)
       meet(node, self(), id(8))
       hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
 
@@ -1812,7 +1810,7 @@ defmodule Kadex.NodeTest do
     end
 
     test "hands a single replica over to one closer node" do
-      node = start_node(replication_interval: :timer.hours(24), replication_factor: 1)
+      node = start_node(replication_interval: to_timeout(day: 1), replication_factor: 1)
       meet(node, self(), id(8))
       hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
       start_repair(node)
@@ -1858,7 +1856,7 @@ defmodule Kadex.NodeTest do
     end
 
     test "keeps its value on a delete when it takes no deletes" do
-      node = start_node(replication_interval: :timer.hours(24), accept_deletes: false)
+      node = start_node(replication_interval: to_timeout(day: 1), accept_deletes: false)
       meet(node, self(), id(8))
       hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
       start_repair(node)
@@ -1916,7 +1914,7 @@ defmodule Kadex.NodeTest do
       send_as(self(), node, {:pong, request_id, id(1)})
 
       assert Task.await(task) == {:ok, contact(id(1), self())}
-      assert table(node) |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
+      assert node |> table() |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
     end
 
     test "times out when the reply comes from another endpoint" do
@@ -2171,7 +2169,7 @@ defmodule Kadex.NodeTest do
 
     test "refuses its own endpoint", %{node: node} do
       assert Kadex.join(node, Kadex.contact(node).endpoint) == {:error, :own_endpoint}
-      assert table(node) |> RoutingTable.closest_to(@target) == []
+      assert node |> table() |> RoutingTable.closest_to(@target) == []
     end
   end
 
@@ -2188,7 +2186,7 @@ defmodule Kadex.NodeTest do
     test "rejects invalid options" do
       for opts <- [
             [],
-            [transport: Kadex.ID],
+            [transport: ID],
             [transport: LocalProcess, transport_opts: :none],
             [transport: LocalProcess, telemetry: false],
             [transport: LocalProcess, k: 0],
@@ -2206,7 +2204,7 @@ defmodule Kadex.NodeTest do
             [transport: LocalProcess, replication_interval: 0xFFFF_FFFF],
             [transport: LocalProcess, id: <<1>>],
             [transport: LocalProcess, port: 1],
-            [transport: LocalProcess, store: Kadex.ID],
+            [transport: LocalProcess, store: ID],
             [transport: LocalProcess, store: {Kadex.Store.Map, :none}],
             [transport: LocalProcess, store: {LocalProcess, []}],
             [transport: LocalProcess, max_value_size: 0],
@@ -2298,11 +2296,9 @@ defmodule Kadex.NodeTest do
   defp reply_write(peer, node, :accepted, request_id, id, deadline),
     do: send_as(peer, node, {:accepted, request_id, id, deadline})
 
-  defp reply_write(peer, node, reply, request_id, id, _deadline),
-    do: send_as(peer, node, {reply, request_id, id})
+  defp reply_write(peer, node, reply, request_id, id, _deadline), do: send_as(peer, node, {reply, request_id, id})
 
-  defp start_repair(node),
-    do: send(node, {:timeout, :sys.get_state(node).replication_timer, :replicate})
+  defp start_repair(node), do: send(node, {:timeout, :sys.get_state(node).replication_timer, :replicate})
 
   # The next FIND_NODE the node sends, as the peer that got it, its request
   # ID and its target. The test process is a peer too.
@@ -2422,7 +2418,7 @@ defmodule Kadex.NodeTest do
     assert Kadex.find_node(node, @target) == []
     assert_node_sent(node, {:find_node, _request_id, _node_id, @target})
 
-    unless RoutingTable.stale?(table(node), contact), do: fail_lookups(node, contact)
+    if !RoutingTable.stale?(table(node), contact), do: fail_lookups(node, contact)
   end
 
   defp eventually(fun, tries \\ 100) do

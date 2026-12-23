@@ -6,26 +6,24 @@ defmodule KadexSite.Events do
   end
 
   def format(node, [:kadex, :message, :sent], _, %{result: :ok, endpoint: {to, _}} = meta) do
-    %{
-      type: "message",
-      kind: meta.type |> Atom.to_string() |> String.upcase(),
-      request_id: hex(meta.request_id),
-      from: node.key,
-      to: to,
-      latency: node.latency
-    }
-    |> Map.merge(details(meta.message))
+    Map.merge(
+      %{
+        type: "message",
+        kind: meta.type |> Atom.to_string() |> String.upcase(),
+        request_id: hex(meta.request_id),
+        from: node.key,
+        to: to,
+        latency: node.latency
+      },
+      details(meta.message)
+    )
   end
 
   def format(node, [:kadex, :routing_table, :changed], _, _) do
     %{type: "routing", key: node.key}
   end
 
-  def format(node, [:kadex, :lookup, :stop], measurements, %{
-        kind: :find_node,
-        reason: reason,
-        result: contacts
-      })
+  def format(node, [:kadex, :lookup, :stop], measurements, %{kind: :find_node, reason: reason, result: contacts})
       when reason in [:join, :refresh] and is_list(contacts) do
     %{
       type: "lookup",

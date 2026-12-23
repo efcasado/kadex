@@ -4,14 +4,19 @@ defmodule Kadex.NodeClusterTest do
 
   import Kadex.Generators
 
+  alias Kadex.ID
+  alias Kadex.LossyTransport
+  alias Kadex.RoutingTable
+  alias Kadex.Store
+  alias Kadex.Store.Expiry
+  alias Kadex.Transport.LocalProcess
+
   defmodule SplitTransport do
     @moduledoc false
     @behaviour Kadex.Transport
 
     # LocalProcess, except that messages between sides are lost while the
     # `:network` table holds `:split`.
-
-    alias Kadex.Transport.LocalProcess
 
     @impl true
     defdelegate valid_endpoint?(endpoint), to: LocalProcess
@@ -33,6 +38,9 @@ defmodule Kadex.NodeClusterTest do
     @impl true
     def handle_message(info, {owner, network}) do
       case LocalProcess.handle_message(info, owner) do
+        # Kademlia promises no exact routing tables, but with no loss and nodes
+        # joining one at a time, one refresh round leaves buckets nearly full and
+        # lookups exact. Small buckets make lookups take several hops.
         {:ok, sender, message, owner} -> {:ok, sender, message, {owner, network}}
         {:ignore, owner} -> {:ignore, {owner, network}}
       end
@@ -41,14 +49,6 @@ defmodule Kadex.NodeClusterTest do
 
   # Failed nodes make their supervisor log errors.
   @moduletag :capture_log
-
-  alias Kadex.{ID, LossyTransport, RoutingTable, Store}
-  alias Kadex.Store.Expiry
-  alias Kadex.Transport.LocalProcess
-
-  # Kademlia promises no exact routing tables, but with no loss and nodes
-  # joining one at a time, one refresh round leaves buckets nearly full and
-  # lookups exact. Small buckets make lookups take several hops.
 
   property "joining and one refresh nearly fill buckets and make lookups exact" do
     check all k <- integer(2..8),
@@ -131,13 +131,14 @@ defmodule Kadex.NodeClusterTest do
   defp stale_count(node) do
     table = Kadex.routing_table(node)
 
-    for({_, contacts, _} <- RoutingTable.buckets(table), contact <- contacts, do: contact)
-    |> Enum.count(&RoutingTable.stale?(table, &1))
+    for_result = for({_, contacts, _} <- RoutingTable.buckets(table), contact <- contacts, do: contact)
+    Enum.count(for_result, &RoutingTable.stale?(table, &1))
   end
 
   describe "replacing every holder of a value after its writer left" do
     test "keeps the value and its deadline when nodes repair" do
-      replace_holders([replication_interval: 200], fn nodes, live, deadline ->
+      [replication_interval: 200]
+      |> replace_holders(fn nodes, live, deadline ->
         closest = live |> Enum.sort_by(&ID.distance(&1, @key)) |> Enum.take(3)
 
         eventually(
@@ -630,7 +631,7 @@ defmodule Kadex.NodeClusterTest do
   # and refreshes nothing.
   defp refresh(nodes, ids) do
     for id <- Enum.sort(ids),
-        neighbor <- Kadex.routing_table(nodes[id]) |> RoutingTable.closest_to(id, 1),
+        neighbor <- nodes[id] |> Kadex.routing_table() |> RoutingTable.closest_to(id, 1),
         index <- 0..ID.bucket_index(id, neighbor.id) do
       Kadex.find_node(nodes[id], ID.random_in_bucket(id, index))
     end
@@ -668,7 +669,7 @@ defmodule Kadex.NodeClusterTest do
   defp corrupt(nodes, id, key, value) do
     :sys.replace_state(nodes[id], fn state ->
       store = state.store
-      entry = {:value, value, Store.Expiry.start(60_000, System.system_time(:millisecond), now())}
+      entry = {:value, value, Expiry.start(60_000, System.system_time(:millisecond), now())}
       backend_state = store.backend.put(store.backend_state, key, entry)
       %{state | store: %{store | backend_state: backend_state}}
     end)

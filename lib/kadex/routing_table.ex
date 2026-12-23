@@ -25,7 +25,8 @@ defmodule Kadex.RoutingTable do
   reads no clock.
   """
 
-  alias Kadex.{Contact, ID}
+  alias Kadex.Contact
+  alias Kadex.ID
 
   @default_k 20
   @default_stale_after 5
@@ -90,7 +91,7 @@ defmodule Kadex.RoutingTable do
           failure_window: non_neg_integer()
         ) :: t()
   def new(local_id, opts \\ []) when is_list(opts) do
-    unless ID.valid?(local_id) do
+    if !ID.valid?(local_id) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
@@ -101,15 +102,15 @@ defmodule Kadex.RoutingTable do
         failure_window: 0
       )
 
-    unless is_integer(opts[:k]) and opts[:k] > 0 do
+    if !(is_integer(opts[:k]) and opts[:k] > 0) do
       raise ArgumentError, "expected a positive bucket size"
     end
 
-    unless is_integer(opts[:stale_after]) and opts[:stale_after] > 0 do
+    if !(is_integer(opts[:stale_after]) and opts[:stale_after] > 0) do
       raise ArgumentError, "expected a positive :stale_after"
     end
 
-    unless is_integer(opts[:failure_window]) and opts[:failure_window] >= 0 do
+    if !(is_integer(opts[:failure_window]) and opts[:failure_window] >= 0) do
       raise ArgumentError, "expected a non-negative :failure_window"
     end
 
@@ -170,7 +171,7 @@ defmodule Kadex.RoutingTable do
   """
   @spec delete(t(), ID.t()) :: t()
   def delete(%__MODULE__{} = table, id) do
-    unless ID.valid?(id) do
+    if !ID.valid?(id) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
@@ -288,13 +289,13 @@ defmodule Kadex.RoutingTable do
   """
   @spec closest_to(t(), ID.t(), non_neg_integer() | nil) :: [Contact.t()]
   def closest_to(%__MODULE__{} = table, target_id, count \\ nil) do
-    unless ID.valid?(target_id) do
+    if !ID.valid?(target_id) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
     count = count || table.k
 
-    unless is_integer(count) and count >= 0 do
+    if !(is_integer(count) and count >= 0) do
       raise ArgumentError, "expected a non-negative count"
     end
 
@@ -317,7 +318,7 @@ defmodule Kadex.RoutingTable do
   """
   @spec responsible?(t(), ID.t(), ID.t()) :: boolean()
   def responsible?(%__MODULE__{} = table, key, except_id) do
-    unless ID.valid?(key) do
+    if !ID.valid?(key) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
@@ -378,7 +379,7 @@ defmodule Kadex.RoutingTable do
   end
 
   defp contacts_at(table, contacts, id) do
-    unless ID.valid?(id) do
+    if !ID.valid?(id) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
@@ -450,8 +451,10 @@ defmodule Kadex.RoutingTable do
   defp stale_id?(table, id), do: health_of(table, id).failures >= table.stale_after
 
   defp known_at_another_endpoint?(table, index, contact) do
-    (Map.get(table.buckets, index, []) ++ Map.get(table.replacements, index, []))
-    |> Enum.any?(&(&1.id == contact.id and &1 !== contact))
+    Enum.any?(
+      Map.get(table.buckets, index, []) ++ Map.get(table.replacements, index, []),
+      &(&1.id == contact.id and &1 !== contact)
+    )
   end
 
   defp delete_at(table, index, id) do

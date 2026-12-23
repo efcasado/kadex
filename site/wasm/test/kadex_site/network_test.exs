@@ -66,8 +66,7 @@ defmodule KadexSite.NetworkTest do
     end
 
     for key <- [2, 3] do
-      assert_receive {:kadex_trace,
-                      %{change: "joined", node: %{key: ^key, joining: false}, bootstrap: 1}},
+      assert_receive {:kadex_trace, %{change: "joined", node: %{key: ^key, joining: false}, bootstrap: 1}},
                      3_000
     end
   end
@@ -234,6 +233,7 @@ defmodule KadexSite.NetworkTest do
 
   test "transport delivers immediately when off and delays packets when enabled" do
     alias KadexSite.Transport
+
     assert {:ok, fast, endpoint} = Transport.open(key: 1, latency: 0)
     assert :ok = Transport.deliver(fast, endpoint, :immediate)
     assert_received {Transport, ^endpoint, :immediate}
@@ -362,11 +362,10 @@ defmodule KadexSite.NetworkTest do
     pid = :sys.get_state(@network).nodes[holder].pid
     send(pid, {:timeout, :sys.get_state(pid).replication_timer, :replicate})
 
-    assert_receive {:kadex_trace,
-                    %{type: "repair", key: ^holder, action: "put", id: ^id, count: 3}},
+    assert_receive {:kadex_trace, %{type: "repair", key: ^holder, action: "put", id: ^id, count: 3}},
                    3_000
 
-    received = Stream.repeatedly(&next_trace/0) |> Enum.take_while(& &1)
+    received = (&next_trace/0) |> Stream.repeatedly() |> Enum.take_while(& &1)
     new = for %{type: "entry", kind: "value", key: key} <- received, key not in holders, do: key
     assert [_replacement] = Enum.uniq(new)
   end

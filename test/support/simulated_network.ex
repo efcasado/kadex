@@ -6,7 +6,9 @@ defmodule Kadex.SimulatedNetwork do
   # its own routing table with its k closest contacts other than the
   # requester.
 
-  alias Kadex.{Contact, ID, RoutingTable}
+  alias Kadex.Contact
+  alias Kadex.ID
+  alias Kadex.RoutingTable
 
   # Endpoints are only validated here: the network calls nodes directly.
   defmodule Transport do

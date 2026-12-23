@@ -41,7 +41,8 @@ defmodule Kadex.Message do
   binary datagrams.
   """
 
-  alias Kadex.{ID, Transport}
+  alias Kadex.ID
+  alias Kadex.Transport
 
   @type request_id :: <<_::64>>
 

@@ -6,7 +6,11 @@ defmodule Kadex.Node do
 
   use GenServer
 
-  alias Kadex.{Contact, ID, Lookup, RoutingTable, Store}
+  alias Kadex.Contact
+  alias Kadex.ID
+  alias Kadex.Lookup
+  alias Kadex.RoutingTable
+  alias Kadex.Store
   alias Kadex.Store.Expiry
 
   @default_k 20
@@ -18,7 +22,7 @@ defmodule Kadex.Node do
   @default_refresh_interval 3_600_000
   @default_max_value_size 1_000
   @default_max_values 10_000
-  @default_ttl :timer.hours(24)
+  @default_ttl to_timeout(day: 1)
   @default_expire_interval 60_000
   @default_bootstrap_interval 30_000
   # Ends a run whose callback hangs. A join in a large network with many dead
@@ -98,21 +102,21 @@ defmodule Kadex.Node do
   end
 
   defp validate!(opts) do
-    unless transport?(opts[:transport]) do
+    if !transport?(opts[:transport]) do
       raise ArgumentError, "expected a :transport module that implements Kadex.Transport"
     end
 
-    unless Keyword.keyword?(opts[:transport_opts]) do
+    if !Keyword.keyword?(opts[:transport_opts]) do
       raise ArgumentError, "expected :transport_opts to be a keyword list"
     end
 
-    unless is_nil(opts[:id]) or ID.valid?(opts[:id]) do
+    if !(is_nil(opts[:id]) or ID.valid?(opts[:id])) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
     validate_integers!(opts)
 
-    unless opts[:replication_factor] in 1..opts[:k] do
+    if opts[:replication_factor] not in 1..opts[:k] do
       raise ArgumentError, "expected :replication_factor to be an integer from 1 to :k"
     end
 
@@ -132,9 +136,9 @@ defmodule Kadex.Node do
 
   defp validate_intervals!(opts) do
     for key <- [:refresh_interval, :replication_interval] do
-      unless opts[key] == :infinity or
-               (is_integer(opts[key]) and
-                  opts[key] in (opts[:request_timeout] + 1)..@max_timeout//1) do
+      if !(opts[key] == :infinity or
+             (is_integer(opts[key]) and
+                opts[key] in (opts[:request_timeout] + 1)..@max_timeout//1)) do
         raise ArgumentError,
               "expected #{inspect(key)} to be :infinity or above the request timeout, " <>
                 "up to #{@max_timeout} milliseconds"
@@ -143,12 +147,12 @@ defmodule Kadex.Node do
   end
 
   defp validate_store!(opts) do
-    unless store_backend?(opts[:store]) do
+    if !store_backend?(opts[:store]) do
       raise ArgumentError,
             "expected :store to be a Kadex.Store backend module or {module, opts}"
     end
 
-    unless is_boolean(opts[:accept_deletes]) do
+    if !is_boolean(opts[:accept_deletes]) do
       raise ArgumentError, "expected :accept_deletes to be a boolean"
     end
   end
@@ -164,13 +168,13 @@ defmodule Kadex.Node do
           :expire_interval,
           :bootstrap_interval
         ] do
-      unless is_integer(opts[key]) and opts[key] > 0 do
+      if !(is_integer(opts[key]) and opts[key] > 0) do
         raise ArgumentError, "expected a positive #{inspect(key)}"
       end
     end
 
     for key <- [:request_timeout, :expire_interval, :bootstrap_interval] do
-      unless opts[key] <= @max_timeout do
+      if !(opts[key] <= @max_timeout) do
         raise ArgumentError, "expected a #{inspect(key)} up to #{@max_timeout} milliseconds"
       end
     end
@@ -218,7 +222,7 @@ defmodule Kadex.Node do
 
   @spec find_node(GenServer.server(), ID.t(), timeout: pos_integer()) :: [Contact.t()]
   def find_node(node, target, opts \\ []) when is_list(opts) do
-    unless ID.valid?(target) do
+    if !ID.valid?(target) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
@@ -236,7 +240,7 @@ defmodule Kadex.Node do
 
   @spec get(GenServer.server(), ID.t(), keyword()) :: {:ok, binary()} | {:error, :not_found}
   def get(node, key, opts \\ []) when is_list(opts) do
-    unless ID.valid?(key) do
+    if !ID.valid?(key) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
@@ -246,7 +250,7 @@ defmodule Kadex.Node do
 
     validate_timeout!(timeout)
 
-    unless is_nil(verify) or is_function(verify, 1) do
+    if !(is_nil(verify) or is_function(verify, 1)) do
       raise ArgumentError, "expected :verify to be nil or a one-argument function"
     end
 
@@ -259,11 +263,11 @@ defmodule Kadex.Node do
           {:ok, pos_integer()}
           | {:error, {:exists | :deleted, non_neg_integer()} | :not_stored}
   def put(node, key, value, opts \\ []) when is_list(opts) do
-    unless ID.valid?(key) do
+    if !ID.valid?(key) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
-    unless is_binary(value) do
+    if !is_binary(value) do
       raise ArgumentError, "expected a binary value"
     end
 
@@ -281,7 +285,7 @@ defmodule Kadex.Node do
   @spec delete(GenServer.server(), ID.t(), keyword()) ::
           {:ok, pos_integer()} | {:error, :not_deleted}
   def delete(node, key, opts \\ []) when is_list(opts) do
-    unless ID.valid?(key) do
+    if !ID.valid?(key) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
 
@@ -299,7 +303,7 @@ defmodule Kadex.Node do
   defp validate_write_opts!(ttl, timeout) do
     validate_timeout!(timeout)
 
-    unless is_nil(ttl) or (is_integer(ttl) and ttl > 0) do
+    if !(is_nil(ttl) or (is_integer(ttl) and ttl > 0)) do
       raise ArgumentError, "expected a positive :ttl"
     end
   end
@@ -324,7 +328,7 @@ defmodule Kadex.Node do
   end
 
   defp validate_timeout!(timeout) do
-    unless is_integer(timeout) and timeout in 1..@max_timeout do
+    if !(is_integer(timeout) and timeout in 1..@max_timeout) do
       raise ArgumentError, "expected a timeout from 1 to #{@max_timeout} milliseconds"
     end
   end
@@ -388,8 +392,7 @@ defmodule Kadex.Node do
       end
 
     with {:ok, backend_state} <- backend.init(store_opts) do
-      {:ok,
-       Store.new(id, {backend, backend_state}, max_values: Keyword.fetch!(opts, :max_values))}
+      {:ok, Store.new(id, {backend, backend_state}, max_values: Keyword.fetch!(opts, :max_values))}
     end
   end
 
@@ -439,8 +442,7 @@ defmodule Kadex.Node do
         {:reply, {:argument_error, "expected a value up to #{state.max_value_size} bytes"}, state}
 
       not is_integer(timeout) or timeout <= 2 * state.request_timeout ->
-        {:reply, {:argument_error, "expected a timeout longer than twice the request timeout"},
-         state}
+        {:reply, {:argument_error, "expected a timeout longer than twice the request timeout"}, state}
 
       true ->
         start_write(state, key, {:value, value}, ttl, timeout, from)
@@ -451,8 +453,7 @@ defmodule Kadex.Node do
     if is_integer(timeout) and timeout > 2 * state.request_timeout do
       start_write(state, key, :tombstone, ttl, timeout, from)
     else
-      {:reply, {:argument_error, "expected a timeout longer than twice the request timeout"},
-       state}
+      {:reply, {:argument_error, "expected a timeout longer than twice the request timeout"}, state}
     end
   end
 
@@ -536,15 +537,13 @@ defmodule Kadex.Node do
     end
   end
 
-  def handle_info({:timeout, timer, :refresh}, %{refresh_timer: timer} = state)
-      when is_reference(timer) do
+  def handle_info({:timeout, timer, :refresh}, %{refresh_timer: timer} = state) when is_reference(timer) do
     {:noreply, state |> schedule_refresh() |> probe_oldest() |> refresh_next()}
   end
 
   def handle_info({:timeout, _timer, :refresh}, state), do: {:noreply, state}
 
-  def handle_info({:timeout, timer, :replicate}, %{replication_timer: timer} = state)
-      when is_reference(timer) do
+  def handle_info({:timeout, timer, :replicate}, %{replication_timer: timer} = state) when is_reference(timer) do
     {:noreply,
      state
      |> schedule_replication(state.replication_interval)
@@ -556,35 +555,28 @@ defmodule Kadex.Node do
 
   def handle_info(:replicate_next, state), do: {:noreply, replicate_next(state)}
 
-  def handle_info({:timeout, timer, :expire}, %{expiry_timer: timer} = state)
-      when is_reference(timer) do
+  def handle_info({:timeout, timer, :expire}, %{expiry_timer: timer} = state) when is_reference(timer) do
     {:noreply, state |> sweep_expired() |> schedule_expiry()}
   end
 
   def handle_info({:timeout, _timer, :expire}, state), do: {:noreply, state}
 
-  def handle_info({:timeout, timer, :bootstrap}, %{bootstrap_timer: timer} = state)
-      when is_reference(timer) do
+  def handle_info({:timeout, timer, :bootstrap}, %{bootstrap_timer: timer} = state) when is_reference(timer) do
     {:noreply, run_bootstrap(state)}
   end
 
-  def handle_info({:timeout, timer, :bootstrap_limit}, %{bootstrap_timer: timer} = state)
-      when is_reference(timer) do
+  def handle_info({:timeout, timer, :bootstrap_limit}, %{bootstrap_timer: timer} = state) when is_reference(timer) do
     :logger.warning("Kadex stopped a bootstrap run after #{@bootstrap_limit} ms")
     {pid, _monitor} = state.bootstrap_run
     Process.exit(pid, :kill)
     {:noreply, state}
   end
 
-  def handle_info({:timeout, _timer, kind}, state) when kind in [:bootstrap, :bootstrap_limit],
-    do: {:noreply, state}
+  def handle_info({:timeout, _timer, kind}, state) when kind in [:bootstrap, :bootstrap_limit], do: {:noreply, state}
 
   # The task logs its own crash.
-  def handle_info(
-        {:DOWN, monitor, :process, pid, _reason},
-        %{bootstrap_run: {pid, monitor}} = state
-      ),
-      do: {:noreply, end_bootstrap(state)}
+  def handle_info({:DOWN, monitor, :process, pid, _reason}, %{bootstrap_run: {pid, monitor}} = state),
+    do: {:noreply, end_bootstrap(state)}
 
   def handle_info({:DOWN, monitor, :process, _pid, _reason} = info, state) do
     case Enum.find(state.lookups, &match?({_ref, %{owner: {:caller, _from, ^monitor}}}, &1)) do
@@ -611,8 +603,7 @@ defmodule Kadex.Node do
     end
   end
 
-  defp handle_peer_message(state, endpoint, {:ping, request_id, sender_id})
-       when is_request_id(request_id) do
+  defp handle_peer_message(state, endpoint, {:ping, request_id, sender_id}) when is_request_id(request_id) do
     if ID.valid?(sender_id) do
       state
       |> reply(endpoint, {:pong, request_id, state.id})
@@ -623,8 +614,7 @@ defmodule Kadex.Node do
     end
   end
 
-  defp handle_peer_message(state, endpoint, {:find_node, request_id, sender_id, target})
-       when is_request_id(request_id) do
+  defp handle_peer_message(state, endpoint, {:find_node, request_id, sender_id, target}) when is_request_id(request_id) do
     if ID.valid?(sender_id) and ID.valid?(target) do
       state
       |> reply(endpoint, {:nodes, request_id, state.id, closest_pairs(state, target, sender_id)})
@@ -635,8 +625,7 @@ defmodule Kadex.Node do
     end
   end
 
-  defp handle_peer_message(state, endpoint, {:find_value, request_id, sender_id, key})
-       when is_request_id(request_id) do
+  defp handle_peer_message(state, endpoint, {:find_value, request_id, sender_id, key}) when is_request_id(request_id) do
     if ID.valid?(sender_id) and ID.valid?(key) do
       message = find_value_reply(state, request_id, key, sender_id)
 
@@ -687,12 +676,10 @@ defmodule Kadex.Node do
     end
   end
 
-  defp handle_peer_message(state, endpoint, {:nodes, request_id, sender_id, pairs})
-       when is_list(pairs) do
+  defp handle_peer_message(state, endpoint, {:nodes, request_id, sender_id, pairs}) when is_list(pairs) do
     case state.requests do
       %{
-        ^request_id =>
-          %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
+        ^request_id => %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
       }
       when length(pairs) <= state.k ->
         Process.cancel_timer(request.timer)
@@ -720,12 +707,10 @@ defmodule Kadex.Node do
     end
   end
 
-  defp handle_peer_message(state, endpoint, {:value, request_id, sender_id, value})
-       when is_binary(value) do
+  defp handle_peer_message(state, endpoint, {:value, request_id, sender_id, value}) when is_binary(value) do
     case state.requests do
       %{
-        ^request_id =>
-          %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
+        ^request_id => %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
       } ->
         answer_value(state, ref, request_id, request, sender_id, endpoint, value)
 
@@ -737,14 +722,12 @@ defmodule Kadex.Node do
   defp handle_peer_message(state, endpoint, {:deleted, request_id, sender_id}) do
     case state.requests do
       %{
-        ^request_id =>
-          %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
+        ^request_id => %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
       } ->
         answer_deleted(state, ref, request_id, request, sender_id, endpoint)
 
       %{
-        ^request_id =>
-          %{owner: {:write, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
+        ^request_id => %{owner: {:write, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
       } ->
         write_reply(state, ref, request_id, request, sender_id, endpoint, :deleted)
 
@@ -753,8 +736,7 @@ defmodule Kadex.Node do
     end
   end
 
-  defp handle_peer_message(state, endpoint, {:accepted, request_id, sender_id, deadline})
-       when is_deadline(deadline) do
+  defp handle_peer_message(state, endpoint, {:accepted, request_id, sender_id, deadline}) when is_deadline(deadline) do
     match_write_reply(state, endpoint, request_id, sender_id, :accepted)
   end
 
@@ -771,9 +753,7 @@ defmodule Kadex.Node do
   defp answer_value(state, ref, request_id, request, sender_id, endpoint, value) do
     entry = Map.fetch!(state.lookups, ref)
 
-    if entry.kind != :value do
-      state
-    else
+    if entry.kind == :value do
       state = cancel_request(state, request_id, request)
       state = state |> heard_from(sender_id, endpoint) |> replied(request.contact)
 
@@ -784,16 +764,18 @@ defmodule Kadex.Node do
         |> update_lookup(ref, &Lookup.put_failure(&1, request.contact))
         |> send_queries(ref)
       end
+    else
+      state
     end
   end
 
   defp answer_deleted(state, ref, request_id, request, sender_id, endpoint) do
-    if Map.fetch!(state.lookups, ref).kind != :value do
-      state
-    else
+    if Map.fetch!(state.lookups, ref).kind == :value do
       state = cancel_request(state, request_id, request)
       state = state |> heard_from(sender_id, endpoint) |> replied(request.contact)
       finish_value(state, ref, {:error, :not_found})
+    else
+      state
     end
   end
 
@@ -804,8 +786,7 @@ defmodule Kadex.Node do
   defp match_write_reply(state, endpoint, request_id, sender_id, outcome) do
     case state.requests do
       %{
-        ^request_id =>
-          %{owner: {:write, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
+        ^request_id => %{owner: {:write, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
       } ->
         write_reply(state, ref, request_id, request, sender_id, endpoint, outcome)
 
@@ -864,8 +845,7 @@ defmodule Kadex.Node do
   defp allowed?(state, :tombstone), do: state.accept_deletes
   defp allowed?(state, {:value, value}), do: byte_size(value) <= state.max_value_size
 
-  defp write_response({:accepted, expiry}, request_id, id),
-    do: {:accepted, request_id, id, expiry.unix_ms}
+  defp write_response({:accepted, expiry}, request_id, id), do: {:accepted, request_id, id, expiry.unix_ms}
 
   defp write_response(outcome, request_id, id), do: {outcome, request_id, id}
 
@@ -1234,8 +1214,7 @@ defmodule Kadex.Node do
 
   defp put_lookup(state, ref, entry), do: %{state | lookups: Map.put(state.lookups, ref, entry)}
 
-  defp update_lookup(state, ref, fun),
-    do: update_in(state.lookups[ref].lookup, fun)
+  defp update_lookup(state, ref, fun), do: update_in(state.lookups[ref].lookup, fun)
 
   defp send_request(state, endpoint, request, message) do
     request_id = new_request_id(state.requests)
@@ -1288,17 +1267,14 @@ defmodule Kadex.Node do
     end)
   end
 
-  defp message_metadata(endpoint, message)
-       when tuple_size(message) >= 2 and is_atom(elem(message, 0)) do
+  defp message_metadata(endpoint, message) when tuple_size(message) >= 2 and is_atom(elem(message, 0)) do
     %{endpoint: endpoint, type: elem(message, 0), request_id: elem(message, 1), message: message}
   end
 
-  defp message_metadata(endpoint, message),
-    do: %{endpoint: endpoint, type: nil, request_id: nil, message: message}
+  defp message_metadata(endpoint, message), do: %{endpoint: endpoint, type: nil, request_id: nil, message: message}
 
   defp event(state, metadata, measurements \\ %{}) do
-    {Map.put(measurements, :monotonic_time, System.monotonic_time()),
-     Map.put(metadata, :node_id, state.id)}
+    {Map.put(measurements, :monotonic_time, System.monotonic_time()), Map.put(metadata, :node_id, state.id)}
   end
 
   # The `k` closest contacts to the target, other than `except_id`. Stale ones
@@ -1430,8 +1406,7 @@ defmodule Kadex.Node do
     schedule_bootstrap(%{state | task_supervisor: supervisor}, 0)
   end
 
-  defp schedule_bootstrap(state, delay),
-    do: %{state | bootstrap_timer: :erlang.start_timer(delay, self(), :bootstrap)}
+  defp schedule_bootstrap(state, delay), do: %{state | bootstrap_timer: :erlang.start_timer(delay, self(), :bootstrap)}
 
   # Joining calls the node, so it runs in a task. The task gets the node's PID
   # rather than its name, which a restarted node would take over.
@@ -1482,27 +1457,23 @@ defmodule Kadex.Node do
     end
   end
 
-  defp maintenance_timeout(state),
-    do: min(max(@default_lookup_timeout, 2 * state.request_timeout), @max_timeout)
+  defp maintenance_timeout(state), do: min(max(@default_lookup_timeout, 2 * state.request_timeout), @max_timeout)
 
   # The first round starts at a random time within one interval, so nodes
   # started together don't repair in step.
   defp start_replication(%{replication_interval: :infinity} = state), do: state
 
-  defp start_replication(state),
-    do: schedule_replication(state, :rand.uniform(state.replication_interval))
+  defp start_replication(state), do: schedule_replication(state, :rand.uniform(state.replication_interval))
 
   defp schedule_replication(state, delay),
     do: %{state | replication_timer: :erlang.start_timer(delay, self(), :replicate)}
 
   # A round that outlasts the interval finishes before the next one starts.
-  defp queue_entries(%{replication_queue: []} = state),
-    do: %{state | replication_queue: Store.keys(state.store)}
+  defp queue_entries(%{replication_queue: []} = state), do: %{state | replication_queue: Store.keys(state.store)}
 
   defp queue_entries(state), do: state
 
-  defp replicate(state),
-    do: Enum.reduce(1..@concurrent_repairs, state, fn _slot, state -> replicate_next(state) end)
+  defp replicate(state), do: Enum.reduce(1..@concurrent_repairs, state, fn _slot, state -> replicate_next(state) end)
 
   # Sends the next queued entry to the nodes closest to its key, unless
   # enough are on their way. Entries keep their own deadlines.

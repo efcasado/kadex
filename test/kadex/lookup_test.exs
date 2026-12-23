@@ -4,7 +4,11 @@ defmodule Kadex.LookupTest do
 
   import Kadex.Generators
 
-  alias Kadex.{Contact, ID, Lookup, RoutingTable, SimulatedNetwork}
+  alias Kadex.Contact
+  alias Kadex.ID
+  alias Kadex.Lookup
+  alias Kadex.RoutingTable
+  alias Kadex.SimulatedNetwork
   alias Kadex.SimulatedNetwork.Transport
 
   # The target is zero, so a contact's distance to it is its number.
@@ -422,8 +426,7 @@ defmodule Kadex.LookupTest do
     }
   end
 
-  defp step(%{in_flight: []} = driver, {kind, _position}) when kind in [:reply, :timeout],
-    do: driver
+  defp step(%{in_flight: []} = driver, {kind, _position}) when kind in [:reply, :timeout], do: driver
 
   defp step(driver, {:reply, position}) do
     {contact, in_flight} = List.pop_at(driver.in_flight, rem(position, length(driver.in_flight)))

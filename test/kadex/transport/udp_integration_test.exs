@@ -1,7 +1,8 @@
 defmodule Kadex.Transport.UDPIntegrationTest do
   use ExUnit.Case, async: true
 
-  alias Kadex.{Contact, Store}
+  alias Kadex.Contact
+  alias Kadex.Store
   alias Kadex.Transport.UDP
 
   @first_id <<0::160>>
@@ -118,8 +119,7 @@ defmodule Kadex.Transport.UDPIntegrationTest do
     assert {:ok, {:value, "value", %{unix_ms: ^deadline}}} = entry(second, key)
   end
 
-  defp entry(node, key),
-    do: Store.entry(:sys.get_state(node).store, key, System.monotonic_time(:millisecond))
+  defp entry(node, key), do: Store.entry(:sys.get_state(node).store, key, System.monotonic_time(:millisecond))
 
   defp eventually(fun, tries \\ 250) do
     cond do
