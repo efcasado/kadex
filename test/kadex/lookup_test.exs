@@ -113,7 +113,7 @@ defmodule Kadex.LookupTest do
       assert {[4], _lookup} = ask(lookup)
     end
 
-    test "counts a reply that arrives after a timeout" do
+    test "ignores a reply that arrives after a timeout" do
       lookup = lookup([contact(1), contact(2)], k: 2, alpha: 1)
       {[1], lookup} = ask(lookup)
       lookup = Lookup.put_failure(lookup, contact(1))
@@ -121,11 +121,11 @@ defmodule Kadex.LookupTest do
 
       lookup =
         lookup
-        |> Lookup.put_reply(contact(1), [])
+        |> Lookup.put_reply(contact(1), [contact(3)])
         |> Lookup.put_reply(contact(2), [])
 
       assert Lookup.done?(lookup)
-      assert Lookup.result(lookup) == [contact(1), contact(2)]
+      assert Lookup.result(lookup) == [contact(2)]
     end
 
     test "ignores replies from contacts it did not query" do
@@ -448,7 +448,14 @@ defmodule Kadex.LookupTest do
 
   defp step(driver, {:late, position}) do
     {contact, timed_out} = List.pop_at(driver.timed_out, rem(position, length(driver.timed_out)))
-    answer(%{driver | timed_out: timed_out}, contact)
+
+    # Hostile peers can get a contact asked again, which a late reply answers.
+    if contact not in driver.in_flight do
+      reply = find_node(driver, contact)
+      assert Lookup.put_reply(driver.lookup, contact, reply) == driver.lookup
+    end
+
+    %{driver | timed_out: timed_out}
   end
 
   defp answer(driver, contact) do
@@ -468,12 +475,8 @@ defmodule Kadex.LookupTest do
     end
   end
 
-  # A reply the lookup takes comes from a contact it asked, once, before it
-  # was done. Honest peers keep their endpoints, so the lookup takes every
-  # reply they send before it is done. A hostile peer can move a timed-out
-  # contact to another endpoint, after which its late reply is ignored. If
-  # another peer moves it back and it is asked again, a late reply to the
-  # first query answers the second, which then no longer counts as in flight.
+  # The lookup takes every reply to a query in flight until it is done, and
+  # one reply per contact.
   defp deliver(driver, contact, reply) do
     spoofed = %{contact | endpoint: -2}
     assert Lookup.put_reply(driver.lookup, spoofed, reply) == driver.lookup
@@ -487,17 +490,10 @@ defmodule Kadex.LookupTest do
       refute Lookup.done?(driver.lookup)
     end
 
-    if MapSet.size(driver.hostile) == 0 do
-      assert taken? == not Lookup.done?(driver.lookup)
-    end
+    assert taken? == not Lookup.done?(driver.lookup)
 
     if taken? do
-      %{
-        driver
-        | lookup: lookup,
-          in_flight: List.delete(driver.in_flight, contact),
-          replied: driver.replied ++ [contact]
-      }
+      %{driver | lookup: lookup, replied: driver.replied ++ [contact]}
     else
       %{driver | lookup: lookup}
     end

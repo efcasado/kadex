@@ -115,8 +115,8 @@ endpoint the request went to, so forging one means guessing an ID that is in
 flight. A `NODES` reply must also come from the identifier the node asked,
 so one peer can't answer for another. Anything else, a malformed message or
 a reply nobody asked for, is dropped. The paper uses 160-bit request IDs;
-Kadex uses 64 bits, plenty for an ID that lives no longer than one lookup or
-probe.
+Kadex uses 64 bits, plenty for an ID that lives no longer than a request
+timeout or a probe.
 
 How messages travel is up to a `Kadex.Transport`, which also tells the node
 each message's sender endpoint, so the endpoint never comes from the message
@@ -142,18 +142,20 @@ flowchart TD
 
 The node keeps `α` queries in flight, 3 unless you set `:alpha`, so one slow
 peer doesn't stall the search. A query that times out frees its slot for the
-next contact, but its reply still counts if it arrives later. The lookup is
-done once the `k` closest contacts it knows of, leaving out those that
-failed, have all replied. That is the paper's stopping rule. Kadex adds two
+next contact, and a reply that arrives later is ignored. The lookup is done
+once the `k` closest contacts it knows of, leaving out those that failed,
+have all replied. That is the paper's stopping rule. Kadex adds two
 safety nets: a lookup sends at most `10 * k` queries, and at its deadline it
 answers with the best it has found.
 
 `Kadex.Lookup` itself sends nothing and keeps no timers. It is a pure state
 machine: given replies and timeouts, it decides whom to ask next and when
-the answer is complete. The node process does the rest. It sends the
-queries, times them, and feeds the results back in. That split lets the
-lookup's logic be tested on its own, with property tests that run it over
-simulated networks.
+the answer is complete. The rest is a loop in the calling process, which has
+the node send the queries and feeds the replies and timeouts back in. The
+node tracks each query until it is answered or times out, but never blocks on
+one, so it keeps answering peers and other callers while lookups run. That
+split lets the lookup's logic be tested on its own, with property tests that
+run it over simulated networks.
 
 ## Values
 
@@ -372,12 +374,12 @@ stateDiagram-v2
     Stale --> [*]: a newcomer takes the slot
 ```
 
-A request fails when it times out, and a lookup query also fails at once
-when it can't be delivered. Two counting rules, which the paper leaves open,
-keep the count honest. Requests that time out together count as one failure,
-so a single network hiccup doesn't use up five. And only a reply to one of
-the node's own requests resets the count: a peer that sends requests of its
-own proves it can talk, not that it answers.
+A request fails when it times out, even if its lookup has ended or its caller is gone, and
+a lookup query also fails at once when it can't be delivered. Two counting
+rules, which the paper leaves open, keep the count honest. Requests that time
+out together count as one failure, so a single network hiccup doesn't use up
+five. And only a reply to one of the node's own requests resets the count: a
+peer that sends requests of its own proves it can talk, not that it answers.
 
 > #### Stale contacts step back {: .info}
 >
@@ -480,4 +482,9 @@ The pure modules are the easiest way into the code: `Kadex.ID`,
 `Kadex.RoutingTable`, `Kadex.Lookup` and `Kadex.Store`, each tested on its
 own, with property tests. The node process in
 [`lib/kadex/node.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/node.ex)
-ties them to a transport and timers, and `Kadex` is its public API.
+ties them to a transport and timers. Lookups and writes, in
+[`lib/kadex/operation.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/operation.ex),
+run on top of it in the process that calls `Kadex`, the public API. The
+node's own refreshes and repairs, in
+[`lib/kadex/maintenance.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/maintenance.ex),
+use the same code from tasks.

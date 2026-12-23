@@ -27,8 +27,8 @@ defmodule Kadex.Lookup do
   At most `alpha` contacts are waiting at a time, and the lookup is done once
   the `k` closest contacts that have not failed have all responded. Each
   contact is queried once, and again only if it failed and a later reply
-  lists it at another endpoint. A contact that replies after it failed still
-  counts.
+  lists it at another endpoint. A reply from a contact that already failed is
+  ignored.
   """
 
   alias Kadex.Contact
@@ -119,7 +119,7 @@ defmodule Kadex.Lookup do
   contacts it returned.
 
   The reply is ignored once the lookup is done, and unless the lookup holds
-  `contact`, endpoint included, as waiting or failed. Returned entries that
+  `contact`, endpoint included, as waiting. Returned entries that
   are not contacts with valid identifiers are skipped, the first entry for
   each identifier wins, the local identifier is dropped, and only the `k`
   closest to the target are kept.
@@ -130,7 +130,7 @@ defmodule Kadex.Lookup do
   """
   @spec put_reply(t(), Contact.t(), [term()]) :: t()
   def put_reply(%__MODULE__{} = lookup, %Contact{} = contact, contacts) when is_list(contacts) do
-    if queried?(lookup, contact) and not done?(lookup) do
+    if waiting?(lookup, contact) and not done?(lookup) do
       lookup
       |> put_status(contact, :responded)
       |> merge(Enum.filter(contacts, &valid_contact?/1))
@@ -144,10 +144,7 @@ defmodule Kadex.Lookup do
   """
   @spec put_failure(t(), Contact.t()) :: t()
   def put_failure(%__MODULE__{} = lookup, %Contact{} = contact) do
-    case Map.fetch(lookup.contacts, contact.id) do
-      {:ok, {^contact, :waiting}} -> put_status(lookup, contact, :failed)
-      _other -> lookup
-    end
+    if waiting?(lookup, contact), do: put_status(lookup, contact, :failed), else: lookup
   end
 
   @doc """
@@ -190,12 +187,7 @@ defmodule Kadex.Lookup do
     |> Enum.sort_by(fn {contact, _status} -> ID.distance(lookup.target, contact.id) end)
   end
 
-  defp queried?(lookup, contact) do
-    case Map.fetch(lookup.contacts, contact.id) do
-      {:ok, {^contact, status}} -> status in [:waiting, :failed]
-      _other -> false
-    end
-  end
+  defp waiting?(lookup, contact), do: Map.get(lookup.contacts, contact.id) == {contact, :waiting}
 
   defp merge(lookup, contacts) do
     contacts

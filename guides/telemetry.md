@@ -54,20 +54,21 @@ after
 end
 ```
 
-Expect one query. The duration varies. The node replies to the caller
-before emitting the stop event, so the example waits for the handler's
-message. To subscribe to several events with one handler, pass a list of
-event names to `:telemetry.attach_many/4`.
+Expect one query. The duration varies. To subscribe to several events with
+one handler, pass a list of event names to `:telemetry.attach_many/4`.
 
 ## How handlers run
 
-Handlers run synchronously in the node's process. A slow handler delays the
-node, and `:telemetry` detaches a handler that raises. Forward work to another
-process if it needs to call the same node. Messages and lookup results can
-contain application values, so choose which fields to log.
+Lookup events run in the process that does the lookup: your own for calls
+like `Kadex.get/3`, or a task of the node for its maintenance. All other
+events run in the node's process, where a slow handler delays the node.
+`:telemetry` detaches a handler that raises. Forward work to another process
+if it needs to call the same node. Messages and lookup results can contain
+application values, so choose which fields to log.
 
-Kadex builds an event's measurements and metadata only when a handler is
-attached. It always records when requests and lookups start. If you subscribe
+Except for lookups, Kadex builds an event's measurements and metadata only
+when a handler is attached. It always records when requests and lookups
+start. If you subscribe
 during a lookup, you can get its full duration even if you missed the start.
 
 Every event includes `:monotonic_time` in its measurements and `:node_id` in
@@ -133,8 +134,9 @@ snapshot when you need the exact order.
 
 ## Lookups
 
-An iterative lookup emits two events. Both carry `:ref`, `:kind`, `:reason`
-and `:target` in their metadata. Match the start and stop by `:ref`.
+An iterative lookup emits an event when it starts and one when it ends. Both
+carry `:ref`, `:kind`, `:reason` and `:target` in their metadata. Match them
+by `:ref`.
 
 - `[:kadex, :lookup, :start]` includes `:system_time` in its measurements.
 - `[:kadex, :lookup, :stop]` includes `:duration` and `:queries` in its
@@ -150,5 +152,8 @@ idle bucket refreshes, `:replication` for replica repairs and `:caller` for
 direct calls. A refresh reports the contacts it found as `:result`. A repair
 is a `:put` or a `:delete` and reports the same results, counting the node's
 own copy when it is among the closest, or `{:error, :cancelled}` if the entry
-changed or expired during the lookup. For a caller the result is the reply,
-or `{:error, :cancelled}` if the node observed the caller exit first.
+changed or expired during the lookup. For a caller the result is the reply.
+
+A lookup has no stop event if its caller is killed. If the node stops or
+doesn't respond, `[:kadex, :lookup, :exception]` fires instead, as in
+`:telemetry.span/3`.

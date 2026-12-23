@@ -118,7 +118,6 @@ defmodule Kadex.NodeTest do
 
       send(node, :not_a_peer_message)
       send(node, {:request_timeout, @request_id})
-      send(node, {:lookup_deadline, make_ref()})
       send(node, {:DOWN, make_ref(), :process, self(), :normal})
 
       assert table(node) == table
@@ -681,7 +680,68 @@ defmodule Kadex.NodeTest do
       refute_receive {^listed, _query}, 50
     end
 
-    test "doesn't count a query it no longer needs as a failure" do
+    test "leaves nothing in the caller's mailbox when it ends early" do
+      node = start_node(alpha: 2, request_timeout: 100)
+      far = meet(node, start_peer(), id(1))
+      meet(node, self(), id(2))
+      key = id(10)
+
+      task =
+        Task.async(fn ->
+          result = Kadex.get(node, key)
+          # The query to the far peer times out meanwhile.
+          Process.sleep(200)
+          {result, Process.info(self(), [:messages, :monitors])}
+        end)
+
+      assert_node_sent(node, {:find_value, request_id, _node_id, ^key})
+      assert_peer_receives(far, node, {:find_value, _request_id, _node_id, ^key})
+      send_as(self(), node, {:value, request_id, id(2), "value"})
+
+      assert Task.await(task) == {{:ok, "value"}, [messages: [], monitors: []]}
+    end
+
+    test "exits when the node stops, and leaves nothing in the caller's mailbox" do
+      node = start_node(alpha: 2)
+      far = meet(node, start_peer(), id(1))
+      meet(node, self(), id(2))
+      key = id(10)
+
+      task =
+        Task.async(fn ->
+          reason = catch_exit(Kadex.get(node, key))
+          Process.sleep(50)
+          {reason, Process.info(self(), [:messages, :monitors])}
+        end)
+
+      assert_node_sent(node, {:find_value, _request_id, _node_id, ^key})
+      assert_peer_receives(far, node, {:find_value, _request_id, _node_id, ^key})
+      GenServer.stop(node)
+
+      assert {{:normal, _}, [messages: [], monitors: []]} = Task.await(task)
+    end
+
+    test "ends at the deadline when checking values is slow" do
+      node = start_node(k: 20, alpha: 3, request_timeout: 100)
+      key = id(10)
+
+      for n <- 1..10 do
+        holder = start_node(id: id(n))
+        assert Kadex.put(holder, key, "value", timeout: 60_000) == {:ok, 1}
+        assert {:ok, _contact} = Kadex.ping(node, holder)
+      end
+
+      reject = fn _value -> Process.sleep(200) && false end
+
+      {elapsed, result} =
+        :timer.tc(fn -> Kadex.get(node, key, timeout: 300, verify: reject) end, :millisecond)
+
+      assert result == {:error, :not_found}
+      # Checking all ten values would take two seconds.
+      assert elapsed < 1_500
+    end
+
+    test "still counts a failure when a query it no longer needs goes unanswered" do
       node = start_node(alpha: 2, request_timeout: 100)
       far = meet(node, start_peer(), id(1))
       meet(node, self(), id(2))
@@ -693,9 +753,7 @@ defmodule Kadex.NodeTest do
       send_as(self(), node, {:value, request_id, id(2), "value"})
       assert Task.await(task) == {:ok, "value"}
 
-      # Longer than the query to the far peer takes to time out.
-      Process.sleep(200)
-      assert RoutingTable.failures(table(node), contact(id(1), far)) == 0
+      eventually(fn -> RoutingTable.failures(table(node), contact(id(1), far)) == 1 end)
     end
   end
 
@@ -834,9 +892,6 @@ defmodule Kadex.NodeTest do
       assert_peer_receives(peer, node, {:find_node, request_id, _node_id, ^key})
 
       exited_process(caller)
-      # The node sees the exit in its own time.
-      eventually(fn -> Process.info(node, :monitors) == {:monitors, []} end)
-      Kadex.contact(node)
       send_as(peer, node, {:nodes, request_id, id(1), []})
 
       refute_receive {^peer, _message}, 50
@@ -1016,6 +1071,26 @@ defmodule Kadex.NodeTest do
       assert Kadex.get(node, key) == {:ok, "value"}
     end
 
+    test "ends a slow lookup in time to store on the peers that answered" do
+      node = start_node(k: 4, request_timeout: 400)
+      [responder | silent] = for n <- 1..4, do: meet(node, start_peer(), id(n))
+      put = fn -> Kadex.put(node, @target, "value", ttl: 60_000, timeout: 1_000) end
+      task = Task.async(put)
+
+      assert_peer_receives(responder, node, {:find_node, request_id, _node_id, @target})
+      send_as(responder, node, {:nodes, request_id, id(1), []})
+
+      # The first two silent peers would take 800 ms to time out. The lookup
+      # stops at 600 ms, which leaves the last request timeout for the stores.
+      for peer <- Enum.take(silent, 2),
+          do: assert_peer_receives(peer, node, {:find_node, _request_id, _node_id, @target})
+
+      assert_peer_receives(responder, node, {:store, write_id, _node_id, _key, deadline, "value"})
+      send_as(responder, node, {:accepted, write_id, id(1), deadline})
+      assert Task.await(task) == {:ok, 2}
+      refute_received {_peer, {LocalProcess, ^node, {:find_node, _, _, _}}}
+    end
+
     test "ignores a lookup reply that arrives after the stores began" do
       node = start_node(request_timeout: 100)
       peer = start_peer()
@@ -1117,6 +1192,12 @@ defmodule Kadex.NodeTest do
       end
 
       assert Process.alive?(node)
+    end
+
+    test "checks the key before the value", %{node: node, invalid: invalid} do
+      assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
+        Kadex.put(node, <<1>>, invalid)
+      end
     end
 
     test "raises for a value over max_value_size" do
@@ -1667,7 +1748,7 @@ defmodule Kadex.NodeTest do
         send(node, {:timeout, make_ref(), :refresh})
         refute_receive {LocalProcess, ^node, {:find_node, _, _, _}}, 20
 
-        assert_receive {LocalProcess, ^node, {:find_node, request_id, _node_id, _target}}, 1_000
+        assert_receive {LocalProcess, ^node, {:find_node, request_id, _node_id, _target}}, 800
         send_as(self(), node, {:nodes, request_id, closer_id(0), []})
         refute_receive {LocalProcess, ^node, _message}, 20
       end
@@ -1803,6 +1884,8 @@ defmodule Kadex.NodeTest do
       assert_receive {:repaired, _result}, 1_000
       assert store(node).size == 1
 
+      # The round ends a moment after its last repair.
+      eventually(fn -> :sys.get_state(node).jobs == %{} end)
       {_far, near_id, far_id} = repair_to_two(node, :store, far)
       reply_write(self(), node, :accepted, near_id, id(8), deadline(60_000))
       reply_write(far, node, :accepted, far_id, id(9), deadline(60_000))
@@ -1969,7 +2052,7 @@ defmodule Kadex.NodeTest do
       assert Task.await(task) == [contact(id(1), near), contact(id(2), far)]
     end
 
-    test "asks the next contact after a timeout and still counts a late reply" do
+    test "asks the next contact after a timeout and ignores a late reply" do
       node = start_node(request_timeout: 100)
       [first, second] = [start_peer(), start_peer()]
       meet(node, first, id(1))
@@ -1982,7 +2065,7 @@ defmodule Kadex.NodeTest do
       send_as(first, node, {:nodes, first_request, id(1), []})
       send_as(second, node, {:nodes, second_request, id(2), []})
 
-      assert Task.await(task) == [contact(id(1), first), contact(id(2), second)]
+      assert Task.await(task) == [contact(id(2), second)]
     end
 
     test "drops replies from the wrong identifier or endpoint, malformed or too long",
@@ -2086,9 +2169,6 @@ defmodule Kadex.NodeTest do
       assert_peer_receives(peer, node, {:find_node, request_id, _node_id, @target})
 
       exited_process(caller)
-      # The node sees the exit in its own time.
-      eventually(fn -> Process.info(node, :monitors) == {:monitors, []} end)
-      Kadex.contact(node)
       send_as(peer, node, {:nodes, request_id, id(1), [{id(2), listed}]})
 
       refute_receive {^listed, _query}, 50
@@ -2232,7 +2312,16 @@ defmodule Kadex.NodeTest do
   end
 
   defp start_node(opts \\ []) do
-    defaults = [transport: LocalProcess, id: @target, k: 2, alpha: 1, request_timeout: 5_000]
+    defaults = [
+      transport: LocalProcess,
+      id: @target,
+      k: 2,
+      alpha: 1,
+      request_timeout: 5_000,
+      # So long that no bucket comes due by chance during a test.
+      refresh_interval: to_timeout(day: 40)
+    ]
+
     start_supervised!({Kadex, Keyword.merge(defaults, opts)}, id: make_ref())
   end
 
@@ -2435,12 +2524,12 @@ defmodule Kadex.NodeTest do
     end
   end
 
-  # Makes every bucket look idle for an hour.
+  # Makes every bucket due for a refresh.
   defp backdate(node) do
     :sys.replace_state(node, fn state ->
       %{
         state
-        | last_lookup: Map.new(state.last_lookup, fn {index, at} -> {index, at - 3_600_000} end)
+        | last_lookup: Map.new(state.last_lookup, fn {index, at} -> {index, at - state.refresh_interval} end)
       }
     end)
   end

@@ -1,14 +1,16 @@
 defmodule Kadex.Node do
   @moduledoc false
 
-  # The process behind the `Kadex` API. The Kadex function docs and the
-  # how-Kadex-works guide describe it.
+  # The process behind the `Kadex` API. It owns the routing table, the store
+  # and the transport, answers peers, and tracks its requests until they are
+  # answered or time out. `Kadex.Operation` runs lookups and writes on top of
+  # it. The Kadex function docs and the how-Kadex-works guide describe both.
 
   use GenServer
 
   alias Kadex.Contact
   alias Kadex.ID
-  alias Kadex.Lookup
+  alias Kadex.Maintenance
   alias Kadex.RoutingTable
   alias Kadex.Store
   alias Kadex.Store.Expiry
@@ -16,21 +18,15 @@ defmodule Kadex.Node do
   @default_k 20
   @default_alpha 3
   @default_request_timeout 1_000
-  @default_lookup_timeout 10_000
-  @default_ping_timeout 5_000
   @default_stale_after 5
   @default_refresh_interval 3_600_000
   @default_max_value_size 1_000
   @default_max_values 10_000
-  @default_ttl to_timeout(day: 1)
   @default_expire_interval 60_000
   @default_bootstrap_interval 30_000
   # Ends a run whose callback hangs. A join in a large network with many dead
   # nodes can take more than a minute.
   @bootstrap_limit 120_000
-  # A lookup that reaches a dead node waits for a request timeout, so
-  # repairing one entry at a time would crawl just when nodes leave.
-  @concurrent_repairs 10
   @max_timeout 0xFFFF_FFFF - 1_000
   # A routing table has at most 160 buckets of k contacts.
   @buckets 160
@@ -61,13 +57,11 @@ defmodule Kadex.Node do
     :bootstrap,
     :bootstrap_interval,
     :bootstrap_timer,
-    :bootstrap_run,
     :task_supervisor,
+    jobs: %{},
     requests: %{},
-    lookups: %{},
     probes: %{},
-    last_lookup: %{},
-    replication_queue: []
+    last_lookup: %{}
   ]
 
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -203,138 +197,42 @@ defmodule Kadex.Node do
       )
   end
 
-  @spec contact(GenServer.server()) :: Contact.t()
   def contact(node), do: GenServer.call(node, :contact)
-
-  @spec routing_table(GenServer.server()) :: RoutingTable.t()
   def routing_table(node), do: GenServer.call(node, :routing_table)
 
-  @spec ping(GenServer.server(), Kadex.Transport.endpoint(), timeout: pos_integer()) ::
-          {:ok, Contact.t()} | {:error, :timeout}
-  def ping(node, endpoint, opts \\ []) when is_list(opts) do
-    [timeout: timeout] = Keyword.validate!(opts, timeout: @default_ping_timeout)
-    validate_timeout!(timeout)
+  # Answers `{:pong, contact}`, `:failed` or `:invalid_endpoint`.
+  def ping(node, endpoint, timeout), do: GenServer.call(node, {:ping, endpoint}, timeout)
 
-    node
-    |> GenServer.call({:ping, endpoint}, timeout)
-    |> raise_argument_error()
-  end
+  # What an operation needs to know about the node. It carries the node's PID,
+  # because a restarted node would take over its name.
+  def info(node, timeout \\ :infinity), do: GenServer.call(node, :info, timeout)
 
-  @spec find_node(GenServer.server(), ID.t(), timeout: pos_integer()) :: [Contact.t()]
-  def find_node(node, target, opts \\ []) when is_list(opts) do
-    if !ID.valid?(target) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+  # Marks the target's bucket as used, and returns the contacts a lookup for
+  # the target starts from.
+  def start_lookup(node, target, timeout), do: GenServer.call(node, {:start_lookup, target}, timeout)
 
-    [timeout: timeout] = Keyword.validate!(opts, timeout: @default_lookup_timeout)
-    validate_timeout!(timeout)
+  # Sends `message` to a contact, without its request ID and sender. The
+  # response is the contact's answer, or `:failed` if it can't be delivered or
+  # times out.
+  def send_request(node, contact, message, label, pending),
+    do: :gen_server.send_request(node, {:request, contact, message}, label, pending)
 
-    find_node(node, target, timeout, :caller)
-  end
+  # Writes to the node's own store. The response is like that of a peer. The
+  # deadline is in Unix time, since the caller may run in another VM, with
+  # another monotonic clock.
+  def send_write(node, key, content, unix_ms, label, pending),
+    do: :gen_server.send_request(node, {:write, key, content, unix_ms}, label, pending)
 
-  defp find_node(node, target, timeout, reason) do
-    node
-    |> GenServer.call({:find_node, target, timeout, reason}, timeout + 1_000)
-    |> raise_argument_error()
-  end
+  def keys(node), do: GenServer.call(node, :keys, :infinity)
 
-  @spec get(GenServer.server(), ID.t(), keyword()) :: {:ok, binary()} | {:error, :not_found}
-  def get(node, key, opts \\ []) when is_list(opts) do
-    if !ID.valid?(key) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+  # The live entry under a key as `{content, expiry}`, or `nil`.
+  def entry(node, key, timeout \\ :infinity), do: GenServer.call(node, {:entry, key}, timeout)
 
-    opts = Keyword.validate!(opts, timeout: @default_lookup_timeout, verify: nil)
-    timeout = Keyword.fetch!(opts, :timeout)
-    verify = Keyword.fetch!(opts, :verify)
+  # Drops an entry unless it changed since it was read.
+  def drop(node, key, write), do: GenServer.call(node, {:drop, key, write}, :infinity)
 
-    validate_timeout!(timeout)
-
-    if !(is_nil(verify) or is_function(verify, 1)) do
-      raise ArgumentError, "expected :verify to be nil or a one-argument function"
-    end
-
-    node
-    |> GenServer.call({:get, key, timeout, verify}, timeout + 1_000)
-    |> raise_argument_error()
-  end
-
-  @spec put(GenServer.server(), ID.t(), binary(), keyword()) ::
-          {:ok, pos_integer()}
-          | {:error, {:exists | :deleted, non_neg_integer()} | :not_stored}
-  def put(node, key, value, opts \\ []) when is_list(opts) do
-    if !ID.valid?(key) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
-
-    if !is_binary(value) do
-      raise ArgumentError, "expected a binary value"
-    end
-
-    opts = Keyword.validate!(opts, ttl: nil, timeout: @default_lookup_timeout)
-    ttl = Keyword.fetch!(opts, :ttl)
-    timeout = Keyword.fetch!(opts, :timeout)
-
-    validate_write_opts!(ttl, timeout)
-
-    node
-    |> GenServer.call({:put, key, value, ttl, timeout}, timeout + 1_000)
-    |> raise_argument_error()
-  end
-
-  @spec delete(GenServer.server(), ID.t(), keyword()) ::
-          {:ok, pos_integer()} | {:error, :not_deleted}
-  def delete(node, key, opts \\ []) when is_list(opts) do
-    if !ID.valid?(key) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
-
-    opts = Keyword.validate!(opts, ttl: nil, timeout: @default_lookup_timeout)
-    ttl = Keyword.fetch!(opts, :ttl)
-    timeout = Keyword.fetch!(opts, :timeout)
-
-    validate_write_opts!(ttl, timeout)
-
-    node
-    |> GenServer.call({:delete, key, ttl, timeout}, timeout + 1_000)
-    |> raise_argument_error()
-  end
-
-  defp validate_write_opts!(ttl, timeout) do
-    validate_timeout!(timeout)
-
-    if !(is_nil(ttl) or (is_integer(ttl) and ttl > 0)) do
-      raise ArgumentError, "expected a positive :ttl"
-    end
-  end
-
-  @spec join(GenServer.server(), Kadex.Transport.endpoint(), timeout: pos_integer()) ::
-          :ok | {:error, :unreachable | :own_endpoint}
-  def join(node, endpoint, opts \\ []) when is_list(opts) do
-    [timeout: timeout] = Keyword.validate!(opts, timeout: @default_lookup_timeout)
-    %Contact{id: id} = contact(node)
-
-    with {:ok, %Contact{id: bootstrap_id}} when bootstrap_id != id <-
-           ping(node, endpoint, timeout: timeout),
-         [neighbor | _contacts] <- find_node(node, id, timeout, :join) do
-      Enum.each(0..(ID.bucket_index(id, neighbor.id) - 1)//1, fn index ->
-        find_node(node, ID.random_in_bucket(id, index), timeout, :join)
-      end)
-    else
-      {:ok, %Contact{}} -> {:error, :own_endpoint}
-      {:error, :timeout} -> {:error, :unreachable}
-      [] -> {:error, :unreachable}
-    end
-  end
-
-  defp validate_timeout!(timeout) do
-    if !(is_integer(timeout) and timeout in 1..@max_timeout) do
-      raise ArgumentError, "expected a timeout from 1 to #{@max_timeout} milliseconds"
-    end
-  end
-
-  defp raise_argument_error({:argument_error, message}), do: raise(ArgumentError, message)
-  defp raise_argument_error(result), do: result
+  # A random identifier in the farthest bucket due for a refresh, or `nil`.
+  def refresh_target(node), do: GenServer.call(node, :refresh_target, :infinity)
 
   @impl true
   def init(opts) do
@@ -354,6 +252,8 @@ defmodule Kadex.Node do
           failure_window: request_timeout
         )
 
+      {:ok, supervisor} = Task.Supervisor.start_link()
+
       {:ok,
        %__MODULE__{
          id: id,
@@ -363,6 +263,7 @@ defmodule Kadex.Node do
          request_timeout: request_timeout,
          refresh_interval: Keyword.fetch!(opts, :refresh_interval),
          replication_interval: Keyword.fetch!(opts, :replication_interval),
+         task_supervisor: supervisor,
          transport: transport,
          transport_state: transport_state,
          endpoint: endpoint,
@@ -403,115 +304,104 @@ defmodule Kadex.Node do
 
   def handle_call(:routing_table, _from, state), do: {:reply, state.table, state}
 
+  def handle_call(:info, _from, state) do
+    info =
+      Map.take(state, [
+        :id,
+        :k,
+        :alpha,
+        :request_timeout,
+        :replication_factor,
+        :max_value_size,
+        :accept_deletes
+      ])
+
+    {:reply, Map.put(info, :pid, self()), state}
+  end
+
   def handle_call({:ping, endpoint}, from, state) do
-    if state.transport.valid_endpoint?(endpoint) do
-      request = %{owner: {:ping, from}, endpoint: endpoint}
+    if state.transport.valid_endpoint?(endpoint),
+      do: request(state, endpoint, nil, {:ping}, from),
+      else: {:reply, :invalid_endpoint, state}
+  end
 
-      case send_request(state, endpoint, request, &{:ping, &1, state.id}) do
-        {:ok, _request_id, state} -> {:noreply, state}
-        :error -> {:reply, {:error, :timeout}, state}
-      end
+  def handle_call({:request, contact, body}, from, state), do: request(state, contact.endpoint, contact, body, from)
+
+  # A lookup pings the stale contacts it would have asked, so it doesn't wait
+  # for a dead one, and one that recovered is back for the next lookup.
+  def handle_call({:start_lookup, target}, _from, state) do
+    seeds = closest_contacts(state, target)
+    state = probe_all(state, RoutingTable.closest_to(state.table, target) -- seeds)
+
+    state =
+      if target == state.id,
+        do: state,
+        else: put_in(state.last_lookup[ID.bucket_index(state.id, target)], now())
+
+    {:reply, seeds, state}
+  end
+
+  def handle_call(:refresh_target, _from, state) do
+    case due(state.last_lookup, now(), state.refresh_interval, refresh_range(state)) do
+      [index | _later] -> {:reply, ID.random_in_bucket(state.id, index), state}
+      [] -> {:reply, nil, state}
+    end
+  end
+
+  def handle_call(:keys, _from, state), do: {:reply, Store.keys(state.store), state}
+  def handle_call({:entry, key}, _from, state), do: {:reply, held_write(state, key), state}
+
+  def handle_call({:write, key, content, unix_ms}, _from, state) do
+    now = now()
+
+    with %Expiry{} = expiry <- Expiry.from_deadline(unix_ms, unix_ms(), now),
+         {{:accepted, _expiry}, state} <- write_entry(state, key, content, expiry, now) do
+      {:reply, :accepted, state}
     else
-      {:reply, {:argument_error, "invalid transport endpoint"}, state}
+      :expired -> {:reply, :refused, state}
+      {outcome, state} -> {:reply, outcome, state}
     end
   end
 
-  def handle_call({:find_node, target, timeout, reason}, {caller, _tag} = from, state) do
-    if is_integer(timeout) and timeout > state.request_timeout do
-      owner = {:caller, from, Process.monitor(caller)}
-      {:noreply, start_lookup(state, target, owner, timeout, :node, %{reason: reason})}
-    else
-      {:reply, {:argument_error, "expected a timeout longer than the request timeout"}, state}
+  def handle_call({:drop, key, write}, _from, state) do
+    if held_write(state, key) == write,
+      do: {:reply, :ok, %{state | store: Store.drop(state.store, key)}},
+      else: {:reply, :ok, state}
+  end
+
+  # Answers the caller when the peer replies, the request times out, or at
+  # once when it cannot be delivered.
+  defp request(state, endpoint, contact, body, from) do
+    request = %{owner: {:caller, from}, endpoint: endpoint, contact: contact}
+
+    case deliver_request(state, endpoint, request, body) do
+      {:ok, _request_id, state} -> {:noreply, state}
+      :error -> {:reply, :failed, contact_failed(state, contact)}
     end
   end
 
-  def handle_call({:get, key, timeout, verify}, {_caller, _tag} = from, state) do
-    if is_integer(timeout) and timeout > state.request_timeout do
-      get_answer(state, key, timeout, verify, from)
-    else
-      {:reply, {:argument_error, "expected a timeout longer than the request timeout"}, state}
-    end
-  end
+  defp contact_failed(state, nil), do: state
 
-  def handle_call({:put, key, value, ttl, timeout}, from, state) do
-    cond do
-      not is_binary(value) ->
-        {:reply, {:argument_error, "expected a binary value"}, state}
-
-      byte_size(value) > state.max_value_size ->
-        {:reply, {:argument_error, "expected a value up to #{state.max_value_size} bytes"}, state}
-
-      not is_integer(timeout) or timeout <= 2 * state.request_timeout ->
-        {:reply, {:argument_error, "expected a timeout longer than twice the request timeout"}, state}
-
-      true ->
-        start_write(state, key, {:value, value}, ttl, timeout, from)
-    end
-  end
-
-  def handle_call({:delete, key, ttl, timeout}, from, state) do
-    if is_integer(timeout) and timeout > 2 * state.request_timeout do
-      start_write(state, key, :tombstone, ttl, timeout, from)
-    else
-      {:reply, {:argument_error, "expected a timeout longer than twice the request timeout"}, state}
-    end
-  end
-
-  defp get_answer(state, key, timeout, verify, from) do
-    case Store.get(state.store, key, now()) do
-      {:ok, value} ->
-        if verify_value?(verify, value),
-          do: {:reply, {:ok, value}, state},
-          else: start_value_lookup(state, key, timeout, verify, from)
-
-      :deleted ->
-        {:reply, {:error, :not_found}, state}
-
-      :error ->
-        start_value_lookup(state, key, timeout, verify, from)
-    end
-  end
-
-  defp start_value_lookup(state, key, timeout, verify, {caller, _tag} = from) do
-    owner = {:caller, from, Process.monitor(caller)}
-    {:noreply, start_lookup(state, key, owner, timeout, :value, %{verify: verify})}
-  end
-
-  defp verify_value?(nil, _value), do: true
-
-  defp verify_value?(verify, value) do
-    !!verify.(value)
-  catch
-    _kind, _reason -> false
+  defp contact_failed(state, contact) do
+    {_outcome, state} = count_failure(state, contact)
+    state
   end
 
   @impl true
   def handle_info({:request_timeout, request_id}, state) do
     with %{^request_id => %{timed_out?: false} = request} <- state.requests do
       :telemetry.execute_lazy([:kadex, :request, :timeout], fn ->
-        metadata = %{contact: request[:contact], type: request.type, request_id: request_id}
+        metadata = %{contact: request.contact, type: request.type, request_id: request_id}
         {:ok, event(state, metadata, %{duration: System.monotonic_time() - request.sent_at})}
       end)
     end
 
     case state.requests do
-      %{^request_id => %{owner: {:ping, from}}} ->
-        GenServer.reply(from, {:error, :timeout})
-        {:noreply, %{state | requests: Map.delete(state.requests, request_id)}}
-
-      %{^request_id => %{owner: {:lookup, ref}, timed_out?: false} = request} ->
-        state = put_in(state.requests[request_id].timed_out?, true)
-        {_outcome, state} = count_failure(state, request.contact)
-
-        {:noreply,
-         state
-         |> update_lookup(ref, &Lookup.put_failure(&1, request.contact))
-         |> send_queries(ref)}
-
-      %{^request_id => %{owner: {:write, ref}, contact: contact}} ->
-        {_outcome, state} = count_failure(state, contact)
+      %{^request_id => %{owner: {:caller, from}, contact: contact}} ->
         state = %{state | requests: Map.delete(state.requests, request_id)}
-        {:noreply, note_write_answer(state, ref, nil)}
+        state = contact_failed(state, contact)
+        GenServer.reply(from, :failed)
+        {:noreply, state}
 
       %{^request_id => %{owner: :probe, timed_out?: false} = request} ->
         state = put_in(state.requests[request_id].timed_out?, true)
@@ -529,37 +419,20 @@ defmodule Kadex.Node do
     end
   end
 
-  def handle_info({:lookup_deadline, ref}, state) do
-    cond do
-      match?(%{^ref => %{phase: 2}}, state.lookups) -> {:noreply, state}
-      Map.has_key?(state.lookups, ref) -> {:noreply, finish(state, ref)}
-      true -> {:noreply, state}
-    end
-  end
-
   def handle_info({:timeout, timer, :refresh}, %{refresh_timer: timer} = state) when is_reference(timer) do
-    {:noreply, state |> schedule_refresh() |> probe_oldest() |> refresh_next()}
+    {:noreply, state |> schedule_refresh() |> probe_oldest() |> run_job(:refresh, &Maintenance.refresh/1)}
   end
-
-  def handle_info({:timeout, _timer, :refresh}, state), do: {:noreply, state}
 
   def handle_info({:timeout, timer, :replicate}, %{replication_timer: timer} = state) when is_reference(timer) do
     {:noreply,
      state
      |> schedule_replication(state.replication_interval)
-     |> queue_entries()
-     |> replicate()}
+     |> run_job(:replicate, &Maintenance.repair/1)}
   end
-
-  def handle_info({:timeout, _timer, :replicate}, state), do: {:noreply, state}
-
-  def handle_info(:replicate_next, state), do: {:noreply, replicate_next(state)}
 
   def handle_info({:timeout, timer, :expire}, %{expiry_timer: timer} = state) when is_reference(timer) do
     {:noreply, state |> sweep_expired() |> schedule_expiry()}
   end
-
-  def handle_info({:timeout, _timer, :expire}, state), do: {:noreply, state}
 
   def handle_info({:timeout, timer, :bootstrap}, %{bootstrap_timer: timer} = state) when is_reference(timer) do
     {:noreply, run_bootstrap(state)}
@@ -567,20 +440,19 @@ defmodule Kadex.Node do
 
   def handle_info({:timeout, timer, :bootstrap_limit}, %{bootstrap_timer: timer} = state) when is_reference(timer) do
     :logger.warning("Kadex stopped a bootstrap run after #{@bootstrap_limit} ms")
-    {pid, _monitor} = state.bootstrap_run
+    {pid, _monitor} = state.jobs.bootstrap
     Process.exit(pid, :kill)
     {:noreply, state}
   end
 
-  def handle_info({:timeout, _timer, kind}, state) when kind in [:bootstrap, :bootstrap_limit], do: {:noreply, state}
+  def handle_info({:timeout, _timer, kind}, state)
+      when kind in [:refresh, :replicate, :expire, :bootstrap, :bootstrap_limit], do: {:noreply, state}
 
-  # The task logs its own crash.
-  def handle_info({:DOWN, monitor, :process, pid, _reason}, %{bootstrap_run: {pid, monitor}} = state),
-    do: {:noreply, end_bootstrap(state)}
-
-  def handle_info({:DOWN, monitor, :process, _pid, _reason} = info, state) do
-    case Enum.find(state.lookups, &match?({_ref, %{owner: {:caller, _from, ^monitor}}}, &1)) do
-      {ref, _entry} -> {:noreply, drop_lookup(state, ref, {:error, :cancelled})}
+  # A job logs its own crash.
+  def handle_info({:DOWN, monitor, :process, pid, _reason} = info, state) do
+    case Enum.find(state.jobs, &match?({_name, {^pid, ^monitor}}, &1)) do
+      {:bootstrap, _job} -> {:noreply, end_bootstrap(state)}
+      {name, _job} -> {:noreply, %{state | jobs: Map.delete(state.jobs, name)}}
       nil -> handle_transport_message(info, state)
     end
   end
@@ -648,162 +520,73 @@ defmodule Kadex.Node do
     receive_write(state, endpoint, request_id, sender_id, key, deadline, :tombstone)
   end
 
-  defp handle_peer_message(state, endpoint, {:pong, request_id, sender_id}) do
-    case state.requests do
-      %{^request_id => %{owner: {:ping, from}, endpoint: ^endpoint} = request} ->
-        if ID.valid?(sender_id) do
-          Process.cancel_timer(request.timer)
+  # A reply counts only from the endpoint and the identifier that were asked,
+  # and only if it answers that kind of request.
+  defp handle_peer_message(state, endpoint, reply) when is_tuple(reply) and tuple_size(reply) >= 3 do
+    request_id = elem(reply, 1)
+    sender_id = elem(reply, 2)
 
-          contact = %Contact{id: sender_id, transport: state.transport, endpoint: endpoint}
-          GenServer.reply(from, {:ok, contact})
+    with %{^request_id => %{endpoint: ^endpoint} = request} <- state.requests,
+         true <-
+           ID.valid?(sender_id) and (request.contact == nil or request.contact.id == sender_id),
+         true <- answers?(request.type, reply, state) do
+      contact = %Contact{id: sender_id, transport: state.transport, endpoint: endpoint}
 
-          %{state | requests: Map.delete(state.requests, request_id)}
-          |> heard_from(sender_id, endpoint)
-          |> replied(contact)
-        else
-          state
-        end
+      state =
+        state |> forget_request(request_id) |> heard_from(sender_id, endpoint) |> replied(contact)
 
-      %{
-        ^request_id => %{owner: :probe, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
-      } ->
-        state
-        |> heard_from(sender_id, endpoint)
-        |> replied(request.contact)
-
-      _requests ->
-        state
+      answer(state, request.owner, contact, reply)
+    else
+      _unexpected -> state
     end
-  end
-
-  defp handle_peer_message(state, endpoint, {:nodes, request_id, sender_id, pairs}) when is_list(pairs) do
-    case state.requests do
-      %{
-        ^request_id => %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
-      }
-      when length(pairs) <= state.k ->
-        Process.cancel_timer(request.timer)
-
-        contacts =
-          for {id, pair_endpoint} <- pairs,
-              ID.valid?(id) and state.transport.valid_endpoint?(pair_endpoint) do
-            %Contact{id: id, transport: state.transport, endpoint: pair_endpoint}
-          end
-
-        state =
-          %{state | requests: Map.delete(state.requests, request_id)}
-          |> heard_from(sender_id, endpoint)
-          |> replied(request.contact)
-
-        {stale, contacts} = Enum.split_with(contacts, &RoutingTable.stale?(state.table, &1))
-
-        state
-        |> probe_all(stale)
-        |> update_lookup(ref, &Lookup.put_reply(&1, request.contact, contacts))
-        |> send_queries(ref)
-
-      _requests ->
-        state
-    end
-  end
-
-  defp handle_peer_message(state, endpoint, {:value, request_id, sender_id, value}) when is_binary(value) do
-    case state.requests do
-      %{
-        ^request_id => %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
-      } ->
-        answer_value(state, ref, request_id, request, sender_id, endpoint, value)
-
-      _requests ->
-        state
-    end
-  end
-
-  defp handle_peer_message(state, endpoint, {:deleted, request_id, sender_id}) do
-    case state.requests do
-      %{
-        ^request_id => %{owner: {:lookup, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
-      } ->
-        answer_deleted(state, ref, request_id, request, sender_id, endpoint)
-
-      %{
-        ^request_id => %{owner: {:write, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
-      } ->
-        write_reply(state, ref, request_id, request, sender_id, endpoint, :deleted)
-
-      _requests ->
-        state
-    end
-  end
-
-  defp handle_peer_message(state, endpoint, {:accepted, request_id, sender_id, deadline}) when is_deadline(deadline) do
-    match_write_reply(state, endpoint, request_id, sender_id, :accepted)
-  end
-
-  defp handle_peer_message(state, endpoint, {:exists, request_id, sender_id}) do
-    match_write_reply(state, endpoint, request_id, sender_id, :exists)
-  end
-
-  defp handle_peer_message(state, endpoint, {:refused, request_id, sender_id}) do
-    match_write_reply(state, endpoint, request_id, sender_id, :refused)
   end
 
   defp handle_peer_message(state, _endpoint, _message), do: state
 
-  defp answer_value(state, ref, request_id, request, sender_id, endpoint, value) do
-    entry = Map.fetch!(state.lookups, ref)
+  defp answers?(:ping, {:pong, _, _}, _state), do: true
 
-    if entry.kind == :value do
-      state = cancel_request(state, request_id, request)
-      state = state |> heard_from(sender_id, endpoint) |> replied(request.contact)
+  defp answers?(type, {:nodes, _, _, pairs}, %{k: k}) when type in [:find_node, :find_value] and length(pairs) <= k,
+    do: true
 
-      if accepted_value?(state, Map.get(entry, :verify), value) do
-        finish_value(state, ref, {:ok, value})
-      else
-        state
-        |> update_lookup(ref, &Lookup.put_failure(&1, request.contact))
-        |> send_queries(ref)
+  defp answers?(:find_value, {:value, _, _, value}, _state), do: is_binary(value)
+  defp answers?(:find_value, {:deleted, _, _}, _state), do: true
+
+  defp answers?(type, {:accepted, _, _, deadline}, _state) when type in [:store, :delete], do: is_deadline(deadline)
+
+  defp answers?(type, {outcome, _, _}, _state) when type in [:store, :delete],
+    do: outcome in [:exists, :deleted, :refused]
+
+  defp answers?(_type, _reply, _state), do: false
+
+  defp answer(state, :probe, _contact, _reply), do: state
+
+  defp answer(state, {:caller, from}, _contact, {:nodes, _, _, pairs}) do
+    contacts =
+      for {id, endpoint} <- pairs, ID.valid?(id) and state.transport.valid_endpoint?(endpoint) do
+        %Contact{id: id, transport: state.transport, endpoint: endpoint}
       end
-    else
-      state
-    end
+
+    {stale, contacts} = Enum.split_with(contacts, &RoutingTable.stale?(state.table, &1))
+    GenServer.reply(from, {:nodes, contacts})
+    probe_all(state, stale)
   end
 
-  defp answer_deleted(state, ref, request_id, request, sender_id, endpoint) do
-    if Map.fetch!(state.lookups, ref).kind == :value do
-      state = cancel_request(state, request_id, request)
-      state = state |> heard_from(sender_id, endpoint) |> replied(request.contact)
-      finish_value(state, ref, {:error, :not_found})
-    else
-      state
-    end
+  defp answer(state, {:caller, from}, contact, reply) do
+    answer =
+      case reply do
+        {:pong, _, _} -> {:pong, contact}
+        {:value, _, _, value} -> {:value, value}
+        _write_outcome -> elem(reply, 0)
+      end
+
+    GenServer.reply(from, answer)
+    state
   end
 
-  defp accepted_value?(state, verify, value) do
-    byte_size(value) <= state.max_value_size and verify_value?(verify, value)
-  end
-
-  defp match_write_reply(state, endpoint, request_id, sender_id, outcome) do
-    case state.requests do
-      %{
-        ^request_id => %{owner: {:write, ref}, contact: %{id: ^sender_id, endpoint: ^endpoint}} = request
-      } ->
-        write_reply(state, ref, request_id, request, sender_id, endpoint, outcome)
-
-      _requests ->
-        state
-    end
-  end
-
-  defp write_reply(state, ref, request_id, request, sender_id, endpoint, outcome) do
-    state = cancel_request(state, request_id, request)
-    state = state |> heard_from(sender_id, endpoint) |> replied(request.contact)
-    note_write_answer(state, ref, outcome)
-  end
-
-  defp cancel_request(state, request_id, request) do
+  defp forget_request(state, request_id) do
+    {request, requests} = Map.pop!(state.requests, request_id)
     Process.cancel_timer(request.timer)
-    %{state | requests: Map.delete(state.requests, request_id)}
+    %{state | requests: requests}
   end
 
   defp find_value_reply(state, request_id, key, sender_id) do
@@ -857,249 +640,6 @@ defmodule Kadex.Node do
       RoutingTable.responsible?(state.table, key, writer_id)
   end
 
-  # Sends the lookup's next queries, replacing any that cannot be delivered.
-  # A lookup that is done, or has sent its `10 * k` queries and has none left
-  # to wait for, finishes instead.
-  defp send_queries(state, ref) do
-    entry = Map.fetch!(state.lookups, ref)
-
-    cond do
-      Lookup.done?(entry.lookup) ->
-        finish(state, ref)
-
-      entry.queries >= 10 * state.k ->
-        if Enum.any?(entry.request_ids, &waiting?(state, &1)),
-          do: state,
-          else: finish(state, ref)
-
-      true ->
-        {contacts, lookup} = Lookup.next_contacts(entry.lookup)
-        state = put_lookup(state, ref, %{entry | lookup: lookup})
-
-        {state, all_sent?} =
-          contacts
-          |> Enum.take(10 * state.k - entry.queries)
-          |> Enum.reduce({state, true}, fn contact, {state, all_sent?} ->
-            {sent?, state} = query(state, ref, contact)
-            {state, all_sent? and sent?}
-          end)
-
-        if all_sent?, do: state, else: send_queries(state, ref)
-    end
-  end
-
-  # A query that cannot be delivered fails at once.
-  defp query(state, ref, contact) do
-    %{lookup: %{target: target}, kind: kind} = Map.fetch!(state.lookups, ref)
-    request = %{owner: {:lookup, ref}, contact: contact}
-    state = update_in(state.lookups[ref].queries, &(&1 + 1))
-
-    message =
-      case kind do
-        :value -> &{:find_value, &1, state.id, target}
-        _kind -> &{:find_node, &1, state.id, target}
-      end
-
-    case send_request(state, contact.endpoint, request, message) do
-      {:ok, request_id, state} ->
-        {true, update_in(state.lookups[ref].request_ids, &[request_id | &1])}
-
-      :error ->
-        {_outcome, state} = count_failure(state, contact)
-        {false, update_lookup(state, ref, &Lookup.put_failure(&1, contact))}
-    end
-  end
-
-  defp waiting?(state, request_id) do
-    match?(%{^request_id => %{timed_out?: false}}, state.requests)
-  end
-
-  defp start_lookup(state, target, owner, timeout, kind, extra) do
-    ref = make_ref()
-    closest = closest_contacts(state, target)
-    state = probe_all(state, RoutingTable.closest_to(state.table, target) -- closest)
-
-    entry =
-      Map.merge(
-        %{
-          lookup: Lookup.new(state.id, target, closest, k: state.k, alpha: state.alpha),
-          owner: owner,
-          kind: kind,
-          reason: :caller,
-          deadline_timer: Process.send_after(self(), {:lookup_deadline, ref}, timeout),
-          request_ids: [],
-          queries: 0,
-          started_at: System.monotonic_time()
-        },
-        extra
-      )
-
-    state =
-      if target == state.id,
-        do: state,
-        else: put_in(state.last_lookup[ID.bucket_index(state.id, target)], now())
-
-    :telemetry.execute_lazy([:kadex, :lookup, :start], fn ->
-      {:ok, event(state, lookup_metadata(ref, entry), %{system_time: System.system_time()})}
-    end)
-
-    state |> put_lookup(ref, entry) |> send_queries(ref)
-  end
-
-  defp lookup_metadata(ref, entry) do
-    %{
-      ref: ref,
-      kind:
-        Map.fetch!(
-          %{node: :find_node, value: :find_value, store: :put, delete: :delete},
-          entry.kind
-        ),
-      reason: entry.reason,
-      target: entry.lookup.target
-    }
-  end
-
-  defp finish(state, ref) do
-    entry = Map.fetch!(state.lookups, ref)
-
-    case entry.kind do
-      :node ->
-        result = Lookup.result(entry.lookup)
-        with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)
-        drop_lookup(state, ref, result)
-
-      :value ->
-        finish_value(state, ref, {:error, :not_found})
-
-      _write ->
-        if entry.owner == :replication and held_write(state, entry.lookup.target) != entry.write,
-          do: drop_lookup(state, ref, {:error, :cancelled}),
-          else: start_writes(state, ref, entry)
-    end
-  end
-
-  defp finish_value(state, ref, result) do
-    entry = Map.fetch!(state.lookups, ref)
-
-    with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)
-
-    drop_lookup(state, ref, result)
-  end
-
-  defp finish_write(state, ref) do
-    entry = Map.fetch!(state.lookups, ref)
-
-    result =
-      cond do
-        entry.kind == :store and entry.conflict != nil ->
-          {:error, {entry.conflict, entry.accepted}}
-
-        entry.accepted == 0 and entry.kind == :store ->
-          {:error, :not_stored}
-
-        entry.accepted == 0 ->
-          {:error, :not_deleted}
-
-        true ->
-          {:ok, entry.accepted}
-      end
-
-    with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)
-
-    state |> release_value(entry) |> drop_lookup(ref, result)
-  end
-
-  # A repair shows a holder that its value is no longer needed: a delete that
-  # didn't reach it, or `replication_factor` closer nodes that all hold it.
-  # The closest holders never drop theirs, so that many copies remain.
-  defp release_value(state, %{owner: :replication, write: {{:value, _value}, _expiry}} = entry) do
-    key = entry.lookup.target
-    deleted? = state.accept_deletes and entry.conflict == :deleted
-    replaced? = not entry.local? and entry.accepted == state.replication_factor
-
-    if (deleted? or replaced?) and held_write(state, key) == entry.write,
-      do: %{state | store: Store.drop(state.store, key)},
-      else: state
-  end
-
-  defp release_value(state, _entry), do: state
-
-  defp start_write(state, key, content, ttl, timeout, {caller, _tag} = from) do
-    expiry = Expiry.start(ttl || @default_ttl, unix_ms(), now())
-
-    if is_deadline(expiry.unix_ms) do
-      owner = {:caller, from, Process.monitor(caller)}
-      extra = %{write: {content, expiry}}
-      timeout = timeout - state.request_timeout
-      {:noreply, start_lookup(state, key, owner, timeout, write_kind(content), extra)}
-    else
-      {:reply, {:argument_error, "expected :ttl to fit a 64-bit Unix deadline"}, state}
-    end
-  end
-
-  defp write_kind(:tombstone), do: :delete
-  defp write_kind({:value, _value}), do: :store
-
-  defp start_writes(state, ref, entry) do
-    Process.cancel_timer(entry.deadline_timer)
-    state = %{state | requests: cancel_requests(state.requests, entry.request_ids)}
-    {local?, targets} = write_targets(state, entry)
-
-    entry =
-      Map.merge(entry, %{
-        phase: 2,
-        local?: local?,
-        pending: length(targets),
-        accepted: 0,
-        conflict: nil,
-        request_ids: []
-      })
-
-    state = put_lookup(state, ref, entry)
-    state = if local?, do: apply_local_write(state, ref), else: state
-
-    state =
-      Enum.reduce(targets, state, fn contact, state ->
-        send_write(state, ref, contact)
-      end)
-
-    case Map.fetch(state.lookups, ref) do
-      {:ok, %{pending: 0}} -> finish_write(state, ref)
-      _pending -> state
-    end
-  end
-
-  defp write_targets(state, entry) do
-    key = entry.lookup.target
-    result = Lookup.result(entry.lookup)
-    replicas = state.replication_factor
-
-    # Responders are already nearest first. The writer competes for the last slot.
-    last = Enum.at(result, replicas - 1)
-
-    if is_nil(last) or ID.distance(key, state.id) < ID.distance(key, last.id) do
-      {true, Enum.take(result, replicas - 1)}
-    else
-      {false, Enum.take(result, replicas)}
-    end
-  end
-
-  defp apply_local_write(state, ref) do
-    entry = Map.fetch!(state.lookups, ref)
-    key = entry.lookup.target
-    {content, expiry} = entry.write
-    now = now()
-
-    if Expiry.elapsed?(expiry, unix_ms(), now) do
-      state
-    else
-      case write_entry(state, key, content, expiry, now) do
-        {{:accepted, _expiry}, state} -> note_answer(state, ref, :accepted)
-        {outcome, state} -> note_answer(state, ref, outcome)
-      end
-    end
-  end
-
   defp write_entry(state, key, content, expiry, now) do
     case Store.write(state.store, key, content, expiry, now) do
       {:ok, store, actual} -> {{:accepted, actual}, %{state | store: store}}
@@ -1108,117 +648,9 @@ defmodule Kadex.Node do
     end
   end
 
-  defp send_write(state, ref, contact) do
-    entry = Map.fetch!(state.lookups, ref)
-    {_content, expiry} = entry.write
-
-    if Expiry.elapsed?(expiry, unix_ms(), now()) do
-      note_write_answer(state, ref, nil)
-    else
-      deliver_write(state, ref, contact, entry)
-    end
-  end
-
-  defp deliver_write(state, ref, contact, entry) do
-    key = entry.lookup.target
-    {content, %{unix_ms: deadline}} = entry.write
-    request = %{owner: {:write, ref}, contact: contact}
-
-    message =
-      case content do
-        {:value, value} -> &{:store, &1, state.id, key, deadline, value}
-        :tombstone -> &{:delete, &1, state.id, key, deadline}
-      end
-
-    case send_request(state, contact.endpoint, request, message) do
-      {:ok, request_id, state} ->
-        update_in(state.lookups[ref].request_ids, &[request_id | &1])
-
-      :error ->
-        {_outcome, state} = count_failure(state, contact)
-        note_write_answer(state, ref, nil)
-    end
-  end
-
-  defp note_answer(state, ref, outcome) do
-    entry = Map.fetch!(state.lookups, ref)
-    accepted = if outcome == :accepted, do: entry.accepted + 1, else: entry.accepted
-
-    conflict =
-      case {outcome, entry.conflict} do
-        {:deleted, _conflict} -> :deleted
-        {:exists, nil} -> :exists
-        {_outcome, conflict} -> conflict
-      end
-
-    put_lookup(state, ref, %{entry | accepted: accepted, conflict: conflict})
-  end
-
-  defp note_write_answer(state, ref, outcome) do
-    state = note_answer(state, ref, outcome)
-    entry = Map.fetch!(state.lookups, ref)
-    pending = entry.pending - 1
-    state = put_lookup(state, ref, %{entry | pending: pending})
-
-    if pending == 0, do: finish_write(state, ref), else: state
-  end
-
-  # Ending a lookup cancels its request timers without counting failures.
-  # The end of a refresh starts the next, and so does the end of a repair,
-  # after the messages already waiting.
-  defp drop_lookup(state, ref, result) do
-    {entry, lookups} = Map.pop!(state.lookups, ref)
-    Process.cancel_timer(entry.deadline_timer)
-
-    :telemetry.execute_lazy([:kadex, :lookup, :stop], fn ->
-      measurements = %{
-        duration: System.monotonic_time() - entry.started_at,
-        queries: entry.queries
-      }
-
-      metadata = Map.put(lookup_metadata(ref, entry), :result, result)
-      {:ok, event(state, metadata, measurements)}
-    end)
-
-    with {:caller, _from, monitor} <- entry.owner,
-         do: Process.demonitor(monitor, [:flush])
-
-    requests = cancel_requests(state.requests, entry.request_ids)
-    state = %{state | lookups: lookups, requests: requests}
-
-    case entry.owner do
-      :refresh ->
-        refresh_next(state)
-
-      :replication ->
-        send(self(), :replicate_next)
-        state
-
-      _caller ->
-        state
-    end
-  end
-
-  defp cancel_requests(requests, request_ids) do
-    Enum.reduce(request_ids, requests, fn request_id, requests ->
-      case Map.pop(requests, request_id) do
-        {nil, requests} ->
-          requests
-
-        {request, requests} ->
-          Process.cancel_timer(request.timer)
-          requests
-      end
-    end)
-  end
-
-  defp put_lookup(state, ref, entry), do: %{state | lookups: Map.put(state.lookups, ref, entry)}
-
-  defp update_lookup(state, ref, fun), do: update_in(state.lookups[ref].lookup, fun)
-
-  defp send_request(state, endpoint, request, message) do
+  defp deliver_request(state, endpoint, request, body) do
     request_id = new_request_id(state.requests)
-    message = message.(request_id)
+    message = message(body, request_id, state.id)
 
     result = state.transport.deliver(state.transport_state, endpoint, message)
 
@@ -1233,6 +665,12 @@ defmodule Kadex.Node do
 
     emit_sent(state, endpoint, message, result)
     outcome
+  end
+
+  # Every request carries its ID and the node's identifier after its type.
+  defp message(body, request_id, id) do
+    [type | args] = Tuple.to_list(body)
+    List.to_tuple([type, request_id, id | args])
   end
 
   defp track(state, request_id, message, request) do
@@ -1291,8 +729,6 @@ defmodule Kadex.Node do
     end
   end
 
-  # A lookup pings the stale contacts it would have asked, so it doesn't wait
-  # for a dead one, and one that recovered is back for the next lookup.
   defp probe_all(state, stale), do: Enum.reduce(stale, state, &probe(&2, &1))
 
   # Upserts a peer heard from directly. A claim on a stale identifier from
@@ -1398,43 +834,37 @@ defmodule Kadex.Node do
     %{state | refresh_timer: timer}
   end
 
-  # The supervisor is linked to the node, so a run never outlives it.
   defp start_bootstrap(%{bootstrap: nil} = state), do: state
-
-  defp start_bootstrap(state) do
-    {:ok, supervisor} = Task.Supervisor.start_link()
-    schedule_bootstrap(%{state | task_supervisor: supervisor}, 0)
-  end
+  defp start_bootstrap(state), do: schedule_bootstrap(state, 0)
 
   defp schedule_bootstrap(state, delay), do: %{state | bootstrap_timer: :erlang.start_timer(delay, self(), :bootstrap)}
 
-  # Joining calls the node, so it runs in a task. The task gets the node's PID
-  # rather than its name, which a restarted node would take over.
   defp run_bootstrap(state) do
-    node = self()
     callback = state.bootstrap
-    timeout = maintenance_timeout(state)
-
-    {:ok, pid} =
-      Task.Supervisor.start_child(
-        state.task_supervisor,
-        fn -> Enum.each(call(callback), &join(node, &1, timeout: timeout)) end,
-        shutdown: :brutal_kill
-      )
-
-    timer = :erlang.start_timer(@bootstrap_limit, self(), :bootstrap_limit)
-    %{state | bootstrap_run: {pid, Process.monitor(pid)}, bootstrap_timer: timer}
+    state = run_job(state, :bootstrap, &Maintenance.bootstrap(&1, callback))
+    %{state | bootstrap_timer: :erlang.start_timer(@bootstrap_limit, self(), :bootstrap_limit)}
   end
 
-  defp call({module, fun, args}), do: apply(module, fun, args)
-  defp call(callback), do: callback.()
+  # Runs maintenance in a task, since it calls the node, and one job of each
+  # kind at a time. The task supervisor is linked to the node, so a job never
+  # outlives it.
+  defp run_job(state, name, _fun) when is_map_key(state.jobs, name), do: state
+
+  defp run_job(state, name, fun) do
+    node = self()
+
+    {:ok, pid} =
+      Task.Supervisor.start_child(state.task_supervisor, fn -> fun.(node) end, shutdown: :brutal_kill)
+
+    put_in(state.jobs[name], {pid, Process.monitor(pid)})
+  end
 
   # Waits 75% to 125% of the interval, so nodes started together drift apart.
   defp end_bootstrap(state) do
     :erlang.cancel_timer(state.bootstrap_timer)
     interval = state.bootstrap_interval
     delay = div(3 * interval, 4) + :rand.uniform(div(interval, 2) + 1) - 1
-    schedule_bootstrap(%{state | bootstrap_run: nil}, delay)
+    schedule_bootstrap(%{state | jobs: Map.delete(state.jobs, :bootstrap)}, delay)
   end
 
   defp schedule_expiry(state) do
@@ -1444,21 +874,6 @@ defmodule Kadex.Node do
 
   defp sweep_expired(state), do: %{state | store: Store.expire(state.store, now())}
 
-  # Refreshes the farthest due bucket, unless a refresh is running.
-  defp refresh_next(state) do
-    with false <- Enum.any?(state.lookups, &match?({_ref, %{owner: :refresh}}, &1)),
-         [index | _later] <-
-           due(state.last_lookup, now(), state.refresh_interval, refresh_range(state)) do
-      target = ID.random_in_bucket(state.id, index)
-      extra = %{reason: :refresh}
-      start_lookup(state, target, :refresh, maintenance_timeout(state), :node, extra)
-    else
-      _running_or_none_due -> state
-    end
-  end
-
-  defp maintenance_timeout(state), do: min(max(@default_lookup_timeout, 2 * state.request_timeout), @max_timeout)
-
   # The first round starts at a random time within one interval, so nodes
   # started together don't repair in step.
   defp start_replication(%{replication_interval: :infinity} = state), do: state
@@ -1467,36 +882,6 @@ defmodule Kadex.Node do
 
   defp schedule_replication(state, delay),
     do: %{state | replication_timer: :erlang.start_timer(delay, self(), :replicate)}
-
-  # A round that outlasts the interval finishes before the next one starts.
-  defp queue_entries(%{replication_queue: []} = state), do: %{state | replication_queue: Store.keys(state.store)}
-
-  defp queue_entries(state), do: state
-
-  defp replicate(state), do: Enum.reduce(1..@concurrent_repairs, state, fn _slot, state -> replicate_next(state) end)
-
-  # Sends the next queued entry to the nodes closest to its key, unless
-  # enough are on their way. Entries keep their own deadlines.
-  defp replicate_next(%{replication_queue: []} = state), do: state
-
-  defp replicate_next(%{replication_queue: [key | keys]} = state) do
-    if Enum.count(state.lookups, &match?({_ref, %{owner: :replication}}, &1)) >=
-         @concurrent_repairs do
-      state
-    else
-      state = %{state | replication_queue: keys}
-
-      case held_write(state, key) do
-        {content, _expiry} = write ->
-          extra = %{reason: :replication, write: write}
-          timeout = maintenance_timeout(state)
-          start_lookup(state, key, :replication, timeout, write_kind(content), extra)
-
-        nil ->
-          replicate_next(state)
-      end
-    end
-  end
 
   defp held_write(state, key) do
     case Store.entry(state.store, key, now()) do
@@ -1536,10 +921,10 @@ defmodule Kadex.Node do
   end
 
   defp send_probe(state, contact) do
-    request = %{owner: :probe, contact: contact}
+    request = %{owner: :probe, endpoint: contact.endpoint, contact: contact}
 
     {:ok, request_id, state} =
-      send_request(state, contact.endpoint, request, &{:ping, &1, state.id})
+      deliver_request(state, contact.endpoint, request, {:ping})
 
     update_in(state.probes[contact.id], fn
       %{contact: ^contact} = probe -> %{probe | request_ids: [request_id | probe.request_ids]}

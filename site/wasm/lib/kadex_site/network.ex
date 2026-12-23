@@ -55,21 +55,26 @@ defmodule KadexSite.Network do
     {:ok, %__MODULE__{}}
   end
 
-  # Telemetry handlers run in the emitting node. Keep formatting and JS calls
-  # here in the network process, and ignore nodes from other or past networks.
+  # Telemetry handlers run in the node, or in the process doing a lookup. Keep
+  # formatting and JS calls here in the network process, and ignore nodes from
+  # other or past networks.
   def handle_event(event, measurements, metadata, _config) do
     GenServer.cast(@name, {:event, self(), event, measurements, metadata})
   end
 
   @impl true
   def handle_cast({:event, pid, event, measurements, metadata}, state) do
-    with {_, node} <- Enum.find(state.nodes, fn {_, node} -> node.pid == pid end),
+    with {_, node} <- Enum.find(state.nodes, &emitted?(&1, event, pid, metadata)),
          %{} = payload <- Events.format(node, event, measurements, metadata) do
       notify(payload)
     end
 
     {:noreply, state}
   end
+
+  defp emitted?({_key, node}, [:kadex, :lookup, _], _pid, metadata), do: node.id == metadata.node_id
+
+  defp emitted?({_key, node}, _event, pid, _metadata), do: node.pid == pid
 
   @impl true
   def handle_call(["snapshot"], _from, state) do

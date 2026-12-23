@@ -10,7 +10,8 @@ defmodule Kadex.TelemetryTest do
     [:kadex, :request, :timeout],
     [:kadex, :routing_table, :changed],
     [:kadex, :lookup, :start],
-    [:kadex, :lookup, :stop]
+    [:kadex, :lookup, :stop],
+    [:kadex, :lookup, :exception]
   ]
 
   # Other test modules run at the same time, so each test gets identifiers
@@ -148,6 +149,18 @@ defmodule Kadex.TelemetryTest do
     assert queries > 0
 
     assert [{0, [^second_contact], []}] = RoutingTable.buckets(Kadex.routing_table(first))
+  end
+
+  # The second and third identifiers share two bits, so the join also looks up
+  # the two farther buckets.
+  test "every lookup of a join has its reason", %{second: second_id, third: id} do
+    second = start_node(second_id)
+    assert Kadex.join(start_node(id), Kadex.contact(second).endpoint) == :ok
+
+    for _lookup <- 1..3,
+        do: assert_received({[:kadex, :lookup, :start], _, %{node_id: ^id, reason: :join}})
+
+    refute_received {[:kadex, :lookup, :start], _, %{node_id: ^id}}
   end
 
   test "untagged messages are reported without a type or request ID", %{first: id} do
@@ -304,29 +317,29 @@ defmodule Kadex.TelemetryTest do
     assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{ref: ^ref, reason: :replication, result: {:ok, 2}}}
   end
 
-  test "a caller exiting cancels its lookup", ids do
+  test "a node that stops during a lookup ends it with an exception event", ids do
+    first = start_node(ids.first, request_timeout: 2_000)
+    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
+    lookup = Task.async(fn -> catch_exit(Kadex.find_node(first, ids.first)) end)
+
+    assert_receive {LocalProcess, ^first, {:find_node, _, _, _}}
+    GenServer.stop(first)
+
+    assert {:normal, _} = Task.await(lookup)
+    assert_received {[:kadex, :lookup, :exception], _, %{reason: {:normal, _}}}
+  end
+
+  test "a killed caller's lookup has no stop event", ids do
     first = start_node(ids.first, request_timeout: 2_000)
     :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
     caller = Task.async(fn -> Kadex.find_node(first, ids.first) end)
 
     assert_receive {[:kadex, :lookup, :start], _, %{ref: ref, reason: :caller}}
-    assert_receive {LocalProcess, ^first, {:find_node, _, _, _}}
-    Task.shutdown(caller, :brutal_kill)
-
-    assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{ref: ^ref, result: {:error, :cancelled}}}
-  end
-
-  test "a caller exiting while its write is unanswered cancels it", ids do
-    first = start_node(ids.first, request_timeout: 2_000)
-    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
-    caller = Task.async(fn -> Kadex.put(first, ids.first, "value") end)
-
     assert_receive {LocalProcess, ^first, {:find_node, request_id, _, _}}
-    :ok = LocalProcess.deliver(self(), first, {:nodes, request_id, ids.second, []})
-    assert_receive {LocalProcess, ^first, {:store, _, _, _, _, "value"}}
     Task.shutdown(caller, :brutal_kill)
 
-    assert_receive {[:kadex, :lookup, :stop], %{queries: 1}, %{kind: :put, result: {:error, :cancelled}}}
+    :ok = LocalProcess.deliver(self(), first, {:nodes, request_id, ids.second, []})
+    refute_receive {[:kadex, :lookup, :stop], _, %{ref: ^ref}}, 50
   end
 
   test "reads and writes report the result of each lookup", ids do
