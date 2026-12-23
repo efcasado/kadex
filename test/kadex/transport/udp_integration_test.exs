@@ -1,7 +1,7 @@
 defmodule Kadex.Transport.UDPIntegrationTest do
   use ExUnit.Case, async: true
 
-  alias Kadex.Contact
+  alias Kadex.{Contact, Store}
   alias Kadex.Transport.UDP
 
   @first_id <<0::160>>
@@ -101,6 +101,32 @@ defmodule Kadex.Transport.UDPIntegrationTest do
     assert Kadex.get(second, @first_id) == {:ok, "value"}
     assert Kadex.delete(second, @first_id) == {:ok, 1}
     assert Kadex.get(first, @first_id) == {:error, :not_found}
+  end
+
+  @tag options: [replication_interval: 1_100]
+  test "a repair copies a value and its deadline to a newcomer over loopback", %{
+    first: first,
+    second: second
+  } do
+    key = Kadex.ID.from_key("repair")
+    assert Kadex.put(first, key, "value", ttl: 60_000) == {:ok, 1}
+    assert entry(second, key) == :error
+    assert Kadex.join(second, Kadex.contact(first).endpoint) == :ok
+
+    eventually(fn -> entry(second, key) != :error end)
+    assert {:ok, {:value, "value", %{unix_ms: deadline}}} = entry(first, key)
+    assert {:ok, {:value, "value", %{unix_ms: ^deadline}}} = entry(second, key)
+  end
+
+  defp entry(node, key),
+    do: Store.entry(:sys.get_state(node).store, key, System.monotonic_time(:millisecond))
+
+  defp eventually(fun, tries \\ 250) do
+    cond do
+      fun.() -> :ok
+      tries == 0 -> flunk("the copy never arrived")
+      true -> Process.sleep(20) && eventually(fun, tries - 1)
+    end
   end
 
   test "real nodes put, get and delete values over loopback", %{first: first, second: second} do
