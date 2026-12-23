@@ -13,7 +13,8 @@ defmodule KadexSite.Events do
         request_id: hex(meta.request_id),
         from: node.key,
         to: to,
-        latency: node.latency
+        latency: node.latency,
+        context: context(meta)
       },
       details(meta.message)
     )
@@ -23,31 +24,8 @@ defmodule KadexSite.Events do
     %{type: "routing", key: node.key}
   end
 
-  def format(node, [:kadex, :lookup, :stop], measurements, %{kind: :find_node, reason: reason, result: contacts})
-      when reason in [:join, :refresh] and is_list(contacts) do
-    %{
-      type: "lookup",
-      key: node.key,
-      reason: Atom.to_string(reason),
-      queries: measurements.queries,
-      duration: milliseconds(measurements.duration)
-    }
-  end
-
-  def format(node, [:kadex, :lookup, :stop], measurements, %{
-        reason: :replication,
-        kind: kind,
-        target: key,
-        result: {:ok, count}
-      }) do
-    %{
-      type: "repair",
-      key: node.key,
-      action: Atom.to_string(kind),
-      id: hex(key),
-      count: count,
-      duration: milliseconds(measurements.duration)
-    }
+  def format(node, [:kadex, :lookup, :stop], _, _) do
+    %{type: "lookup", key: node.key}
   end
 
   def format(node, [:kadex, :request, :timeout], measurements, meta) do
@@ -67,6 +45,13 @@ defmodule KadexSite.Events do
   defp details({:delete, _, _, key, _}), do: %{target_id: hex(key)}
   defp details({:nodes, _, _, contacts}), do: %{contact_count: length(contacts)}
   defp details(_message), do: %{}
+
+  # Replies have no reason. The page finds the request they answer by its ID.
+  defp context(%{reason: nil}), do: nil
+  defp context(%{reason: :caller, kind: :find_value}), do: "get"
+  defp context(%{reason: :caller, kind: kind}), do: Atom.to_string(kind)
+  defp context(%{reason: :replication}), do: "repair"
+  defp context(%{reason: reason}), do: Atom.to_string(reason)
 
   defp milliseconds(duration), do: System.convert_time_unit(duration, :native, :millisecond)
   defp hex(value), do: Base.encode16(value, case: :lower)

@@ -164,9 +164,11 @@
               </div>
             </div>
             <ul class="legend" aria-label="Legend">
-              <li class="kind-lookup"><i></i>lookup</li>
-              <li class="kind-liveness"><i></i>ping</li>
-              <li class="kind-data"><i></i>data</li>
+              <li class="kind-ping"><i></i>ping</li>
+              <li class="kind-find_node"><i></i>find_node</li>
+              <li class="kind-find_value"><i></i>find_value</li>
+              <li class="kind-store"><i></i>store</li>
+              <li class="kind-delete"><i></i>delete</li>
               <li class="kind-data"><b aria-hidden="true">#</b>keys</li>
               <li class="kind-route"><i></i>contact</li>
             </ul>
@@ -200,13 +202,41 @@
             </aside>
           </section>
 
-          <section class="log-panel" aria-label="Recent events">
+          <section class="log-panel" aria-label="Recent messages">
             <div class="section-head">
-              <h2>Events</h2>
+              <h2>Messages</h2>
+              <span class="sr-only" id="announcement" role="status"></span>
               <span class="section-note">newest first</span>
+              <label class="log-filter">
+                <span>Context</span>
+                <select id="log-filter" aria-label="Filter messages by context">
+                  <option value="" selected>All</option>
+                  <option>join</option>
+                  <option>refresh</option>
+                  <option>probe</option>
+                  <option>put</option>
+                  <option>get</option>
+                  <option>delete</option>
+                  <option>repair</option>
+                </select>
+              </label>
             </div>
-            <ol class="log" id="log"></ol>
-            <span class="sr-only" id="announcement" role="status"></span>
+            <div class="log-scroller" id="log-scroller">
+              <table class="log" aria-label="Messages between nodes">
+                <thead>
+                  <tr>
+                    <th class="log-time" scope="col">Time</th>
+                    <th class="log-kind" scope="col">Message</th>
+                    <th class="log-source" scope="col">Source</th>
+                    <th class="log-target" scope="col">Target</th>
+                    <th class="log-context" scope="col">Context</th>
+                    <th class="log-detail" scope="col">Detail</th>
+                    <th class="log-latency" scope="col">Latency</th>
+                  </tr>
+                </thead>
+                <tbody id="log"></tbody>
+              </table>
+            </div>
           </section>
         </div>
       </main>

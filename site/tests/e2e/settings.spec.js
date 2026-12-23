@@ -98,7 +98,7 @@ test("mobile settings overlay the store without moving the ring or closing the i
   await expect(page.locator(".node.is-joining")).toHaveCount(0);
   await page.locator("#run").click();
   await expect(page.locator(".node.has-copy")).toHaveCount(1);
-  await expect(page.locator("#log .is-result").first()).toContainText("city · 1 copy");
+  await expect(page.locator("#log .log-note").first()).toContainText("“city” stored on 1 node.");
 });
 
 test("mobile settings font sizes match across fields", async ({ page }) => {

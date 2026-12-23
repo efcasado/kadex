@@ -5,9 +5,7 @@ import {
   bucketRange,
   curvePath,
   idFraction,
-  isReply,
   nodePrefixes,
-  messageFamily,
   normalizeId,
   pointForId,
   shortId,
@@ -61,13 +59,4 @@ test("hex labels extend only for identifiers that share a prefix", () => {
   assert.deepEqual(nodes.map(({ key }) => ring.get(key)), ["00aaf0", "9e", "00ab", "00aaf1"]);
   assert.deepEqual(nodes.map(({ key }) => events.get(key)), ["00aaf0", "9e37", "00ab", "00aaf1"]);
   assert.equal(nodePrefixes(nodes.slice(0, 2), 2).get(0), "00");
-});
-
-test("groups messages into lookup and liveness families", () => {
-  assert.equal(messageFamily("FIND_NODE"), "lookup");
-  assert.equal(messageFamily("NODES"), "lookup");
-  assert.equal(messageFamily("PONG"), "liveness");
-  assert.equal(messageFamily("STORE"), "data");
-  assert.ok(isReply("NODES"));
-  assert.ok(!isReply("PING"));
 });

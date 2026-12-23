@@ -155,7 +155,7 @@ defmodule KadexSite.Network do
       true ->
         source = Enum.random(ready)
         key = Kadex.ID.from_key(name)
-        notify(%{type: "operation", action: action, name: name, id: hex(key), key: source.key})
+        notify(%{type: "operation", name: name, id: hex(key), key: source.key})
 
         Task.start(fn ->
           result = operate(source, action, key, args)

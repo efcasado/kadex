@@ -1,3 +1,5 @@
+import { isReply, messageClass } from "./messages.js";
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 export const ID_SPACE = 1n << 160n;
 
@@ -79,17 +81,6 @@ export function curvePath(from, to, kind) {
   const controlY = (start.y + end.y) / 2 + ux * bend;
 
   return `M ${start.x} ${start.y} Q ${controlX} ${controlY} ${end.x} ${end.y}`;
-}
-
-export function isReply(kind) {
-  return ["PONG", "NODES", "VALUE", "ACCEPTED", "EXISTS", "DELETED", "REFUSED"].includes(kind);
-}
-
-export function messageFamily(kind) {
-  if (kind === "FIND_NODE" || kind === "NODES") return "lookup";
-  if (kind === "PING" || kind === "PONG") return "liveness";
-  if (["STORE", "DELETE", "ACCEPTED", "REFUSED", "EXISTS", "DELETED", "FIND_VALUE", "VALUE"].includes(kind)) return "data";
-  return "other";
 }
 
 function svg(name, attributes = {}, text = null) {
@@ -432,7 +423,7 @@ export function createRing(container, { onSelect }) {
   // Local reads may finish without sending a single packet.
   function showOperation(key) {
     const source = nodes.get(key);
-    if (source && !source.ghost && !reducedMotion.matches) ripple(source, "data");
+    if (source && !source.ghost && !reducedMotion.matches) ripple(source, "kind-data");
   }
 
   function flash(entry, className) {
@@ -442,8 +433,8 @@ export function createRing(container, { onSelect }) {
     body.classList.add(className);
   }
 
-  function ripple(entry, family) {
-    const circle = svg("circle", { class: `ripple kind-${family}`, r: 16 });
+  function ripple(entry, kindClass) {
+    const circle = svg("circle", { class: `ripple ${kindClass}`, r: 16 });
     entry.group.insertBefore(circle, entry.group.querySelector(".node-body"));
     circle.addEventListener("animationend", () => circle.remove(), { once: true });
   }
@@ -466,9 +457,9 @@ export function createRing(container, { onSelect }) {
       return;
     }
 
-    const family = messageFamily(event.kind);
+    const kindClass = messageClass(event);
     const d = curvePath(from.point, to.point, event.kind);
-    const group = svg("g", { class: `packet kind-${family} ${isReply(event.kind) ? "is-reply" : ""} ${to.ghost ? "is-lost" : ""}` });
+    const group = svg("g", { class: `packet ${kindClass}${to.ghost ? " is-lost" : ""}` });
     const wire = svg("path", { class: "packet-wire", d });
     const trail = svg("path", { class: "packet-trail", d });
     const head = svg("circle", { class: "packet-head", r: 3.6, filter: "url(#packet-glow)" });
@@ -476,7 +467,7 @@ export function createRing(container, { onSelect }) {
     messageLayer.append(group);
 
     const length = trail.getTotalLength();
-    packets.add({ group, trail, head, length, duration, start: performance.now(), to, kind: event.kind });
+    packets.add({ group, trail, head, length, duration, start: performance.now(), to, kindClass });
 
     while (packets.size > 48) {
       const oldest = packets.values().next().value;
@@ -504,7 +495,7 @@ export function createRing(container, { onSelect }) {
         window.setTimeout(() => packet.group.remove(), 320);
         if (!packet.to.ghost) {
           flash(packet.to, "is-receiving");
-          ripple(packet.to, messageFamily(packet.kind));
+          ripple(packet.to, packet.kindClass);
         }
       }
     }

@@ -1,4 +1,4 @@
-/* Events */
+/* Messages */
 
 .log-panel {
   min-width: 0;
@@ -8,13 +8,32 @@
 .section-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 10px;
+  gap: var(--space-lg);
+  margin-bottom: 2px;
   color: var(--muted);
   font-size: var(--text-meta);
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.log-filter {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-md);
+  margin-left: auto;
+}
+
+.log-filter select {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: var(--text-small) var(--mono);
+  cursor: pointer;
 }
 
 .section-note {
@@ -31,60 +50,79 @@
   font: inherit;
 }
 
-.log {
-  display: grid;
+.log-scroller {
   --row-height: 26px;
-  --time-width: clamp(86px, 10%, 120px);
-  --kind-width: clamp(120px, 16%, 190px);
-  --route-width: clamp(90px, 12vw, 150px);
-  --duration-width: 64px;
-  grid-auto-rows: minmax(var(--row-height), auto);
-  align-content: start;
-  min-height: calc(6 * var(--row-height));
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  list-style: none;
+  /* The header and ten messages. */
+  height: calc(11 * var(--row-height));
+  overflow: hidden auto;
+  /* The log holds its own position when messages arrive. */
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.log {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
   font: var(--text-small) var(--mono);
 }
 
-/* Fade the oldest traffic without dimming a return value or an error. */
-.log-row:nth-child(5) { --fade: 0.82; }
-.log-row:nth-child(n + 6) { --fade: 0.58; }
-.log-row:not(.is-pending, .is-result, .is-error, .is-lost, .is-paired, .is-highlighted, :focus-within, :hover) {
-  opacity: var(--fade, 1);
+.log th, .log td {
+  height: var(--row-height);
+  padding: 0 var(--space-md) 0 0;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  color: var(--muted);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.log-row {
-  display: grid;
-  grid-template-columns: var(--time-width) var(--kind-width) max-content minmax(0, 1fr) var(--duration-width);
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-  border-left: 2px solid transparent;
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
+.log th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.log th.log-time { width: 11%; }
+.log th.log-kind { width: 15%; }
+.log th.log-source, .log th.log-target { width: 10%; }
+.log th.log-latency { width: 9%; }
+
+.log tbody tr {
+  cursor: pointer;
   animation: log-in 300ms var(--ease-out);
 }
 
-.log-row:has(.log-route) { cursor: pointer; }
-.log-row.is-highlighted,
-.log-row.is-paired {
-  border-left-color: var(--kind);
-  background: color-mix(in srgb, var(--kind) 9%, transparent);
+.log .log-time, .log .log-latency { font-variant-numeric: tabular-nums; }
+.log .log-latency { padding-right: var(--space-sm); text-align: right; }
+.log td.log-source, .log td.log-target { color: var(--text); }
+
+.log tbody tr.is-highlighted,
+.log tbody tr.is-paired {
+  background: color-mix(in srgb, var(--kind, var(--other)) 14%, transparent);
 }
 
-.log-time {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+.log-highlight {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
 }
 
-.log-kind {
+.log-highlight:focus-visible { outline-offset: -2px; }
+
+.log-row .log-highlight {
   color: var(--kind);
   font-weight: 600;
 }
 
-.log-kind::before {
+.log-row .log-highlight::before {
   content: "";
   display: inline-block;
   width: 6px;
@@ -95,46 +133,20 @@
   vertical-align: 1px;
 }
 
-.log-row.is-reply .log-kind::before {
+.log-row.is-reply .log-highlight::before {
   background: transparent;
   box-shadow: inset 0 0 0 1.4px var(--kind);
 }
 
-.log-route {
-  min-height: calc(var(--row-height) - 1px);
-  min-width: var(--route-width);
-  color: var(--text);
-}
+/* A lost request keeps its color, so only the outcome turns red. */
+.log-row.is-lost .log-latency { color: var(--danger); }
 
-.log-detail {
-  grid-column: 4 / -1;
-  min-width: 0;
-  color: var(--muted);
-}
-
-.log-row:has(.log-duration) .log-detail { grid-column-end: 5; }
-.log-row:not(:has(.log-route)) .log-detail { grid-column-start: 3; }
-
-.log-row:has(.log-duration) .log-detail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.log-duration {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.log-row:is(.is-pending, .is-result, .is-error) .log-detail {
+/* Notes divide the messages before and after them. */
+.log .log-note td {
+  background: rgb(255 255 255 / 3%);
+  color: var(--faint);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  line-height: 1.5;
-  padding-block: 3px;
 }
 
-.log-row.is-result .log-detail { color: var(--text); }
-
-.log-row:is(.is-error, .is-lost) { --kind: var(--danger); }
-.log-row.is-error .log-detail,
-.log-row.is-lost .log-duration { color: var(--danger); }
+.log .log-note.is-error td { color: var(--danger); }

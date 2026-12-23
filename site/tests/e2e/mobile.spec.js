@@ -10,9 +10,8 @@ test.describe("phone interactions", () => {
     const inspector = page.locator("#inspector");
     await run.tap();
     await expect(page.locator("#announcement")).toContainText("stored", { timeout: 15_000 });
-    await page.locator(".is-result .log-route").first().tap();
-    await expect(page.locator(".node.is-hot")).toHaveCount(1);
-    await page.locator("[data-request] .log-route").first().tap();
+    await page.locator("#log-filter").selectOption("put");
+    await page.locator("#log .log-row:visible .log-highlight").first().tap();
     await expect(page.locator(".node.is-hot")).toHaveCount(2);
     await expect(page.locator("#log .is-paired")).toHaveCount(0, { timeout: 4000 });
     await expect(page.locator(".node.is-hot")).toHaveCount(0);

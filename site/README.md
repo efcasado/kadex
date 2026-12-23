@@ -5,7 +5,7 @@
 The [playground](https://efcasado.github.io/kadex/) runs real `Kadex` nodes
 in the browser on Popcorn's OTP/WebAssembly VM.
 The [mobile view](docs/playground-mobile.png) keeps the ring and recent
-events together, just like the desktop view.
+messages together, just like the desktop view.
 
 ## Try it
 
@@ -14,9 +14,9 @@ events together, just like the desktop view.
    By default the playground targets up to three nodes by XOR distance, so they can be
    far apart on the circle.
 2. Pick **Get** from the arrow beside **Put**, then press **Get**. The
-   random node that starts the operation pulses. Look in **Events** for the
-   value. The outlines show every holder, even when a node answers from its
-   local store without sending a packet.
+   random node that starts the operation pulses. The value appears in
+   **Messages**. The outlines show every holder, even when a node answers
+   from its local store without sending a packet.
 3. Use **Delete** and watch the rings turn dashed. These nodes now hold
    deletion markers (tombstones). Try **Get** again. A delete is best
    effort, so a former holder outside the current replica set may still have a copy.
@@ -58,8 +58,8 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
 - **Replicas** sets the target number of copies, including the first. The
   playground defaults to 3. Choose 1 through K, even with fewer nodes.
   Lowering K below Replicas lowers both pending settings. Raising K leaves
-  Replicas unchanged. **Events** counts acknowledged writes, while the
-  ring shows which nodes hold a copy.
+  Replicas unchanged. The result of a write counts the nodes that
+  acknowledged it, while the ring shows which nodes hold a copy.
 - **Refresh** sets how long a bucket can go without a lookup before it is
   due for a refresh. Choose 15 seconds to one hour, or **Off** to disable
   automatic bucket refreshes. The playground defaults to 30 seconds. Four
@@ -82,9 +82,9 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
   immediately and flash on the ring.
 
 To watch a repair, press **Put**, then stop one of the nodes holding the
-key. Within about 15 seconds a `repair` event appears and another node takes
-the missing copy. Then add nodes: when one joins closer to the key, a copy
-moves to it.
+key. Within about 15 seconds messages with the `repair` context appear and
+another node takes the missing copy. Then add nodes: when one joins closer
+to the key, a copy moves to it.
 
 ## Choose a TTL
 
@@ -105,13 +105,14 @@ expire. **Get** will then report a miss.
 ## Explore the network
 
 - **Node IDs.** The ring shows the first two hexadecimal digits of each
-  node's 160-bit ID. Events and routing tables show four. Prefixes extend
+  node's 160-bit ID. Messages and routing tables show four. Prefixes extend
   when needed to distinguish nodes. The inspector shows eight digits.
   Press the copy button beside the ID to copy all 40 digits. If the browser
   blocks copying, the inspector selects the full ID for you to copy manually.
 - **The ring.** Each node sits at its ID's position on the ring. Packets
-  show lookups (`find_node`, `nodes`) in violet, liveness checks
-  (`ping`, `pong`) in amber and data messages in pink. Replies are hollow.
+  and messages have one color per request: `ping` is amber, `find_node`
+  violet, `find_value` cyan, `store` green and `delete` fuchsia. A reply has
+  the color of its request and a hollow dot. Pink marks copies.
 - **[Node inspector](docs/playground-inspector.png).** Click or tap a node
   to open a compact table beside the ring, or below it on smaller screens.
   Hover over a bucket to highlight its arc or a live contact to locate the
@@ -130,29 +131,29 @@ expire. **Get** will then report a miss.
   **Reset** and add nodes until the inspector shows one waiting. Then stop a
   contact in that bucket: once enough pings fail, the waiting node takes its
   slot.
-- **Events.** Up to six recent events appear below the ring, newest first.
-  A single ID identifies the node handling an operation. Each `put`, `get`
-  or `delete` row starts as pending, then moves to the top with its result.
-  A put shows the copy count and a delete counts nodes that accepted a
-  deletion marker. A local get can return a value without sending a packet.
-  Arrows connect the sender and recipient of a network message. Its time
-  on the right is the one-way latency. For `join_lookup` and `refresh`,
-  the time covers the whole lookup. Hover, tap or use the keyboard to
-  highlight the node or both endpoints and the matching request or reply.
-  Older traffic fades while results and errors remain at full contrast.
-  The latest result stays visible for at least five seconds during bursts
-  of maintenance.
-  A timeout brings the request back to the top or adds a notice if the
-  original request has already left the feed.
+- **Messages.** The table below the ring shows the last 200 rows, newest
+  first, with one row per request or reply. **Source** sent it and **Target**
+  receives it. **Latency** is the one-way delay, or `timeout` when a request
+  got no reply. Phones hide the time and detail columns.
+  - **Context** tells why a request was sent: `join`, `refresh`, `probe`,
+    `put`, `get`, `delete` or `repair`, with the key where there is one. A
+    reply has the context of its request. Use the menu above the table to show
+    a single context.
+  - Shaded rows aren't messages. They show the result of your store operations
+    and the nodes that started, joined or stopped. A node keeps its own copy
+    without sending a message, so a put on 3 nodes can show two `store` rows.
+  - Hover, tap or use the keyboard on a row to highlight both nodes and the
+    matching request or reply.
 
 ## How it works
 
 The playground subscribes to [Kadex telemetry](../guides/telemetry.md).
 The handler forwards events to the network process, which sends the page
-only events from the current nodes. Message sends animate packets. Routing
-changes and completed lookups on the selected node refresh the inspector
-from a `Kadex.routing_table/1` snapshot. Changes in last-seen order alone
-appear on the next snapshot.
+only events from the current nodes. Message sends animate packets and carry
+the kind and reason behind each context. The page matches replies by request
+ID. Routing changes and completed lookups on the selected node refresh the
+inspector from a `Kadex.routing_table/1` snapshot. Changes in last-seen order
+alone appear on the next snapshot.
 
 The playground calls `Kadex.ID.from_key/1` on the key's UTF-8 text.
 It passes that identifier to `Kadex.put/4`, `Kadex.get/3` or
@@ -211,6 +212,7 @@ cluster settings across these spec files:
 - `layout.spec.js` — default layout, responsive viewports, full ring
 - `inspector.spec.js` — node inspector, copy ID, keyboard navigation
 - `store.spec.js` — put/get/delete, copies, tombstones, TTL, reset
+- `messages.spec.js` — message table, contexts, filter, scrolling
 - `settings.spec.js` — cluster settings, pending changes, mobile overlay
 - `cluster.spec.js` — add/remove/stop nodes, joins, repair, ring cap
 - `mobile.spec.js` — touch and phone interactions

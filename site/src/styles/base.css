@@ -13,8 +13,12 @@
   --faint: #939db5;
   --accent: #8b7cf6;
   --accent-bright: #b1a7ff;
-  --lookup: #a78bfa;
-  --liveness: #fbbf24;
+  /* One color per request. They stay distinct with common color blindness. */
+  --ping: #fbbf24;
+  --find-node: #8b5cf6;
+  --find-value: #67e8f9;
+  --store: #16a34a;
+  --delete: #e879f9;
   --other: #94a3b8;
   --result: #f9a8d4;
   --danger: #fb7185;
@@ -75,7 +79,7 @@ a {
   text-decoration: none;
 }
 
-.log-route, .bucket-index {
+.log-highlight, .bucket-index {
   padding: 0;
   border: none;
   background: transparent;
@@ -188,7 +192,7 @@ code {
 
 .workspace {
   /* Keep the newest event in view on shorter desktop screens. */
-  --ring-size: clamp(470px, 100vh - 294px, 740px);
+  --ring-size: clamp(430px, 100vh - 322px, 740px);
   --inspector-width: 248px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
