@@ -175,7 +175,7 @@ The interface uses vanilla JavaScript, SVG and CSS. The
 [design tokens](src/styles/base.css), component styles, motion and
 responsive rules. Vite bundles these into one stylesheet.
 
-Install [mise](https://mise.jdx.dev/) and Python 3. From `site/`, run
+Install [mise](https://mise.jdx.dev/). From `site/`, run
 
 ```sh
 mise install
@@ -184,7 +184,7 @@ mise run dev
 
 Open [the local playground](http://127.0.0.1:5173/kadex/). The development
 task installs dependencies, builds the site and serves it on loopback with
-Python's static HTTP server. After editing a file, run `npm run build` in
+Vite's preview server. After editing a file, run `npm run build` in
 a second terminal and reload the page.
 
 ## Testing

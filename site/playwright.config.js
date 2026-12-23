@@ -16,9 +16,7 @@ export default defineConfig({
     viewport: { width: 1440, height: 1000 },
   },
   webServer: {
-    command: "npm run serve -- 4173",
-    stderr: "ignore",
+    command: "npm run serve -- --port 4173",
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
   },
 });
