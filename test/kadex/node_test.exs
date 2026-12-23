@@ -1795,6 +1795,42 @@ defmodule Kadex.NodeTest do
       assert :sys.get_state(node).replication_queue == tl(waiting)
     end
 
+    for {far_reply, kept?} <- [accepted: false, refused: true, exists: true] do
+      test "#{if kept?, do: "keeps", else: "drops"} a value when the last closer node answers #{far_reply}",
+           %{node: node} do
+        hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
+        {far, near_id, far_id} = repair_to_two(node, :store)
+
+        reply_write(self(), node, :accepted, near_id, id(8), deadline(60_000))
+        assert store(node).size == 1
+        reply_write(far, node, unquote(far_reply), far_id, id(9), deadline(60_000))
+
+        eventually(fn -> :sys.get_state(node).lookups == %{} end)
+        assert store(node).size == unquote(if kept?, do: 1, else: 0)
+      end
+    end
+
+    test "keeps a tombstone that closer nodes hold", %{node: node} do
+      hold(node, {:delete, @request_id, id(8), id(10), deadline(60_000)})
+      {far, near_id, far_id} = repair_to_two(node, :delete)
+      reply_write(self(), node, :accepted, near_id, id(8), deadline(60_000))
+      reply_write(far, node, :accepted, far_id, id(9), deadline(60_000))
+
+      eventually(fn -> :sys.get_state(node).lookups == %{} end)
+      assert {:tombstone, _expiry} = entry(node, id(10))
+    end
+
+    test "keeps a value renewed while closer nodes accept it", %{node: node} do
+      hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
+      {far, near_id, far_id} = repair_to_two(node, :store)
+      hold(node, {:store, @request_id, id(8), id(10), deadline(120_000), "value"})
+      reply_write(self(), node, :accepted, near_id, id(8), deadline(60_000))
+      reply_write(far, node, :accepted, far_id, id(9), deadline(60_000))
+
+      eventually(fn -> :sys.get_state(node).lookups == %{} end)
+      assert store(node).size == 1
+    end
+
     test "drops a value that a delete didn't reach", %{node: node} do
       hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
       start_repair(node)
@@ -2202,6 +2238,28 @@ defmodule Kadex.NodeTest do
     send_as(self(), node, write)
     assert_node_sent(node, {:accepted, @request_id, _node_id, _deadline})
   end
+
+  # Repairs id(10) while the test process and a second peer, both closer to
+  # it than the node, answer the lookup. Leaves their writes unanswered.
+  defp repair_to_two(node, type) do
+    key = id(10)
+    far = meet(node, start_peer(), id(9))
+    start_repair(node)
+    assert_node_sent(node, {:find_node, request_id, _node_id, ^key})
+    send_as(self(), node, {:nodes, request_id, id(8), []})
+    assert_peer_receives(far, node, {:find_node, request_id, _node_id, ^key})
+    send_as(far, node, {:nodes, request_id, id(9), []})
+
+    assert_receive {LocalProcess, ^node, near} when elem(near, 0) == type
+    assert_receive {^far, {LocalProcess, ^node, write}} when elem(write, 0) == type
+    {far, elem(near, 1), elem(write, 1)}
+  end
+
+  defp reply_write(peer, node, :accepted, request_id, id, deadline),
+    do: send_as(peer, node, {:accepted, request_id, id, deadline})
+
+  defp reply_write(peer, node, reply, request_id, id, _deadline),
+    do: send_as(peer, node, {reply, request_id, id})
 
   defp start_repair(node),
     do: send(node, {:timeout, :sys.get_state(node).replication_timer, :replicate})

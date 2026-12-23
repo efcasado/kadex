@@ -55,7 +55,8 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
   due for a refresh. Choose 15 seconds to one hour, or **Off** to disable
   automatic bucket refreshes. The playground defaults to 30 seconds.
 - **Repair** sets how often each node sends the entries it holds to the
-  closest nodes, replacing copies lost when nodes stop. Choose 15 seconds to
+  closest nodes, replacing copies lost when nodes stop. When closer nodes
+  have joined and all hold the value, a former holder drops its copy. Choose 15 seconds to
   five minutes. It is **Off** by default, as in the library. A repair never
   extends a TTL.
 - **Check after** sets how long a reply protects a contact from a full-bucket
@@ -72,7 +73,8 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
 
 To watch a repair, choose **Repair 15s**, press **Reset**, then **Put**. Stop
 one of the nodes holding the key. Within about 15 seconds a `repair` event
-appears and another node takes the missing copy.
+appears and another node takes the missing copy. Then add nodes: when one
+joins closer to the key, a copy moves to it.
 
 ## Choose a TTL
 

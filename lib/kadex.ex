@@ -82,13 +82,14 @@ defmodule Kadex do
       every quarter of the interval and refreshes them one at a time, so a
       bucket can wait a little longer. Defaults to 3,600,000, one hour.
     * `:replication_interval` - how often, in milliseconds, the node sends
-      the entries it holds to the `:replication_factor` nodes closest to each
-      key, or `:infinity` to never do so. This replaces copies lost when nodes
-      leave, and never extends an entry's lifetime. It must exceed the request
-      timeout. The node sends a few entries at a time, so a round over a large
-      store can take longer than the interval, and the next one then waits.
-      Repair with a low `:replication_factor`: the traffic grows with its
-      square. Defaults to `:infinity`.
+      the entries it holds to the `:replication_factor` nodes closest to
+      each key, or `:infinity` to never do so. This replaces copies lost
+      when nodes leave, moves values to closer nodes that join, and never
+      extends an entry's lifetime. It must exceed the request timeout. The
+      node sends a few entries at a time, so a round over a large store can
+      take longer than the interval, and the next one then waits. Repair
+      with a low `:replication_factor`: the traffic grows with its square.
+      Defaults to `:infinity`.
     * `:store` - the `Kadex.Store` backend module, or `{module, opts}` to
       pass `opts` to its `init/1`. Defaults to `Kadex.Store.Map`.
     * `:max_value_size` - the largest value, in bytes, the node stores,
@@ -98,7 +99,9 @@ defmodule Kadex do
     * `:expire_interval` - how often, in milliseconds, the node drops expired
       entries. Defaults to 60,000, one minute.
     * `:accept_deletes` - whether the node takes `DELETE` writes from peers.
-      Nodes in an open network may turn it off. Defaults to `true`.
+      Nodes in an open network may turn it off. With
+      `:replication_interval` set, closer peers can still make a node drop a
+      value. Defaults to `true`.
     * `:name` - registers the node, as in `GenServer.start_link/3`.
   """
   @spec start_link(keyword()) :: GenServer.on_start()

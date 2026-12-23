@@ -256,7 +256,9 @@ hostile peer can fill a node up to its `:max_values` with entries that last
 until it restarts: tombstones, which are never evicted, or values under keys
 near the node's identifier, which give way only to nearer keys. Setting
 `:accept_deletes` to `false` stops the tombstones, but then peers cannot
-delete a value either. Run Kadex among nodes you trust.
+delete a value either. With [repair](#repairing-replicas) on, hostile peers
+closer to a key can also make its holders drop a value by accepting it
+without storing it. Run Kadex among nodes you trust.
 
 ### Repairing replicas
 
@@ -270,17 +272,26 @@ one leaves, so between restarts wait an interval plus the time a round takes.
 Every holder does this on its own. There is no owner to elect, and an entry
 that a node already holds stays as it is. A node sends a few entries at a
 time, starting at a random moment within the first interval, and a round that
-outlasts the interval finishes before the next one starts. A holder that is no
-longer among the closest nodes keeps its copy, and keeps repairing it, until
-it expires.
+outlasts the interval finishes before the next one starts.
 
-Repairs carry tombstones too, and a holder that a delete didn't reach drops
-its value when it tries to repair it. Give a tombstone more than one interval
-to live, or it can expire before that happens and the value comes back.
+A holder that is no longer among the closest nodes hands its value over: once
+`:replication_factor` closer nodes have all accepted it in one repair, it
+drops its own copy. If any of them refuses or doesn't answer, it keeps the
+copy and tries again in the next round. The closest holders never drop
+theirs, so cleaning up leaves as many copies as the replication factor. A node
+can still fail after it accepted, and losing all the closest nodes within one
+interval loses the value. When you remove nodes, do it one interval apart,
+even if they joined recently.
+
+Repairs carry tombstones too, and nodes keep those until they expire. A holder
+that a delete didn't reach drops its value when it tries to repair it. Give a
+tombstone more than one interval to live, or it can expire before that happens
+and the value comes back.
 
 Repair is off by default. With a replication factor of R, a key costs about
-R × (R − 1) writes per interval, plus R for each former holder: 6 writes with
-three copies, but 380 with twenty. Set a low `:replication_factor` with it.
+R × (R − 1) writes per interval once only the closest nodes hold it: 6 with
+three copies, but 380 with twenty. A former holder of a tombstone adds R more
+until it expires. Set a low `:replication_factor` with it.
 
 ### Clocks
 
