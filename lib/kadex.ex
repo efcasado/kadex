@@ -22,8 +22,15 @@ defmodule Kadex do
       iex> Kadex.get(second, key)
       {:error, :not_found}
 
-  Nodes usually run under a supervisor, with a `:bootstrap` function that
-  returns endpoints to join through:
+  Nodes usually run under a supervisor. On connected Erlang nodes, a name is
+  enough for them to find each other:
+
+      children = [
+        {Kadex, name: MyApp.DHT}
+      ]
+
+  Over another transport, give the node a `:bootstrap` function that returns
+  endpoints to join through:
 
       children = [
         {Kadex,
@@ -45,8 +52,9 @@ defmodule Kadex do
   [How Kadex works](how-kadex-works.md) explains each of these, maps them to
   the Kademlia paper, and says where Kadex departs from it.
 
-  The [telemetry guide](telemetry.md) shows how to measure a lookup and
-  follow changes to a node's routing table.
+  The [Phoenix guide](phoenix.md) recommends settings for a Phoenix app. The
+  [telemetry guide](telemetry.md) shows how to measure a lookup and follow
+  changes to a node's routing table.
   """
 
   alias Kadex.Contact

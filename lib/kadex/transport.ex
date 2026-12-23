@@ -57,4 +57,15 @@ defmodule Kadex.Transport do
   """
   @callback handle_message(info :: term(), state()) ::
               {:ok, endpoint(), term(), state()} | {:ignore, state()}
+
+  @doc """
+  Returns endpoints to join through, for a node started without `:bootstrap`.
+
+  Takes the node's own endpoint. It is called as a `:bootstrap` function is,
+  outside the node process, so it can block. Leave it out when the transport
+  has no way to discover peers.
+  """
+  @callback bootstrap(own_endpoint :: endpoint()) :: [endpoint()]
+
+  @optional_callbacks bootstrap: 1
 end

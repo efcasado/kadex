@@ -54,7 +54,7 @@ defmodule Kadex.MixProject do
   defp docs do
     [
       main: "Kadex",
-      extras: ["README.md", "guides/how-kadex-works.md", "guides/telemetry.md", "CONTRIBUTING.md"],
+      extras: ["README.md", "guides/how-kadex-works.md", "guides/phoenix.md", "guides/telemetry.md", "CONTRIBUTING.md"],
       before_closing_body_tag: &before_closing_body_tag/1,
       groups_for_modules: [
         "Building blocks": [
@@ -65,6 +65,7 @@ defmodule Kadex.MixProject do
         ],
         Transports: [
           Kadex.Transport,
+          Kadex.Transport.DistributedErlang,
           Kadex.Transport.LocalProcess,
           Kadex.Transport.UDP,
           Kadex.Message

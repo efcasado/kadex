@@ -8,7 +8,6 @@ defmodule Kadex.OptionsTest do
     assert Enum.sort(Options.validate!(transport: LocalProcess)) == [
              accept_deletes: true,
              alpha: 3,
-             bootstrap: nil,
              bootstrap_interval: 30_000,
              expire_interval: 60_000,
              k: 20,
@@ -23,6 +22,14 @@ defmodule Kadex.OptionsTest do
              transport: LocalProcess,
              transport_opts: []
            ]
+  end
+
+  test "the default transport is distributed Erlang" do
+    assert Options.validate!([])[:transport] == Kadex.Transport.DistributedErlang
+  end
+
+  test "an explicit nil bootstrap is kept, to turn off the transport's own" do
+    assert Keyword.fetch(Options.validate!(bootstrap: nil), :bootstrap) == {:ok, nil}
   end
 
   test "replication_factor follows k" do

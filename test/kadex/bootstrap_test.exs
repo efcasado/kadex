@@ -162,6 +162,21 @@ defmodule Kadex.BootstrapTest do
     assert Enum.sum(waits) / length(waits) < 600
   end
 
+  test "tries again sooner while it knows nobody", %{peers: peers} do
+    node = start_node(bootstrap_interval: 60_000, bootstrap: fn -> list(peers) end)
+    peer = start_node()
+    assert Kadex.find_node(node, ID.new()) == []
+
+    register(peers, [peer])
+    eventually(fn -> knows?(node, peer) end)
+
+    # Back to the interval, 45 to 75 seconds, once the run has ended.
+    eventually(fn ->
+      state = :sys.get_state(node)
+      state.jobs == %{} and :erlang.read_timer(state.bootstrap_timer) in 40_000..75_000
+    end)
+  end
+
   test "a run ends with its node" do
     for stop <- [&GenServer.stop/1, &Process.exit(&1, :kill)] do
       {node, run} = start_hanging_node()

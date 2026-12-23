@@ -35,7 +35,7 @@ hierarchy separates pure protocol logic from side effects:
 | `Kadex.RoutingTable` | Flat array of 160 k-buckets (k=20 default) |
 | `Kadex.ID` | 160-bit node/key identifiers, XOR distance metric |
 | `Kadex.Contact` | `{id, endpoint}` peer reference |
-| `Kadex.Transport` | Behaviour; `LocalProcess` (in-VM) and `UDP` (network) impls |
+| `Kadex.Transport` | Behaviour; `DistributedErlang` (default), `LocalProcess` (in-VM) and `UDP` (network) impls |
 | `Kadex.Store` | Behaviour; `Map` backend with `Expiry` for TTL management |
 | `Kadex.Message` | Wire protocol message types and encoding |
 

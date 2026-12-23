@@ -2290,8 +2290,8 @@ defmodule Kadex.NodeTest do
   describe "start_link/1" do
     test "rejects invalid options" do
       for opts <- [
-            [],
             [transport: ID],
+            [transport: nil],
             [transport: LocalProcess, transport_opts: :none],
             [transport: LocalProcess, telemetry: false],
             [transport: LocalProcess, k: 0],
