@@ -22,11 +22,16 @@ defmodule Kadex do
       iex> Kadex.get(second, key)
       {:error, :not_found}
 
-  Nodes usually run under a supervisor, and join once started:
+  Nodes usually run under a supervisor, with a `:bootstrap` function that
+  returns endpoints to join through:
 
-      children = [{Kadex, transport: Kadex.Transport.LocalProcess, name: MyApp.DHT}]
-
-      :ok = Kadex.join(MyApp.DHT, bootstrap_endpoint)
+      children = [
+        {Kadex,
+         name: MyApp.DHT,
+         transport: Kadex.Transport.UDP,
+         transport_opts: [host: {192, 168, 1, 10}, port: 4040],
+         bootstrap: fn -> [{{192, 168, 1, 11}, 4040}] end}
+      ]
 
   ## How a node works
 
@@ -102,6 +107,26 @@ defmodule Kadex do
       Nodes in an open network may turn it off. With
       `:replication_interval` set, closer peers can still make a node drop a
       value. Defaults to `true`.
+    * `:bootstrap` - a function without arguments, or a `{module, function,
+      args}` tuple, that returns a list of endpoints. The node calls it when it
+      starts and then every `:bootstrap_interval`, and joins through each
+      endpoint in turn. Return few endpoints, since each one costs a full
+      join, and pick them at random, so that a split network heals. See
+      [How Kadex works](how-kadex-works.md#joining-and-staying-current).
+      Defaults to `nil`, which leaves joining to the caller.
+
+      `start_link/1` doesn't wait for the first run. Until a run has joined,
+      lookups find nobody and a `put/4` stores only locally. Start whatever
+      the function needs before the node.
+
+      The function runs outside the node, so it can block. A function that
+      raises, or returns an endpoint the transport doesn't accept, ends the
+      run and logs the crash. An endpoint that doesn't answer is skipped
+      without a log. A run is stopped after two minutes, whatever is left of
+      it. The next run starts as usual in every case.
+    * `:bootstrap_interval` - how long, in milliseconds, the node waits after
+      a bootstrap run before the next, give or take a quarter. Defaults to
+      30,000.
     * `:name` - registers the node, as in `GenServer.start_link/3`.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -116,9 +141,10 @@ defmodule Kadex do
   `Supervisor.child_spec/2`.
 
   A restarted node starts with an empty routing table and an empty store, so
-  it must join again. It also gets a new random identifier unless `:id` is
-  set. A `Kadex.Transport.LocalProcess` node gets a new PID, and a
-  `Kadex.Transport.UDP` node a new ephemeral port unless `:port` is set.
+  it must join again, which `:bootstrap` does for it. It also gets a new
+  random identifier unless `:id` is set. A `Kadex.Transport.LocalProcess`
+  node gets a new PID, and a `Kadex.Transport.UDP` node a new ephemeral port
+  unless `:port` is set.
   """
   @spec child_spec(keyword()) :: Supervisor.child_spec()
   def child_spec(opts) do

@@ -20,6 +20,10 @@ defmodule Kadex.Node do
   @default_max_values 10_000
   @default_ttl :timer.hours(24)
   @default_expire_interval 60_000
+  @default_bootstrap_interval 30_000
+  # Ends a run whose callback hangs. A join in a large network with many dead
+  # nodes can take more than a minute.
+  @bootstrap_limit 120_000
   # A lookup that reaches a dead node waits for a request timeout, so
   # repairing one entry at a time would crawl just when nodes leave.
   @concurrent_repairs 10
@@ -50,6 +54,11 @@ defmodule Kadex.Node do
     :expire_interval,
     :accept_deletes,
     :expiry_timer,
+    :bootstrap,
+    :bootstrap_interval,
+    :bootstrap_timer,
+    :bootstrap_task,
+    :task_supervisor,
     requests: %{},
     lookups: %{},
     probes: %{},
@@ -66,6 +75,7 @@ defmodule Kadex.Node do
         :id,
         :name,
         :replication_factor,
+        :bootstrap,
         transport_opts: [],
         k: @default_k,
         alpha: @default_alpha,
@@ -77,7 +87,8 @@ defmodule Kadex.Node do
         max_value_size: @default_max_value_size,
         max_values: @default_max_values,
         expire_interval: @default_expire_interval,
-        accept_deletes: true
+        accept_deletes: true,
+        bootstrap_interval: @default_bootstrap_interval
       ])
       |> Keyword.pop(:name)
 
@@ -107,6 +118,16 @@ defmodule Kadex.Node do
 
     validate_intervals!(opts)
     validate_store!(opts)
+    validate_bootstrap!(opts)
+  end
+
+  defp validate_bootstrap!(opts) do
+    case opts[:bootstrap] do
+      nil -> :ok
+      callback when is_function(callback, 0) -> :ok
+      {module, fun, args} when is_atom(module) and is_atom(fun) and is_list(args) -> :ok
+      _invalid -> raise ArgumentError, "expected :bootstrap to be a zero-arity function or an MFA"
+    end
   end
 
   defp validate_intervals!(opts) do
@@ -140,14 +161,15 @@ defmodule Kadex.Node do
           :stale_after,
           :max_value_size,
           :max_values,
-          :expire_interval
+          :expire_interval,
+          :bootstrap_interval
         ] do
       unless is_integer(opts[key]) and opts[key] > 0 do
         raise ArgumentError, "expected a positive #{inspect(key)}"
       end
     end
 
-    for key <- [:request_timeout, :expire_interval] do
+    for key <- [:request_timeout, :expire_interval, :bootstrap_interval] do
       unless opts[key] <= @max_timeout do
         raise ArgumentError, "expected a #{inspect(key)} up to #{@max_timeout} milliseconds"
       end
@@ -344,12 +366,15 @@ defmodule Kadex.Node do
          store: store,
          max_value_size: Keyword.fetch!(opts, :max_value_size),
          expire_interval: Keyword.fetch!(opts, :expire_interval),
-         accept_deletes: Keyword.fetch!(opts, :accept_deletes)
+         accept_deletes: Keyword.fetch!(opts, :accept_deletes),
+         bootstrap: opts[:bootstrap],
+         bootstrap_interval: Keyword.fetch!(opts, :bootstrap_interval)
        }
        |> stamp_start()
        |> schedule_refresh()
        |> start_replication()
-       |> schedule_expiry()}
+       |> schedule_expiry()
+       |> start_bootstrap()}
     else
       {:error, reason} -> {:stop, reason}
     end
@@ -537,6 +562,33 @@ defmodule Kadex.Node do
   end
 
   def handle_info({:timeout, _timer, :expire}, state), do: {:noreply, state}
+
+  def handle_info({:timeout, timer, :bootstrap}, %{bootstrap_timer: timer} = state)
+      when is_reference(timer) do
+    {:noreply, run_bootstrap(state)}
+  end
+
+  def handle_info({:timeout, timer, :bootstrap_limit}, %{bootstrap_timer: timer} = state)
+      when is_reference(timer) do
+    :logger.warning("Kadex stopped a bootstrap run after #{@bootstrap_limit} ms")
+    Task.shutdown(state.bootstrap_task, :brutal_kill)
+    {:noreply, end_bootstrap(state)}
+  end
+
+  def handle_info({:timeout, _timer, kind}, state) when kind in [:bootstrap, :bootstrap_limit],
+    do: {:noreply, state}
+
+  def handle_info({ref, _result}, %{bootstrap_task: %Task{ref: ref}} = state) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, end_bootstrap(state)}
+  end
+
+  # The task logs its own crash.
+  def handle_info(
+        {:DOWN, ref, :process, _pid, _reason},
+        %{bootstrap_task: %Task{ref: ref}} = state
+      ),
+      do: {:noreply, end_bootstrap(state)}
 
   def handle_info({:DOWN, monitor, :process, _pid, _reason} = info, state) do
     case Enum.find(state.lookups, &match?({_ref, %{owner: {:caller, _from, ^monitor}}}, &1)) do
@@ -1372,6 +1424,46 @@ defmodule Kadex.Node do
   defp schedule_refresh(state) do
     timer = :erlang.start_timer(max(div(state.refresh_interval, 4), 1), self(), :refresh)
     %{state | refresh_timer: timer}
+  end
+
+  # The supervisor is linked to the node, so a run never outlives it.
+  defp start_bootstrap(%{bootstrap: nil} = state), do: state
+
+  defp start_bootstrap(state) do
+    {:ok, supervisor} = Task.Supervisor.start_link()
+    schedule_bootstrap(%{state | task_supervisor: supervisor}, 0)
+  end
+
+  defp schedule_bootstrap(state, delay),
+    do: %{state | bootstrap_timer: :erlang.start_timer(delay, self(), :bootstrap)}
+
+  # Joining calls the node, so it runs in a task. The task gets the node's PID
+  # rather than its name, which a restarted node would take over.
+  defp run_bootstrap(state) do
+    node = self()
+    callback = state.bootstrap
+    timeout = maintenance_timeout(state)
+
+    task =
+      Task.Supervisor.async_nolink(
+        state.task_supervisor,
+        fn -> Enum.each(call(callback), &join(node, &1, timeout: timeout)) end,
+        shutdown: :brutal_kill
+      )
+
+    timer = :erlang.start_timer(@bootstrap_limit, self(), :bootstrap_limit)
+    %{state | bootstrap_task: task, bootstrap_timer: timer}
+  end
+
+  defp call({module, fun, args}), do: apply(module, fun, args)
+  defp call(callback), do: callback.()
+
+  # Waits 75% to 125% of the interval, so nodes started together drift apart.
+  defp end_bootstrap(state) do
+    :erlang.cancel_timer(state.bootstrap_timer)
+    interval = state.bootstrap_interval
+    delay = div(3 * interval, 4) + :rand.uniform(div(interval, 2) + 1) - 1
+    schedule_bootstrap(%{state | bootstrap_task: nil}, delay)
   end
 
   defp schedule_expiry(state) do

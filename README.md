@@ -21,17 +21,39 @@ end
 
 ## Usage
 
-Run a node under your application's supervisor and join through any node
-already in the network:
+Run a node under your application's supervisor, with a `:bootstrap` function
+that returns endpoints to join through:
 
 ```elixir
+# This machine's address, as listed in DNS:
+ip = {192, 168, 1, 10}
+
 children = [
-  {Kadex, transport: Kadex.Transport.LocalProcess, name: MyApp.DHT}
+  {Kadex,
+   name: MyApp.DHT,
+   transport: Kadex.Transport.UDP,
+   transport_opts: [host: ip, port: 4040],
+   bootstrap: {MyApp.Peers, :endpoints, [ip]}}
 ]
 
-# Once the supervisor has started:
-:ok = Kadex.join(MyApp.DHT, bootstrap_endpoint)
+defmodule MyApp.Peers do
+  # Join through one random peer listed in DNS.
+  def endpoints(own_ip) do
+    ips = :inet_res.lookup(~c"myapp.internal", :in, :a) -- [own_ip]
+    for ip <- Enum.take_random(ips, 1), do: {ip, 4040}
+  end
+end
+```
 
+The node calls the function when it starts and then every
+`:bootstrap_interval`, 30 seconds by default. So it finds peers that start
+later, joins again after a restart, and heals after a network split. Each
+endpoint costs a full join on every run, so return few, picked at random.
+The supervisor doesn't wait for the first run, so a node may still be alone
+just after it starts.
+Without `:bootstrap`, call `Kadex.join/3` yourself.
+
+```elixir
 # Find the contacts closest to a target identifier, nearest first:
 contacts = Kadex.find_node(MyApp.DHT, target_id)
 
@@ -43,11 +65,10 @@ key = Kadex.ID.from_key("users/42/avatar")
 {:ok, _count} = Kadex.delete(MyApp.DHT, key)
 ```
 
-The bootstrap endpoint is transport-specific. `Kadex.Transport.LocalProcess`
+Endpoints are transport-specific. `Kadex.Transport.LocalProcess`
 uses PIDs to connect nodes in the same VM, and `Kadex.Transport.UDP` uses
 `{ip_address, port}` endpoints to connect nodes over IPv4 or IPv6, one
 family per network.
-A restarted node starts with an empty routing table and must join again.
 
 By default, writes target `k` copies. Set `replication_factor: 3` on each
 node to target three copies while keeping the default lookup width of 20.
