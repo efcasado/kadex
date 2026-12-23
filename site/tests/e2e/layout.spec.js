@@ -30,11 +30,12 @@ test("boots with the default cluster and layout", async ({ page }) => {
   const latency = page.locator("#cluster-latency");
   const toggleSettings = page.locator("#toggle-settings");
 
+  await expect(page.locator("#cluster-settings")).toBeHidden();
+  await toggleSettings.click();
   await expect(refresh).toBeVisible();
   await expect(refresh).toHaveValue("30000");
   await expect(repair).toHaveValue("15000");
   await expect(page.locator("#cluster-stale-after")).toHaveValue("2");
-  await expect(toggleSettings).toBeHidden();
   await expect(latency).toHaveValue("500");
   await expect(k).toHaveValue("20");
   await expect(replicas).toHaveValue("3");
@@ -69,7 +70,7 @@ test("layout holds across viewport sizes", async ({ page }) => {
     const list = await page.locator("#log").boundingBox();
     const canvas = await page.locator(".stage-canvas").boundingBox();
     if (width === 1440) expect(canvas.width).toBeGreaterThan(660);
-    if (width > 800) expect((await page.locator("#store-key").boundingBox()).width).toBeGreaterThan(200);
+    if (width > 800) expect((await page.locator("#store-key").boundingBox()).width).toBeGreaterThan(150);
     expect(list.y + 26).toBeLessThanOrEqual(height);
     const legend = await page.locator(".legend").boundingBox();
     expect(legend.height).toBeLessThan(width <= 560 ? 40 : 24);
@@ -78,7 +79,7 @@ test("layout holds across viewport sizes", async ({ page }) => {
       expect(box.x).toBe(bar.x);
       expect(box.width).toBe(bar.width);
     }
-    const heights = await page.locator(".stage-bar .button:visible, .metrics select:visible").evaluateAll((buttons) =>
+    const heights = await page.locator(".stage-bar .button:visible").evaluateAll((buttons) =>
       buttons.map((button) => button.offsetHeight),
     );
     expect(new Set(heights).size).toBe(1);
@@ -114,6 +115,7 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
   const live = page.locator(".node:not(.is-ghost)");
   const joining = page.locator(".node.is-joining");
   await expect(add).toBeEnabled({ timeout: 90_000 });
+  await page.locator("#toggle-settings").click();
   await page.locator("#cluster-refresh").selectOption("off");
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();

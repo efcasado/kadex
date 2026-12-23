@@ -19,7 +19,6 @@ test("settings stay pending until reset applies them", async ({ page }) => {
   await k.selectOption("10");
   await expect(replicas).toHaveValue("10");
   await expect(replicas.locator("option")).toHaveCount(10);
-  await expect(page.locator(".settings-hint")).toBeVisible();
   const pendingRing = await page.locator(".stage-canvas").boundingBox();
   await page.locator(".site-header").click();
   await expect(k).toBeHidden();
@@ -44,19 +43,24 @@ test("settings stay pending until reset applies them", async ({ page }) => {
   await expect(toggleSettings).not.toHaveClass(/is-pending/);
 });
 
-test("mobile settings overlay the store without moving the ring or closing the inspector", async ({ page }) => {
+test("settings open over the page without moving the ring or closing the inspector", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await boot(page);
   const toggle = page.locator("#toggle-settings");
   const panel = page.locator("#cluster-settings");
   const ring = page.locator(".stage-canvas");
   const form = page.locator("#store-form");
-  for (const width of [320, 390, 560, 561, 800, 1100]) {
+  for (const width of [320, 390, 560, 561, 800, 1100, 1101, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     const before = await ring.boundingBox();
     await toggle.click();
-    await expect(form).toBeHidden();
+    // The popover covers the store row only where it sits below the settings.
+    await expect(form).toBeVisible({ visible: width > 1100 });
     await expect(panel.locator("select:visible")).toHaveCount(6);
+    const heights = await page.locator("#toggle-settings, .metrics select").evaluateAll((controls) =>
+      controls.map((control) => control.offsetHeight),
+    );
+    expect(new Set(heights).size).toBe(1);
     expect(await ring.boundingBox()).toEqual(before);
     const box = await panel.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);
@@ -74,14 +78,7 @@ test("mobile settings overlay the store without moving the ring or closing the i
   await expect(panel).toBeHidden();
   await expect(toggle).toBeFocused();
   await expect(page.locator("#inspector")).toBeVisible();
-  await toggle.click();
-  await page.setViewportSize({ width: 1101, height: 844 });
-  await expect(toggle).toBeHidden();
-  await expect(panel).toBeVisible();
-  await expect(form).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(panel).toBeHidden();
-
   await toggle.click();
   await page.locator("#cluster-replicas").selectOption("1");
   await page.locator("#cluster-latency").selectOption("0");

@@ -49,6 +49,7 @@
               <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/>
               <circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
             </svg>
+            <span>Settings</span>
           </button>
           <div class="metrics" id="cluster-settings" role="group" aria-label="Cluster settings">
             <label title="Contacts per routing bucket and maximum lookup results">
@@ -57,13 +58,13 @@
                 <option selected>20</option>
               </select>
             </label>
-            <label class="replicas" title="Target copies per write, including the first. Limited by K and available nodes.">
+            <label title="Target copies per write, including the first. Limited by K and available nodes.">
               <span>Replicas</span>
               <select id="cluster-replicas" aria-label="Replicas, target copies per write" disabled>
                 <option selected>3</option>
               </select>
             </label>
-            <label class="refresh" title="Refresh a bucket after this long without a lookup">
+            <label title="Refresh a bucket after this long without a lookup">
               <span>Refresh</span>
               <select id="cluster-refresh" aria-label="Bucket refresh interval" disabled>
                 <option value="15000">15s</option>
@@ -75,7 +76,7 @@
                 <option value="off">Off</option>
               </select>
             </label>
-            <label class="repair" title="How often each node sends its entries to the closest nodes, replacing lost copies">
+            <label title="How often each node sends its entries to the closest nodes, replacing lost copies">
               <span>Repair</span>
               <select id="cluster-repair" aria-label="Replica repair interval" disabled>
                 <option value="15000" selected>15s</option>
@@ -85,7 +86,7 @@
                 <option value="off">Off</option>
               </select>
             </label>
-            <label class="stale" title="Failed requests in a row before a node stops using a contact">
+            <label title="Failed requests in a row before a node stops using a contact">
               <span>Stale after</span>
               <select id="cluster-stale-after" aria-label="Stale after failed requests" disabled>
                 <option>1</option>
@@ -94,7 +95,7 @@
                 <option>5</option>
               </select>
             </label>
-            <label class="latency" title="One-way delay for every message">
+            <label title="One-way delay for every message">
               <span>Latency</span>
               <select id="cluster-latency" aria-label="One-way message latency" disabled>
                 <option value="0">Off</option>
@@ -106,12 +107,9 @@
                 <option value="2000">2s</option>
               </select>
             </label>
-            <div class="settings-actions">
-              <p class="settings-hint">Reset applies changes and clears stored data.</p>
-              <button class="button button-quiet" id="reset" type="button" aria-label="Reset" aria-describedby="settings-note" title="Reset the cluster and clear stored data" disabled>
-                Reset
-              </button>
-            </div>
+            <button class="button button-quiet" id="reset" type="button" aria-label="Reset" aria-describedby="settings-note" title="Reset the cluster and clear stored data" disabled>
+              Reset
+            </button>
           </div>
           <div class="stage-actions">
             <button class="button button-quiet" id="stop-node" type="button" title="Stop a random node" disabled><span aria-hidden="true">−</span> Stop node</button>
