@@ -410,7 +410,7 @@ defmodule Kadex.NodeTest do
     test "answers nodes for an expired entry", %{node_id: node_id} do
       node = start_node()
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(30), "value"})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(300), "value"})
       assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
       eventually(fn -> Store.get(store(node), id(10), now()) == :error end)
@@ -438,81 +438,90 @@ defmodule Kadex.NodeTest do
   end
 
   describe "deadline writes" do
-    test "returns the actual capped deadline, even for an unchanged transfer", %{node_id: node_id} do
-      node = start_node(expire_after: 60_000)
+    test "a repeated write keeps and acknowledges the later deadline", %{
+      node: node,
+      node_id: node_id
+    } do
       before = System.system_time(:millisecond)
-      send_as(self(), node, {:store, @request_id, id(1), id(10), before + 120_000, "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id, deadline})
-      assert deadline in (before + 60_000)..(System.system_time(:millisecond) + 60_000)
+      deadline = before + 60_000
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, ^deadline})
       assert {:value, "value", %{unix_ms: ^deadline} = expiry} = entry(node, id(10))
 
-      for type <- [:repair_value, :handoff_value], time <- [before + 5_000, before + 120_000] do
-        send_as(self(), node, {type, @request_id, id(1), id(10), time, "value"})
+      for time <- [before + 30_000, deadline] do
+        send_as(self(), node, {:store, @request_id, id(1), id(10), time, "value"})
         assert_node_sent(node, {:accepted, @request_id, ^node_id, ^deadline})
         assert {:value, "value", ^expiry} = entry(node, id(10))
       end
+
+      later = before + 120_000
+      send_as(self(), node, {:store, @request_id, id(1), id(10), later, "value"})
+      assert_node_sent(node, {:accepted, @request_id, ^node_id, ^later})
+      assert {:value, "value", %{unix_ms: ^later}} = entry(node, id(10))
     end
 
-    test "rejects expired transfers before changing data and keeps conflicts", %{
+    test "refuses expired writes before changing data and keeps conflicts", %{
       node: node,
       node_id: node_id
     } do
       deadline = System.system_time(:millisecond) + 60_000
-      send_as(self(), node, {:repair_value, @request_id, id(1), id(10), 1, "old"})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), 1, "old"})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
       assert store(node).size == 0
-      send_as(self(), node, {:handoff_value, @request_id, id(1), id(10), deadline, "value"})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline, "value"})
       assert_node_sent(node, {:accepted, @request_id, ^node_id, ^deadline})
       send_as(self(), node, {:delete, @request_id, id(1), id(10), 1})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
-      send_as(self(), node, {:repair_value, @request_id, id(1), id(10), deadline + 1, "other"})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline + 1, "other"})
       assert_node_sent(node, {:exists, @request_id, ^node_id})
-      send_as(self(), node, {:repair_tombstone, @request_id, id(1), id(10), deadline})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id, ^deadline})
-      send_as(self(), node, {:handoff_tombstone, @request_id, id(1), id(10), deadline + 1})
+      send_as(self(), node, {:delete, @request_id, id(1), id(10), deadline})
       assert_node_sent(node, {:accepted, @request_id, ^node_id, ^deadline})
       send_as(self(), node, {:store, @request_id, id(1), id(10), deadline + 1, "value"})
       assert_node_sent(node, {:deleted, @request_id, ^node_id})
     end
 
-    test "enforces admission settings on maintenance and application writes", %{node_id: node_id} do
+    test "enforces admission settings", %{node_id: node_id} do
       node = start_node(accept_deletes: false, max_value_size: 1, replication_factor: 1)
       deadline = System.system_time(:millisecond) + 60_000
 
-      for type <- [:delete, :repair_tombstone, :handoff_tombstone] do
-        send_as(self(), node, {type, @request_id, id(9), id(3), deadline})
-        assert_node_sent(node, {:refused, @request_id, ^node_id})
-      end
-
-      send_as(self(), node, {:handoff_value, @request_id, id(9), id(3), deadline, "large"})
+      send_as(self(), node, {:delete, @request_id, id(9), id(3), deadline})
+      assert_node_sent(node, {:refused, @request_id, ^node_id})
+      send_as(self(), node, {:store, @request_id, id(9), id(3), deadline, "large"})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
       meet(node, self(), id(1))
-      send_as(self(), node, {:repair_value, @request_id, id(9), id(3), deadline, "a"})
+      send_as(self(), node, {:store, @request_id, id(9), id(3), deadline, "a"})
       assert_node_sent(node, {:refused, @request_id, ^node_id})
       assert store(node).size == 0
     end
   end
 
   describe "expiring entries" do
-    test "caps a write's ttl at expire_after", %{node_id: node_id} do
-      node = start_node(expire_after: 100)
-      before = now()
+    test "keeps far deadlines, however often they are sent", %{node: node, node_id: node_id} do
+      far = deadline(:timer.hours(24 * 365))
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "value"})
-      assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
+      for message <- [
+            {:store, @request_id, id(1), id(10), far, "value"},
+            {:delete, @request_id, id(1), id(10), far}
+          ] do
+        send_as(self(), node, message)
+        assert_node_sent(node, {:accepted, @request_id, ^node_id, ^far})
+        first = entry(node, id(10))
 
-      assert {:value, "value", %{monotonic_ms: expires_at}} = entry(node, id(10))
-      assert expires_at >= before + 100
-      assert expires_at <= now() + 100
+        send_as(self(), node, message)
+        assert_node_sent(node, {:accepted, @request_id, ^node_id, ^far})
+        assert entry(node, id(10)) == first
+      end
     end
 
-    test "keeps a ttl below expire_after", %{node: node} do
+    test "expires a copy at the supplied deadline", %{node: node} do
       before = now()
+      expiry = deadline(60_000)
+      send_as(self(), node, {:store, @request_id, id(1), id(10), expiry, "value"})
+      assert_node_sent(node, {:accepted, @request_id, _node_id, ^expiry})
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(60_000), "value"})
-      assert_node_sent(node, {:accepted, @request_id, _node_id, _deadline})
+      assert {:value, "value", %{unix_ms: ^expiry, monotonic_ms: expires_at}} =
+               entry(node, id(10))
 
-      assert {:value, "value", %{monotonic_ms: expires_at}} = entry(node, id(10))
       assert_in_delta expires_at, before + 60_000, 100
     end
 
@@ -534,7 +543,7 @@ defmodule Kadex.NodeTest do
     test "sweeps on the live expiry timer and ignores stale ones", %{node_id: node_id} do
       node = start_node(expire_interval: 60_000)
 
-      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(30), "value"})
+      send_as(self(), node, {:store, @request_id, id(1), id(10), deadline(300), "value"})
       assert_node_sent(node, {:accepted, @request_id, ^node_id, _deadline})
 
       eventually(fn -> Store.get(store(node), id(10), now()) == :error end)
@@ -717,7 +726,23 @@ defmodule Kadex.NodeTest do
       end
     end
 
-    test "rejects a TTL whose deadline would overflow the wire field", %{node: node} do
+    test "sends a ttl over 24 hours unchanged", %{node: node} do
+      meet(node, self(), id(1))
+      key = id(10)
+      ttl = :timer.hours(48)
+      earliest = deadline(ttl)
+      task = Task.async(fn -> Node.put(node, key, "value", ttl: ttl, timeout: 60_000) end)
+
+      assert_node_sent(node, {:find_node, request_id, _, ^key})
+      send_as(self(), node, {:nodes, request_id, id(1), []})
+      assert_node_sent(node, {:store, write_id, _, ^key, sent, "value"})
+      assert sent in earliest..deadline(ttl)
+      assert {:value, "value", %{unix_ms: ^sent}} = entry(node, key)
+      send_as(self(), node, {:accepted, write_id, id(1), sent})
+      assert Task.await(task) == {:ok, 2}
+    end
+
+    test "rejects a ttl whose deadline would overflow the wire field", %{node: node} do
       assert_raise ArgumentError, fn ->
         Node.put(node, id(1), "", ttl: 0xFFFFFFFFFFFFFFFF, timeout: 60_000)
       end
@@ -1020,17 +1045,18 @@ defmodule Kadex.NodeTest do
       assert :sys.get_state(node).requests == %{}
     end
 
-    test "caps a local write's ttl at expire_after" do
-      node = start_node(expire_after: 100)
+    test "puts and deletes default to 24 hours", %{node: node} do
       key = id(10)
+      earliest = deadline(:timer.hours(24))
+      assert Node.put(node, key, "value", timeout: 60_000) == {:ok, 1}
+      assert {:value, "value", %{unix_ms: put_expiry}} = entry(node, key)
+      assert put_expiry >= earliest
+      assert put_expiry <= deadline(:timer.hours(24))
 
-      assert Node.put(node, key, "value", ttl: 60_000, timeout: 60_000) == {:ok, 1}
-      assert {:value, "value", %{monotonic_ms: put_expiry}} = entry(node, key)
-      assert put_expiry <= now() + 100
-
-      assert Node.delete(node, key, ttl: 60_000, timeout: 60_000) == {:ok, 1}
-      assert {:tombstone, %{monotonic_ms: delete_expiry}} = entry(node, key)
-      assert delete_expiry <= now() + 100
+      assert Node.delete(node, key, timeout: 60_000) == {:ok, 1}
+      assert {:tombstone, %{unix_ms: delete_expiry}} = entry(node, key)
+      assert delete_expiry >= put_expiry
+      assert delete_expiry <= deadline(:timer.hours(24))
     end
   end
 
@@ -1956,7 +1982,7 @@ defmodule Kadex.NodeTest do
             [transport: LocalProcess, store: {LocalProcess, []}],
             [transport: LocalProcess, max_value_size: 0],
             [transport: LocalProcess, max_values: 0],
-            [transport: LocalProcess, expire_after: 0],
+            [transport: LocalProcess, expire_after: 1_000],
             [transport: LocalProcess, expire_interval: 0],
             [transport: LocalProcess, expire_interval: 0xFFFF_FFFF],
             [transport: LocalProcess, accept_deletes: :yes]

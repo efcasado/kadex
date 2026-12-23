@@ -38,10 +38,6 @@ defmodule Kadex.Transport.UDP do
   | 10 | `exists` | none |
   | 11 | `deleted` | none |
   | 12 | `refused` | none |
-  | 13 | `repair_value` | as for `store` |
-  | 14 | `repair_tombstone` | as for `delete` |
-  | 15 | `handoff_value` | as for `store` |
-  | 16 | `handoff_tombstone` | as for `delete` |
 
   Each contact in `nodes` contains its 20-byte identifier, a family byte (`4`
   or `6`), the 4- or 16-byte address, and a 16-bit port.

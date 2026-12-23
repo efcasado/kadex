@@ -49,7 +49,9 @@
     font-size: var(--text-label);
     line-height: 11px;
   }
-  .field input { height: 19px; }
+  .field input, .field select { height: 19px; }
+  .field.ttl { width: 58px; }
+  .field.ttl::after { right: 9px; }
 
   /* Keep a 16px input on iOS to avoid focus zoom, rendered at the same 13px. */
   @supports (-webkit-touch-callout: none) {
@@ -110,7 +112,7 @@
     inset: calc(6px - var(--bar-gap)) 0 auto;
     z-index: 3;
     display: grid;
-    grid-template-columns: 0.7fr 1fr 0.85fr 1fr 1.3fr 1fr;
+    grid-template-columns: 0.7fr 1fr 1fr 1.3fr 1fr;
     gap: var(--space-sm);
     padding: 8px;
     border: 1px solid var(--line-strong);

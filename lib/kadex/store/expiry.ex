@@ -19,23 +19,14 @@ defmodule Kadex.Store.Expiry do
     %__MODULE__{unix_ms: unix_ms + ttl, monotonic_ms: monotonic_ms + ttl}
   end
 
-  @doc "Converts a peer's UTC deadline to a capped local expiry, rejecting elapsed deadlines."
-  @spec from_deadline(integer(), pos_integer(), integer(), integer()) :: t() | :expired
-  def from_deadline(deadline, cap, unix_ms, monotonic_ms) do
+  @doc "Converts a peer's UTC deadline to a local expiry, rejecting elapsed deadlines."
+  @spec from_deadline(integer(), integer(), integer()) :: t() | :expired
+  def from_deadline(deadline, unix_ms, monotonic_ms) do
     if deadline <= unix_ms do
       :expired
     else
-      start(min(deadline - unix_ms, cap), unix_ms, monotonic_ms)
+      start(deadline - unix_ms, unix_ms, monotonic_ms)
     end
-  end
-
-  @doc "Caps the writer's local copy without restarting the TTL after lookup."
-  @spec cap(t(), pos_integer(), integer(), integer()) :: t()
-  def cap(expiry, limit, unix_ms, monotonic_ms) do
-    %__MODULE__{
-      unix_ms: min(expiry.unix_ms, unix_ms + limit),
-      monotonic_ms: min(expiry.monotonic_ms, monotonic_ms + limit)
-    }
   end
 
   @doc "A pending write stops when either its TTL elapses or its UTC deadline passes."

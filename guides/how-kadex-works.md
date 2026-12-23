@@ -236,12 +236,11 @@ the same deadline. For example, if a 60-second write takes 4 seconds to
 arrive, the receiving node has at most 56 seconds left. The writer skips
 expired writes and a receiver refuses a write that arrives too late.
 
-Each node caps the remaining lifetime at its own `:expire_after` (24 hours
-by default) and acknowledges its effective deadline. This also applies
-when the writer is a holder. An application can extend a live copy by
-putting the same value again with a later deadline. A repair or handoff
-can fill a missing copy but leaves an identical live copy unchanged.
-Kadex does not yet schedule those transfers automatically.
+The default lifetime is 24 hours and there is no maximum. Each holder keeps
+the deadline it receives and acknowledges it. An application can extend a
+live copy by putting the same value again with a later deadline. Copying an
+entry with its own deadline never renews it, however often it is sent.
+Kadex does not yet copy entries between nodes automatically.
 
 `Kadex.delete/3` uses the same placement rules and gives its tombstone an
 independent deadline. A live tombstone blocks even a value with a later
@@ -251,11 +250,22 @@ a partition. A former holder outside the replica set can also serve a
 copy until it expires. Choose a tombstone lifetime long enough to cover
 outstanding copies.
 
-Keep clocks synchronized. A slow receiver can keep a new copy too long,
-and a fast receiver can discard it early. After admission the local
-monotonic clock controls expiry. A wall-clock step cannot by itself
-renew an admitted entry. The next transfer still uses the stored UTC
-deadline, so clock skew can affect admission on other nodes.
+Peers are not authenticated, and nothing limits the deadline they send. A
+hostile peer can fill a node up to its `:max_values` with entries that last
+until it restarts: tombstones, which are never evicted, or values under keys
+near the node's identifier, which give way only to nearer keys. Setting
+`:accept_deletes` to `false` stops the tombstones, but then peers cannot
+delete a value either. Run Kadex among nodes you trust.
+
+Keep clocks synchronized, and start a node only once its clock is right.
+A slow receiver keeps a new copy too long, by as much as its clock is
+behind, even if the clock is corrected later. A fast receiver can
+discard it early. After admission the local monotonic clock controls
+expiry. A wall-clock step cannot by itself renew an admitted entry. The
+next transfer still uses the stored UTC deadline, so clock skew can
+affect admission on other nodes. After a fast clock is corrected,
+putting a value again extends the local copy only once the new deadline
+passes the one it already holds.
 
 ## Joining and staying current
 

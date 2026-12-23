@@ -49,7 +49,6 @@
 }
 
 .metrics label.replicas { width: 82px; }
-.metrics label.ttl { width: 70px; }
 .metrics > div span { line-height: 11px; }
 
 .metrics label span {
@@ -72,7 +71,7 @@
   cursor: pointer;
 }
 
-.metrics option {
+.metrics option, .field option {
   background: var(--surface);
 }
 
@@ -241,6 +240,40 @@
   outline: none;
   color: var(--text);
   font: var(--text-control) var(--mono);
+}
+
+.field.ttl {
+  position: relative;
+  flex: none;
+  width: 104px;
+  cursor: pointer;
+}
+
+.field.ttl::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 5px);
+  right: 12px;
+  width: 5px;
+  height: 5px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.field select {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: calc(var(--control-height) - 2px);
+  padding: 0 14px 0 0;
+  border: none;
+  background: none;
+  outline: none;
+  color: var(--text);
+  font: var(--text-control) var(--mono);
+  cursor: pointer;
 }
 
 .split {

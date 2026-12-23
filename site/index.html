@@ -66,18 +66,6 @@
                 <option selected>3</option>
               </select>
             </label>
-            <label class="ttl" title="Lifetime of values and deletion markers, starting before lookup">
-              <span>TTL</span>
-              <select id="cluster-ttl" aria-label="Data TTL" disabled>
-                <option value="5">5s</option>
-                <option value="15">15s</option>
-                <option value="30">30s</option>
-                <option value="60">1m</option>
-                <option value="300">5m</option>
-                <option value="3600">1h</option>
-                <option value="86400" selected>24h</option>
-              </select>
-            </label>
             <label class="refresh" title="Refresh a bucket after this long without a lookup">
               <span>Refresh</span>
               <select id="cluster-refresh" aria-label="Bucket refresh interval" disabled>
@@ -131,6 +119,18 @@
             <label class="field" id="value-field">
               <span>Value</span>
               <input id="store-value" name="value" maxlength="250" value="Madrid" required spellcheck="false" />
+            </label>
+            <label class="field ttl" id="ttl-field">
+              <span>TTL</span>
+              <select id="store-ttl" name="ttl" disabled>
+                <option value="5">5s</option>
+                <option value="15">15s</option>
+                <option value="30">30s</option>
+                <option value="60">1m</option>
+                <option value="300">5m</option>
+                <option value="3600">1h</option>
+                <option value="86400" selected>24h</option>
+              </select>
             </label>
             <div class="split">
               <button class="button button-primary" id="run" type="submit" disabled>Put</button>

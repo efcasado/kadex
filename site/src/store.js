@@ -33,14 +33,24 @@ export function describeResult(action, name, result) {
   return `“${name}” stored on ${nodes}.`;
 }
 
+const DEFAULT_TTL = "86400";
+const TTL_HELP = {
+  put: "How long the value lives, starting before lookup",
+  delete: "How long the key stays blocked. An older copy can return after a short one.",
+};
+
 export function createStore({ run, focus }) {
   const form = document.getElementById("store-form");
   const key = document.getElementById("store-key");
   const value = document.getElementById("store-value");
+  const ttl = document.getElementById("store-ttl");
+  const ttlField = document.getElementById("ttl-field");
   const submit = document.getElementById("run");
   const choose = document.getElementById("choose-action");
   const menu = document.getElementById("operations");
   const records = new Map();
+  // Each action keeps its own TTL, so a short put never shortens a delete.
+  const ttls = { put: DEFAULT_TTL, delete: DEFAULT_TTL };
   let action = "put";
   let active = null;
 
@@ -55,6 +65,12 @@ export function createStore({ run, focus }) {
     submit.textContent = action[0].toUpperCase() + action.slice(1);
     document.getElementById("value-field").hidden = action !== "put";
     value.required = action === "put";
+    ttlField.hidden = action === "get";
+    if (action !== "get") {
+      ttl.value = ttls[action];
+      ttlField.title = TTL_HELP[action];
+      ttl.setAttribute("aria-label", `TTL. ${TTL_HELP[action]}`);
+    }
     for (const option of menu.children) option.setAttribute("aria-pressed", String(option.dataset.action === next));
     setMenu(false);
   }
@@ -86,6 +102,9 @@ export function createStore({ run, focus }) {
     });
   }
 
+  ttl.addEventListener("change", () => {
+    ttls[action] = ttl.value;
+  });
   key.addEventListener("input", () => {
     key.setCustomValidity(key.value.trim() ? "" : "Enter a key.");
   });
@@ -93,7 +112,8 @@ export function createStore({ run, focus }) {
     event.preventDefault();
     if (submit.disabled || !key.value.trim()) return;
     key.value = key.value.trim();
-    run(action, key.value, value.value);
+    const args = { put: [value.value, Number(ttl.value)], get: [], delete: [Number(ttl.value)] };
+    run(action, key.value, args[action]);
   });
 
   function selectKey(record) {
@@ -136,13 +156,16 @@ export function createStore({ run, focus }) {
     records.clear();
     form.reset();
     key.setCustomValidity("");
+    ttls.put = ttls.delete = DEFAULT_TTL;
     select("put");
   }
 
   function disable(disabled) {
-    submit.disabled = choose.disabled = key.disabled = value.disabled = disabled;
+    submit.disabled = choose.disabled = key.disabled = value.disabled = ttl.disabled = disabled;
     if (disabled) setMenu(false);
   }
+
+  select(action);
 
   return {
     start, entry, remove, reset, disable, selectKey,

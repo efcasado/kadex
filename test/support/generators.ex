@@ -40,21 +40,14 @@ defmodule Kadex.Generators do
         {:accepted, request_id, from, time}
       end),
       map(
-        tuple(
-          {member_of([:store, :repair_value, :handoff_value]), header, id(), deadline, binary()}
-        ),
-        fn
-          {type, {request_id, from}, key, time, value} ->
-            {type, request_id, from, key, time, value}
+        tuple({header, id(), deadline, binary()}),
+        fn {{request_id, from}, key, deadline, value} ->
+          {:store, request_id, from, key, deadline, value}
         end
       ),
       map(
-        tuple(
-          {member_of([:delete, :repair_tombstone, :handoff_tombstone]), header, id(), deadline}
-        ),
-        fn
-          {type, {request_id, from}, key, time} -> {type, request_id, from, key, time}
-        end
+        tuple({header, id(), deadline}),
+        fn {{request_id, from}, key, deadline} -> {:delete, request_id, from, key, deadline} end
       )
     ])
   end

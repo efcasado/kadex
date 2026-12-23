@@ -21,13 +21,12 @@ defmodule Kadex.Message do
   `:nodes` reply lists at most `k` pairs.
 
   The writer computes a positive 64-bit Unix deadline in milliseconds
-  before lookup. A holder refuses an elapsed deadline and caps a new
-  copy at its own `:expire_after`. Its acceptance reports the actual
-  deadline held. Malformed requests get no reply.
+  before lookup. A holder refuses an elapsed deadline, keeps any other as
+  it is, and reports the deadline it holds when it accepts. Malformed
+  requests get no reply.
 
-  `:repair_value` and `:handoff_value` use the same fields as `:store`.
-  `:repair_tombstone` and `:handoff_tombstone` use the fields of `:delete`.
-  These transfers cannot renew an identical live entry.
+  A holder of the same value or a tombstone keeps the later of the two
+  deadlines, so sending an entry again with its own deadline never renews it.
 
   `:accepted` means the node took the write, `:exists` and `:deleted` that
   the key holds another value or a tombstone, and `:refused` that the node
@@ -53,12 +52,8 @@ defmodule Kadex.Message do
   @type find_value :: {:find_value, request_id(), ID.t(), ID.t()}
   @type value :: {:value, request_id(), ID.t(), binary()}
   @type deadline :: 1..0xFFFFFFFFFFFFFFFF
-  @type store ::
-          {:store | :repair_value | :handoff_value, request_id(), ID.t(), ID.t(), deadline(),
-           binary()}
-  @type delete ::
-          {:delete | :repair_tombstone | :handoff_tombstone, request_id(), ID.t(), ID.t(),
-           deadline()}
+  @type store :: {:store, request_id(), ID.t(), ID.t(), deadline(), binary()}
+  @type delete :: {:delete, request_id(), ID.t(), ID.t(), deadline()}
   @type accepted :: {:accepted, request_id(), ID.t(), deadline()}
   @type exists :: {:exists, request_id(), ID.t()}
   @type deleted :: {:deleted, request_id(), ID.t()}

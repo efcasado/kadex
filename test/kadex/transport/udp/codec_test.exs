@@ -18,25 +18,21 @@ defmodule Kadex.Transport.UDP.CodecTest do
       time = 1_900_000_000_000
       body = <<@header::binary, @target::binary, time::64>>
 
-      for {type, tag} <- [store: 7, repair_value: 13, handoff_value: 15] do
-        message = {type, @request_id, @from, @target, time, "abc"}
-        packet = <<1, tag, body::binary, 3::32, "abc">>
-        assert Codec.encode(message) == {:ok, packet}
-        assert Codec.decode(packet) == {:ok, message}
-        assert Codec.decode(packet <> "x") == {:error, :malformed}
+      store = {:store, @request_id, @from, @target, time, "abc"}
+      packet = <<1, 7, body::binary, 3::32, "abc">>
+      assert Codec.encode(store) == {:ok, packet}
+      assert Codec.decode(packet) == {:ok, store}
+      assert Codec.decode(packet <> "x") == {:error, :malformed}
 
-        value = :binary.copy(<<0>>, 65_445)
-        assert {:ok, full} = Codec.encode(put_elem(message, 5, value))
-        assert byte_size(full) == 65_507
-        assert Codec.decode(full) == {:ok, put_elem(message, 5, value)}
-        assert Codec.encode(put_elem(message, 5, value <> "x")) == {:error, :message_too_large}
-      end
+      value = :binary.copy(<<0>>, 65_445)
+      assert {:ok, full} = Codec.encode(put_elem(store, 5, value))
+      assert byte_size(full) == 65_507
+      assert Codec.decode(full) == {:ok, put_elem(store, 5, value)}
+      assert Codec.encode(put_elem(store, 5, value <> "x")) == {:error, :message_too_large}
 
-      for {type, tag} <- [delete: 8, repair_tombstone: 14, handoff_tombstone: 16] do
-        message = {type, @request_id, @from, @target, time}
-        assert Codec.encode(message) == {:ok, <<1, tag, body::binary>>}
-        assert Codec.decode(<<1, tag, body::binary>>) == {:ok, message}
-      end
+      delete = {:delete, @request_id, @from, @target, time}
+      assert Codec.encode(delete) == {:ok, <<1, 8, body::binary>>}
+      assert Codec.decode(<<1, 8, body::binary>>) == {:ok, delete}
 
       ack = {:accepted, @request_id, @from, time}
       assert Codec.encode(ack) == {:ok, <<1, 9, @header::binary, time::64>>}
@@ -47,7 +43,7 @@ defmodule Kadex.Transport.UDP.CodecTest do
       for time <- [0, -1, 1.0, 0x1_0000_0000_0000_0000] do
         assert Codec.encode({:accepted, @request_id, @from, time}) == {:error, :invalid_message}
 
-        assert Codec.encode({:repair_value, @request_id, @from, @target, time, ""}) ==
+        assert Codec.encode({:store, @request_id, @from, @target, time, ""}) ==
                  {:error, :invalid_message}
       end
 

@@ -85,8 +85,6 @@ defmodule Kadex do
       sends or accepts in a reply. Defaults to 1,000.
     * `:max_values` - the most entries the node holds, tombstones included.
       Defaults to 10,000.
-    * `:expire_after` - default write lifetime and local cap for incoming
-      values and tombstones, in milliseconds. Defaults to 86,400,000 (24 hours).
     * `:expire_interval` - how often, in milliseconds, the node drops expired
       entries. Defaults to 60,000, one minute.
     * `:accept_deletes` - whether the node takes `DELETE` writes from peers.
@@ -189,9 +187,8 @@ defmodule Kadex do
   ## Options
 
     * `:ttl` - lifetime in milliseconds, starting before lookup. The writer
-      sends one UTC deadline to all targets. Each holder caps the remaining
-      lifetime at its own `:expire_after`. Keep peer clocks synchronized.
-      Defaults to the writer's `:expire_after`.
+      sends one UTC deadline to all targets, and each holder keeps it.
+      Defaults to 24 hours, with no maximum. Keep peer clocks synchronized.
     * `:timeout` - covers both phases, in milliseconds: the lookup gets all
       of it but one `:request_timeout`, and the stores get that last
       `:request_timeout`. It must exceed twice the request timeout. Defaults
@@ -244,7 +241,7 @@ defmodule Kadex do
 
   ## Options
 
-    * `:ttl` - as for `put/4`. Defaults to `:expire_after`.
+    * `:ttl` - as for `put/4`.
     * `:timeout` - as for `put/4`.
   """
   @spec delete(GenServer.server(), ID.t(), keyword()) ::

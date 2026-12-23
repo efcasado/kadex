@@ -24,25 +24,20 @@ defmodule Kadex.StoreTest do
   end
 
   describe "deadline admission" do
-    test "only application writes can extend a live identical value or tombstone" do
+    test "a matching write keeps the later expiry and returns it" do
       key = <<1::160>>
 
       for content <- [{:value, "value"}, :tombstone] do
         original = expiry(100)
 
-        {:ok, store, ^original} =
-          Store.write(new_store(), key, content, original, 0, :application)
+        {:ok, store, ^original} = Store.write(new_store(), key, content, original, 0)
 
-        for source <- [:repair, :handoff], time <- [50, 150] do
-          assert {:ok, ^store, ^original} =
-                   Store.write(store, key, content, expiry(time), 10, source)
+        for time <- [50, 100] do
+          assert {:ok, ^store, ^original} = Store.write(store, key, content, expiry(time), 10)
         end
 
-        assert {:ok, ^store, ^original} =
-                 Store.write(store, key, content, expiry(50), 10, :application)
-
         later = expiry(150)
-        assert {:ok, renewed, ^later} = Store.write(store, key, content, later, 10, :application)
+        assert {:ok, renewed, ^later} = Store.write(store, key, content, later, 10)
         assert renewed.size == 1
         refute Store.get(renewed, key, 100) == :error
         assert Store.get(renewed, key, 150) == :error
@@ -53,40 +48,35 @@ defmodule Kadex.StoreTest do
       store = new_store(@local_id, max_values: 1)
       {:ok, store} = Store.put(store, <<2::160>>, "live", expiry(100), 0)
 
-      for content <- [{:value, "expired"}, :tombstone],
-          source <- [:application, :repair, :handoff] do
-        assert {:error, :expired} =
-                 Store.write(store, <<1::160>>, content, expiry(50), 50, source)
-
-        assert {:error, :expired} =
-                 Store.write(store, <<2::160>>, content, expiry(50), 50, source)
+      for content <- [{:value, "expired"}, :tombstone], key <- [<<1::160>>, <<2::160>>] do
+        assert {:error, :expired} = Store.write(store, key, content, expiry(50), 50)
       end
     end
 
     test "a finite tombstone blocks delayed copies only until its own deadline" do
       key = <<1::160>>
       value = {:value, "delayed"}
-      {:ok, store, _} = Store.write(new_store(), key, :tombstone, expiry(50), 10, :handoff)
-      assert {:error, :deleted} = Store.write(store, key, value, expiry(100), 49, :repair)
-      assert {:ok, store, _} = Store.write(store, key, value, expiry(100), 50, :repair)
+      {:ok, store, _} = Store.write(new_store(), key, :tombstone, expiry(50), 10)
+      assert {:error, :deleted} = Store.write(store, key, value, expiry(100), 49)
+      assert {:ok, store, _} = Store.write(store, key, value, expiry(100), 50)
       assert Store.get(store, key, 51) == {:ok, "delayed"}
       assert Store.get(store, key, 100) == :error
     end
 
     test "clock steps cannot re-anchor a copy or shorten it on renewal" do
       original = Expiry.start(100, 1_000, -500)
-      assert Expiry.from_deadline(1_100, 200, 1_100, -450) == :expired
-      assert Expiry.from_deadline(1_100, 30, 1_020, -480) == Expiry.start(30, 1_020, -480)
+      assert Expiry.from_deadline(1_100, 1_100, -450) == :expired
+      assert Expiry.from_deadline(1_100, 1_020, -480) == Expiry.start(80, 1_020, -480)
       refute Expiry.elapsed?(original, 1_099, -401)
       assert Expiry.elapsed?(original, 900, -400)
       assert Expiry.elapsed?(original, 1_100, -450)
 
       key = <<1::160>>
       {:ok, store} = Store.put(new_store(), key, "value", original, -500)
-      backward = Expiry.from_deadline(1_100, 500, 900, -490)
+      backward = Expiry.from_deadline(1_100, 900, -490)
       assert {:ok, ^store} = Store.put(store, key, "value", backward, -490)
 
-      forward = Expiry.from_deadline(1_200, 500, 1_190, -480)
+      forward = Expiry.from_deadline(1_200, 1_190, -480)
       {:ok, store} = Store.put(store, key, "value", forward, -480)
       assert {:value, "value", %Expiry{unix_ms: 1_200, monotonic_ms: -400}} = entries(store)[key]
       assert Store.get(store, key, -401) == {:ok, "value"}
