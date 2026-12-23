@@ -17,6 +17,9 @@ defmodule Kadex.Node do
   alias Kadex.Store.Expiry
   alias Kadex.Telemetry
 
+  # A node that knows nobody tries again sooner, for example when it started
+  # before its cluster connected.
+  @alone_interval 1_000
   # Ends a run whose callback hangs. A join in a large network with many dead
   # nodes can take more than a minute.
   @bootstrap_limit 120_000
@@ -136,7 +139,7 @@ defmodule Kadex.Node do
          max_value_size: Keyword.fetch!(opts, :max_value_size),
          expire_interval: Keyword.fetch!(opts, :expire_interval),
          accept_deletes: Keyword.fetch!(opts, :accept_deletes),
-         bootstrap: opts[:bootstrap],
+         bootstrap: Keyword.get_lazy(opts, :bootstrap, fn -> default_bootstrap(transport, endpoint) end),
          bootstrap_interval: Keyword.fetch!(opts, :bootstrap_interval)
        }
        |> stamp_start()
@@ -670,6 +673,10 @@ defmodule Kadex.Node do
     %{state | refresh_timer: timer}
   end
 
+  defp default_bootstrap(transport, endpoint) do
+    if function_exported?(transport, :bootstrap, 1), do: {transport, :bootstrap, [endpoint]}
+  end
+
   defp start_bootstrap(%{bootstrap: nil} = state), do: state
   defp start_bootstrap(state), do: schedule_bootstrap(state, 0)
 
@@ -698,7 +705,12 @@ defmodule Kadex.Node do
   # Waits 75% to 125% of the interval, so nodes started together drift apart.
   defp end_bootstrap(state) do
     :erlang.cancel_timer(state.bootstrap_timer)
-    interval = state.bootstrap_interval
+
+    interval =
+      if RoutingTable.closest_to(state.table, state.id, 1) == [],
+        do: min(@alone_interval, state.bootstrap_interval),
+        else: state.bootstrap_interval
+
     delay = div(3 * interval, 4) + :rand.uniform(div(interval, 2) + 1) - 1
     schedule_bootstrap(%{state | jobs: Map.delete(state.jobs, :bootstrap)}, delay)
   end

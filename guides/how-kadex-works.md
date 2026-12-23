@@ -119,9 +119,10 @@ Kadex uses 64 bits, plenty for an ID that lives no longer than a request
 timeout or a probe.
 
 How messages travel is up to a `Kadex.Transport`, which also tells the node
-each message's sender endpoint, so the endpoint never comes from the message
-itself. `Kadex.Transport.LocalProcess` connects nodes running in one VM, and
-`Kadex.Transport.UDP` connects nodes over IPv4 or IPv6, one versioned
+each message's sender endpoint, since the message itself doesn't carry one.
+`Kadex.Transport.DistributedErlang`, the default, connects nodes in an
+Erlang cluster, `Kadex.Transport.LocalProcess` connects nodes running in one
+VM, and `Kadex.Transport.UDP` connects nodes over IPv4 or IPv6, one versioned
 datagram per message.
 
 ## Finding nodes
@@ -336,10 +337,12 @@ at a random moment, so a fleet of nodes started together doesn't refresh in
 step.
 
 A refresh only reaches nodes connected to the ones already known. To find the
-network in the first place, and again after a restart or a split, give the
-node a `:bootstrap` function that returns endpoints. The node calls it when it
-starts and then every `:bootstrap_interval`, and joins through each endpoint.
-It keeps no record of earlier runs: a peer that wasn't ready is simply tried
+network in the first place, and again after a restart or a split, a node needs
+a `:bootstrap` function that returns endpoints. `DistributedErlang` brings its
+own, which picks up to three random connected nodes that run Kadex. The node
+calls the function when it starts and then every `:bootstrap_interval`, or
+about every second while it knows nobody, and joins through each endpoint. It
+keeps no record of earlier runs: a peer that wasn't ready is simply tried
 again. After a split, joining through a node on the other side links the two
 halves, so the function should pick peers at random. With small buckets this
 can take several runs, because a peer whose bucket is full doesn't get a slot.

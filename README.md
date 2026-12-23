@@ -21,37 +21,24 @@ end
 
 ## Usage
 
-Run a node under your application's supervisor, with a `:bootstrap` function
-that returns endpoints to join through:
+Run a node under your application's supervisor:
 
 ```elixir
-# This machine's address, as listed in DNS:
-ip = {192, 168, 1, 10}
-
 children = [
-  {Kadex,
-   name: MyApp.DHT,
-   transport: Kadex.Transport.UDP,
-   transport_opts: [host: ip, port: 4040],
-   bootstrap: {MyApp.Peers, :endpoints, [ip]}}
+  {DNSCluster, query: "myapp.internal"},
+  {Kadex, name: MyApp.DHT}
 ]
-
-defmodule MyApp.Peers do
-  # Join through one random peer listed in DNS.
-  def endpoints(own_ip) do
-    ips = :inet_res.lookup(~c"myapp.internal", :in, :a) -- [own_ip]
-    for ip <- Enum.take_random(ips, 1), do: {ip, 4040}
-  end
-end
 ```
 
-The node calls the function when it starts and then every
-`:bootstrap_interval`, 30 seconds by default. So it finds peers that start
-later, joins again after a restart, and heals after a network split. Each
-endpoint costs a full join on every run, so return few, picked at random.
-The supervisor doesn't wait for the first run, so a node may still be alone
-just after it starts.
-Without `:bootstrap`, call `Kadex.join/3` yourself.
+Nodes with the same name on connected Erlang nodes find each other. Each one
+joins through a few random peers when it starts and then every
+`:bootstrap_interval`, 30 seconds by default, or every second while it knows
+nobody. So it finds peers that start later, joins again after a restart, and
+heals after a network split. The supervisor doesn't wait for the first run, so
+a node may still be alone just after it starts.
+
+A Phoenix app should also change a few defaults, or a deploy loses every value:
+see [Kadex in a Phoenix app](guides/phoenix.md).
 
 ```elixir
 # Find the contacts closest to a target identifier, nearest first:
@@ -65,10 +52,11 @@ key = Kadex.ID.from_key("users/42/avatar")
 {:ok, _count} = Kadex.delete(MyApp.DHT, key)
 ```
 
-Endpoints are transport-specific. `Kadex.Transport.LocalProcess`
-uses PIDs to connect nodes in the same VM, and `Kadex.Transport.UDP` uses
-`{ip_address, port}` endpoints to connect nodes over IPv4 or IPv6, one
-family per network.
+Endpoints are transport-specific. `Kadex.Transport.DistributedErlang`, the
+default, uses `{name, node}` to connect nodes in an Erlang cluster.
+`Kadex.Transport.LocalProcess` uses PIDs to connect nodes in the same VM, and
+`Kadex.Transport.UDP` uses `{ip_address, port}` endpoints to connect nodes over
+IPv4 or IPv6, one family per network.
 
 By default, writes target `k` copies. Set `replication_factor: 3` on each
 node to target three copies while keeping the default lookup width of 20.
@@ -107,19 +95,34 @@ closest contacts found for an arbitrary identifier.
 
 ### Over UDP
 
-`Kadex.Transport.UDP` binds to loopback and an ephemeral port by default.
-Bind to an address your peers can reach when running across machines:
+`Kadex.Transport.UDP` connects machines that don't share an Erlang cluster. It
+binds to loopback and an ephemeral port by default, so bind to an address your
+peers can reach, and give the node a `:bootstrap` function that returns
+endpoints to join through:
 
 ```elixir
-{:ok, node} =
-  Kadex.start_link(
-    transport: Kadex.Transport.UDP,
-    transport_opts: [host: {192, 168, 1, 10}, port: 4040]
-  )
+# This machine's address, as listed in DNS:
+ip = {192, 168, 1, 10}
 
-Kadex.contact(node).endpoint
-# => {{192, 168, 1, 10}, 4040}
+children = [
+  {Kadex,
+   name: MyApp.DHT,
+   transport: Kadex.Transport.UDP,
+   transport_opts: [host: ip, port: 4040],
+   bootstrap: {MyApp.Peers, :endpoints, [ip]}}
+]
+
+defmodule MyApp.Peers do
+  # Join through one random peer listed in DNS.
+  def endpoints(own_ip) do
+    ips = :inet_res.lookup(~c"myapp.internal", :in, :a) -- [own_ip]
+    for ip <- Enum.take_random(ips, 1), do: {ip, 4040}
+  end
+end
 ```
+
+Each endpoint costs a full join on every run, so return few, picked at random.
+Without `:bootstrap`, call `Kadex.join/3` yourself.
 
 To bind to `{0, 0, 0, 0}` instead, set `:advertised_host` to the address your
 peers can reach.
@@ -131,6 +134,8 @@ ignored.
 
 - [How Kadex works](guides/how-kadex-works.md) follows a node through its
   life and explains where Kadex departs from the Kademlia paper.
+- [Kadex in a Phoenix app](guides/phoenix.md) sets Kadex up in a cluster and
+  recommends settings for rolling deploys.
 - [Telemetry](guides/telemetry.md) shows how to time a lookup and lists all six
   events.
 

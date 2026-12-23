@@ -13,8 +13,8 @@ defmodule Kadex.Options do
             transport: [
               type: {:custom, __MODULE__, :validate_transport, []},
               type_doc: "`t:module/0`",
-              required: true,
-              doc: "The `Kadex.Transport` module."
+              default: Kadex.Transport.DistributedErlang,
+              doc: "The `Kadex.Transport` module. The default requires `:name`."
             ],
             transport_opts: [
               type: :keyword_list,
@@ -131,15 +131,17 @@ defmodule Kadex.Options do
             ],
             bootstrap: [
               type: {:or, [{:fun, 0}, :mfa, nil]},
-              default: nil,
               doc: """
               A function without arguments, or a `{module, function, args}` tuple, that
               returns a list of endpoints. The node calls it when it starts and then
               every `:bootstrap_interval`, and joins through each endpoint in turn.
               Return few endpoints, since each one costs a full join, and pick them at
-              random, so that a split network heals. With `nil`, joining is up to the
-              caller. See
+              random, so that a split network heals. See
               [How Kadex works](how-kadex-works.md#joining-and-staying-current).
+
+              Defaults to the transport's own function when it has one, as
+              `Kadex.Transport.DistributedErlang` does. Otherwise, or with `nil`, joining
+              is up to the caller.
 
               `start_link/1` doesn't wait for the first run. Until a run has joined,
               lookups find nobody and a `put/4` stores only locally. Start whatever the
@@ -158,12 +160,16 @@ defmodule Kadex.Options do
               default: to_timeout(second: 30),
               doc: """
               How long, in milliseconds, the node waits after a bootstrap run before the
-              next, give or take a quarter.
+              next, give or take a quarter. While it knows no other node it waits a
+              second, if that is shorter.
               """
             ],
             name: [
               type: :any,
-              doc: "Registers the node, as in `GenServer.start_link/3`."
+              doc: """
+              Registers the node, as in `GenServer.start_link/3`. Must be an atom with
+              `Kadex.Transport.DistributedErlang`.
+              """
             ]
           )
 
@@ -214,8 +220,10 @@ defmodule Kadex.Options do
   def validate_store(module), do: validate_store({module, []})
 
   defp implements?(module, behaviour) do
+    required = behaviour.behaviour_info(:callbacks) -- behaviour.behaviour_info(:optional_callbacks)
+
     is_atom(module) and Code.ensure_loaded?(module) and
-      Enum.all?(behaviour.behaviour_info(:callbacks), fn {name, arity} ->
+      Enum.all?(required, fn {name, arity} ->
         function_exported?(module, name, arity)
       end)
   end
