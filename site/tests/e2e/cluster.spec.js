@@ -23,12 +23,17 @@ test("add node joins the ring and receives copies", async ({ page }) => {
 });
 
 test("removing nodes down to one causes operation timeouts", async ({ page }) => {
-  await bootSettled(page);
+  await boot(page);
+  await page.locator("#cluster-latency").selectOption("50");
+  await page.locator("#cluster-refresh").selectOption("off");
+  await page.locator("#reset").click();
+  await expect(page.locator("#run")).toBeEnabled();
+  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+
   await run(page, "put");
   await expect(page.locator(".node.has-copy")).toHaveCount(3);
-  const holderIds = await page.locator(".node.has-copy").evaluateAll((nodes) => nodes.map((node) => node.dataset.key));
-  const holder = page.locator(`.node[data-key="${holderIds[0]}"]`);
 
+  await page.locator(".node.has-copy").first().click();
   await page.locator("#remove-node").click();
   await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(5);
   await expect(page.locator("#inspector")).toBeHidden();

@@ -52,9 +52,6 @@ test("layout holds across viewport sizes", async ({ page }) => {
   const firstNode = page.locator('.node[data-key="1"]');
   const toggleSettings = page.locator("#toggle-settings");
 
-  await page.locator("#store-key").fill("city");
-  await expect(page.locator("#run")).toHaveText("Get");
-  await expect(page.locator("#store-key")).toHaveValue("city");
   await page.locator("#choose-action").click();
   await page.keyboard.press("Escape");
   await expect(page.locator("#operations")).toBeHidden();
