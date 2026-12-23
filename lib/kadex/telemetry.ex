@@ -1,0 +1,104 @@
+defmodule Kadex.Telemetry do
+  @moduledoc false
+
+  # Emits the events that the telemetry guide describes. Their metadata is
+  # built only when a handler is attached.
+
+  alias Kadex.ID
+  alias Kadex.RoutingTable
+
+  # Runs a lookup, or a write with its lookup. `fun` returns the result and
+  # the number of queries it took.
+  def lookup(node_id, kind, reason, target, fun) do
+    metadata = %{ref: make_ref(), node_id: node_id, kind: kind, reason: reason, target: target}
+
+    :telemetry.span([:kadex, :lookup], metadata, fn ->
+      {result, queries} = fun.()
+      {result, %{queries: queries}, Map.put(metadata, :result, result)}
+    end)
+  end
+
+  def message_sent(node_id, endpoint, message, result) do
+    execute([:message, :sent], node_id, %{}, fn ->
+      endpoint |> message_metadata(message) |> Map.put(:result, result)
+    end)
+  end
+
+  def message_received(node_id, endpoint, message),
+    do: execute([:message, :received], node_id, %{}, fn -> message_metadata(endpoint, message) end)
+
+  def request_timed_out(node_id, request_id, request) do
+    duration = System.monotonic_time() - request.sent_at
+
+    execute([:request, :timeout], node_id, %{duration: duration}, fn ->
+      %{contact: request.contact, type: request.type, request_id: request_id}
+    end)
+  end
+
+  # One event for each contact that differs between two versions of a routing
+  # table, after an update for `contact`.
+  def table_changed(old, table, contact) do
+    for {peer, change} <- table_changes(old, table, contact) do
+      execute([:routing_table, :changed], table.local_id, %{}, fn ->
+        %{
+          contact: peer,
+          bucket: ID.bucket_index(table.local_id, peer.id),
+          change: change,
+          failures: RoutingTable.failures(table, peer)
+        }
+      end)
+    end
+
+    :ok
+  end
+
+  defp execute(name, node_id, measurements, metadata) do
+    :telemetry.execute_lazy([:kadex | name], fn ->
+      {:ok, {Map.put(measurements, :monotonic_time, System.monotonic_time()), Map.put(metadata.(), :node_id, node_id)}}
+    end)
+  end
+
+  defp message_metadata(endpoint, message) when tuple_size(message) >= 2 and is_atom(elem(message, 0)) do
+    %{endpoint: endpoint, type: elem(message, 0), request_id: elem(message, 1), message: message}
+  end
+
+  defp message_metadata(endpoint, message), do: %{endpoint: endpoint, type: nil, request_id: nil, message: message}
+
+  defp table_changes(old, table, %{id: id} = contact) do
+    old_bucket = RoutingTable.bucket(old, id)
+    old_waiting = RoutingTable.replacements(old, id)
+    bucket = RoutingTable.bucket(table, id)
+    waiting = RoutingTable.replacements(table, id)
+
+    if old_bucket == bucket and old_waiting == waiting,
+      do: health_changes(old, table, contact),
+      else: membership_changes(old_bucket, bucket, old_waiting, waiting)
+  end
+
+  # Free slots before filling them so subscribers never overfill a bucket.
+  defp membership_changes(old_bucket, bucket, old_waiting, waiting) do
+    removed = for peer <- old_bucket -- bucket, do: {peer, :removed}
+    dropped = for peer <- old_waiting -- waiting, peer not in bucket, do: {peer, :dropped}
+
+    entered =
+      for peer <- bucket -- old_bucket,
+          do: {peer, if(peer in old_waiting, do: :promoted, else: :added)}
+
+    queued = for peer <- waiting -- old_waiting, do: {peer, :waiting}
+
+    removed ++ dropped ++ entered ++ queued
+  end
+
+  defp health_changes(old, table, contact) do
+    before = RoutingTable.failures(old, contact)
+    now = RoutingTable.failures(table, contact)
+    turned_stale? = RoutingTable.stale?(table, contact) and not RoutingTable.stale?(old, contact)
+
+    cond do
+      now > before and turned_stale? -> [{contact, :stale}]
+      now > before -> [{contact, :failed}]
+      now < before -> [{contact, :recovered}]
+      true -> []
+    end
+  end
+end

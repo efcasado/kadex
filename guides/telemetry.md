@@ -66,9 +66,8 @@ events run in the node's process, where a slow handler delays the node.
 if it needs to call the same node. Messages and lookup results can contain
 application values, so choose which fields to log.
 
-Except for lookups, Kadex builds an event's measurements and metadata only
-when a handler is attached. It always records when requests and lookups
-start. If you subscribe
+Except for lookups, Kadex builds an event's metadata only when a handler is
+attached. It always records when requests and lookups start. If you subscribe
 during a lookup, you can get its full duration even if you missed the start.
 
 Every event includes `:monotonic_time` in its measurements and `:node_id` in

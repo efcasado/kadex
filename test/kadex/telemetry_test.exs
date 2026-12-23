@@ -4,6 +4,25 @@ defmodule Kadex.TelemetryTest do
   alias Kadex.RoutingTable
   alias Kadex.Transport.LocalProcess
 
+  defmodule ClosedTransport do
+    @moduledoc false
+    @behaviour Kadex.Transport
+
+    # LocalProcess, except that it can't deliver anything.
+
+    @impl true
+    defdelegate valid_endpoint?(endpoint), to: LocalProcess
+
+    @impl true
+    defdelegate open(opts), to: LocalProcess
+
+    @impl true
+    defdelegate handle_message(info, state), to: LocalProcess
+
+    @impl true
+    def deliver(_state, _endpoint, _message), do: {:error, :closed}
+  end
+
   @events [
     [:kadex, :message, :sent],
     [:kadex, :message, :received],
@@ -165,15 +184,30 @@ defmodule Kadex.TelemetryTest do
 
   test "untagged messages are reported without a type or request ID", %{first: id} do
     first = start_node(id)
+    test = self()
 
-    for message <- [:malformed, {42, <<1::64>>}] do
+    for message <- [:malformed, {:ping}, {42, <<1::64>>}] do
       :ok = LocalProcess.deliver(self(), first, message)
 
       assert_receive {[:kadex, :message, :received], _measurements,
-                      %{node_id: ^id, message: ^message, type: nil, request_id: nil}}
+                      %{node_id: ^id, endpoint: ^test, message: ^message, type: nil, request_id: nil}}
     end
 
     assert RoutingTable.buckets(Kadex.routing_table(first)) == []
+  end
+
+  test "a message that can't be delivered reports the reason", %{first: id} do
+    first = start_node(id, transport: ClosedTransport)
+    assert Kadex.ping(first, self()) == {:error, :timeout}
+    assert_received {[:kadex, :message, :sent], _, %{node_id: ^id, type: :ping, result: {:error, :closed}}}
+  end
+
+  test "a routing table change names the contact's bucket", %{first: id} do
+    first = start_node(id)
+    <<_prefix::3, rest::157>> = id
+    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, <<2::3, rest::157>>})
+
+    assert_receive {[:kadex, :routing_table, :changed], _, %{node_id: ^id, change: :added, bucket: 1}}
   end
 
   test "a caller looking up its own identifier is not joining", %{first: id} do
@@ -202,6 +236,11 @@ defmodule Kadex.TelemetryTest do
 
     assert_received {[:kadex, :routing_table, :changed], _measurements,
                      %{contact: ^second_contact, change: :stale, failures: 1}}
+
+    assert Kadex.find_node(first, <<1::160>>, timeout: 1_000) == []
+
+    assert_received {[:kadex, :routing_table, :changed], _measurements,
+                     %{contact: ^second_contact, change: :failed, failures: 2}}
   end
 
   test "a newcomer waits until the stale contact has left its slot", %{first: id} = ids do
