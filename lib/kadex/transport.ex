@@ -6,10 +6,19 @@ defmodule Kadex.Transport do
   `{host, port}`, while a local transport can use a PID.
 
   A transport has per-node state. The node process calls `open/1` once, owns
-  whatever it opens, such as a socket, and makes every other call itself. It
-  sends with `deliver/3`. Every mailbox message the node does not handle
-  itself, such as its own timers, goes to `handle_message/2`, which
-  recognizes the ones the transport delivered.
+  whatever it opens, such as a socket, and makes every other call but
+  `bootstrap/1` itself. It sends with `deliver/3`. Every mailbox message the
+  node does not handle itself, such as its own timers, goes to
+  `handle_message/2`, which recognizes the ones the transport delivered. An
+  exception in a call the node makes itself crashes it.
+
+  There is no callback to close a transport. A socket closes when the node, its
+  owner, exits. A process started in `open/1` should be linked to the node and
+  also monitor it, since a link alone leaves the process running when the node
+  stops normally.
+
+  The [transports guide](transports.md#building-your-own) builds a transport
+  and shows how to test it.
   """
 
   @type endpoint :: term()
@@ -25,6 +34,10 @@ defmodule Kadex.Transport do
 
   @doc """
   Returns whether the endpoint is valid for this transport.
+
+  The node also checks the endpoints that peers list in their `:nodes` replies,
+  which can be any term, and sends messages to the valid ones. So return `false`
+  instead of raising, also for endpoints this node can't send to.
   """
   @callback valid_endpoint?(endpoint()) :: boolean()
 
@@ -41,6 +54,8 @@ defmodule Kadex.Transport do
   @doc """
   Sends a message to an endpoint without waiting.
 
+  It runs in the node process, which answers nobody until it returns.
+
   Returning `:ok` means the transport accepted the message. It does not
   guarantee that the recipient received or processed it.
   """
@@ -54,6 +69,9 @@ defmodule Kadex.Transport do
   `{:ignore, state}`: messages that are not the transport's, data that does
   not decode, and the transport's own control messages, such as a UDP
   socket's `{:udp_passive, socket}`, which it handles itself.
+
+  The endpoint must be valid, since the node replies to it, and exactly the one
+  peers send to: a reply from any other endpoint than the one asked is dropped.
   """
   @callback handle_message(info :: term(), state()) ::
               {:ok, endpoint(), term(), state()} | {:ignore, state()}

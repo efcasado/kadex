@@ -53,7 +53,8 @@ defmodule Kadex do
   the Kademlia paper, and says where Kadex departs from it.
 
   The [Phoenix guide](phoenix.md) recommends settings for a Phoenix app. The
-  [telemetry guide](telemetry.md) shows how to measure a lookup and follow
+  [transports guide](transports.md) helps you choose a transport or build one.
+  The [telemetry guide](telemetry.md) shows how to measure a lookup and follow
   changes to a node's routing table.
   """
 
