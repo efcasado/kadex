@@ -283,6 +283,12 @@ can still fail after it accepted, and losing all the closest nodes within one
 interval loses the value. When you remove nodes, do it one interval apart,
 even if they joined recently.
 
+A node counts the closer nodes it knows before it takes a new key, and that
+includes dead ones it hasn't noticed yet. If `k` of them have died, it refuses
+the copy until its own requests to them fail. This takes a small `k`, or a
+replication factor close to it, and many losses near one key. A shorter
+`:refresh_interval` helps nodes notice sooner.
+
 Repairs carry tombstones too, and nodes keep those until they expire. A holder
 that a delete didn't reach drops its value when it tries to repair it. Give a
 tombstone more than one interval to live, or it can expire before that happens

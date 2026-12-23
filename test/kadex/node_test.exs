@@ -1836,6 +1836,36 @@ defmodule Kadex.NodeTest do
       end
     end
 
+    test "drops a value only in a round that every closer node accepts, each counted once" do
+      node = start_node(replication_interval: :timer.hours(24), request_timeout: 100)
+      meet(node, self(), id(8))
+      hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
+
+      {far, near_id, _far_id} = repair_to_two(node, :store)
+      for _ <- 1..2, do: reply_write(self(), node, :accepted, near_id, id(8), deadline(60_000))
+      eventually(fn -> :sys.get_state(node).lookups == %{} end)
+      assert store(node).size == 1
+
+      {_far, near_id, far_id} = repair_to_two(node, :store, far)
+      reply_write(self(), node, :accepted, near_id, id(8), deadline(60_000))
+      reply_write(far, node, :accepted, far_id, id(9), deadline(60_000))
+      eventually(fn -> store(node).size == 0 end)
+    end
+
+    test "hands a single replica over to one closer node" do
+      node = start_node(replication_interval: :timer.hours(24), replication_factor: 1)
+      meet(node, self(), id(8))
+      hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
+      start_repair(node)
+      assert_node_sent(node, {:find_node, request_id, _node_id, key})
+      send_as(self(), node, {:nodes, request_id, id(8), []})
+      assert_node_sent(node, {:store, write_id, _node_id, ^key, deadline, "value"})
+      assert store(node).size == 1
+
+      send_as(self(), node, {:accepted, write_id, id(8), deadline})
+      eventually(fn -> store(node).size == 0 end)
+    end
+
     test "keeps a tombstone that closer nodes hold", %{node: node} do
       hold(node, {:delete, @request_id, id(8), id(10), deadline(60_000)})
       {far, near_id, far_id} = repair_to_two(node, :delete)
@@ -2266,9 +2296,9 @@ defmodule Kadex.NodeTest do
 
   # Repairs id(10) while the test process and a second peer, both closer to
   # it than the node, answer the lookup. Leaves their writes unanswered.
-  defp repair_to_two(node, type) do
+  defp repair_to_two(node, type, far \\ start_peer()) do
     key = id(10)
-    far = meet(node, start_peer(), id(9))
+    meet(node, far, id(9))
     start_repair(node)
     assert_node_sent(node, {:find_node, request_id, _node_id, ^key})
     send_as(self(), node, {:nodes, request_id, id(8), []})

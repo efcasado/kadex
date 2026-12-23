@@ -4,6 +4,41 @@ defmodule Kadex.NodeClusterTest do
 
   import Kadex.Generators
 
+  defmodule SplitTransport do
+    @moduledoc false
+    @behaviour Kadex.Transport
+
+    # LocalProcess, except that messages between sides are lost while the
+    # `:network` table holds `:split`.
+
+    alias Kadex.Transport.LocalProcess
+
+    @impl true
+    defdelegate valid_endpoint?(endpoint), to: LocalProcess
+
+    @impl true
+    def open(network: network, side: side) do
+      :ets.insert(network, {self(), side})
+      {:ok, {self(), network}, self()}
+    end
+
+    @impl true
+    def deliver({owner, network}, endpoint, message) do
+      if :ets.member(network, :split) and
+           :ets.lookup_element(network, owner, 2) != :ets.lookup_element(network, endpoint, 2),
+         do: :ok,
+         else: LocalProcess.deliver(owner, endpoint, message)
+    end
+
+    @impl true
+    def handle_message(info, {owner, network}) do
+      case LocalProcess.handle_message(info, owner) do
+        {:ok, sender, message, owner} -> {:ok, sender, message, {owner, network}}
+        {:ignore, owner} -> {:ignore, {owner, network}}
+      end
+    end
+  end
+
   # Failed nodes make their supervisor log errors.
   @moduletag :capture_log
 
@@ -107,9 +142,8 @@ defmodule Kadex.NodeClusterTest do
 
         eventually(
           fn ->
-            for(id <- live, value_deadline(nodes[id]) == deadline, do: id)
-            |> MapSet.new()
-            |> then(&MapSet.subset?(MapSet.new(closest), &1))
+            held = for id <- live, value_deadline(nodes[id]) == deadline, do: id
+            Enum.sort(held) == Enum.sort(closest)
           end,
           1_000
         )
@@ -169,6 +203,85 @@ defmodule Kadex.NodeClusterTest do
     end)
   end
 
+  test "a delete on one side of a split network removes the value from both once it heals" do
+    [n1, n2, n3, n4, n5, n6] = @originals
+    network = :ets.new(:network, [:public])
+    sides = %{n6 => :left, n1 => :left, n4 => :left, n3 => :right, n5 => :right, n2 => :right}
+
+    node_opts = fn id ->
+      [
+        transport: SplitTransport,
+        transport_opts: [network: network, side: sides[id]],
+        k: 20,
+        replication_factor: 3,
+        request_timeout: 50,
+        replication_interval: 200
+      ]
+    end
+
+    with_cluster(@originals, node_opts, fn nodes ->
+      join(nodes, @originals, 1)
+      assert Node.put(nodes[n1], @key, "Madrid", ttl: 60_000) == {:ok, 3}
+      closest = [n6, n3, n5]
+      assert Enum.sort(holders(nodes, @key, "Madrid")) == Enum.sort(closest)
+
+      :ets.insert(network, {:split})
+      assert Node.delete(nodes[n1], @key, ttl: 60_000) == {:ok, 3}
+      assert Node.get(nodes[n4], @key) == {:error, :not_found}
+      assert Node.get(nodes[n2], @key) == {:ok, "Madrid"}
+
+      :ets.delete(network, :split)
+
+      # A repair in flight can bring the value back until the closest nodes
+      # all hold the tombstone.
+      eventually(
+        fn ->
+          Enum.all?(closest, &tombstone?(nodes[&1])) and
+            holders(nodes, @key, "Madrid") == []
+        end,
+        1_000
+      )
+
+      for id <- @originals, do: assert(Node.get(nodes[id], @key) == {:error, :not_found})
+    end)
+  end
+
+  test "a value outlives its holders while nodes that know only part of the network come and go" do
+    {originals, newcomers} = Enum.split(for(n <- 1..32, do: :crypto.hash(:sha, <<n>>)), 24)
+    # A node refuses a key while it counts k closer nodes, dead ones included.
+    # Refreshes let it notice the dead ones.
+    opts = [
+      k: 4,
+      replication_factor: 2,
+      request_timeout: 50,
+      stale_after: 2,
+      refresh_interval: 400,
+      replication_interval: 200
+    ]
+
+    with_cluster(originals ++ newcomers, opts, fn nodes ->
+      join(nodes, originals, 1)
+      assert Node.put(nodes[hd(originals)], @key, "Madrid", ttl: 60_000) == {:ok, 2}
+
+      known = &length(RoutingTable.closest_to(Node.routing_table(nodes[&1]), @key, 32))
+      assert Enum.all?(originals, &(known.(&1) < 23))
+
+      live =
+        Enum.reduce(newcomers, originals, fn newcomer, live ->
+          bootstrap = Enum.random(live)
+          assert Node.join(nodes[newcomer], Node.contact(nodes[bootstrap]).endpoint) == :ok
+          [holder | _] = holders(Map.take(nodes, live), @key, "Madrid")
+          Process.exit(nodes[holder], :kill)
+
+          live = [newcomer | List.delete(live, holder)]
+          eventually(fn -> length(holders(Map.take(nodes, live), @key, "Madrid")) >= 2 end, 1_000)
+          live
+        end)
+
+      for id <- live, do: eventually(fn -> Node.get(nodes[id], @key) == {:ok, "Madrid"} end)
+    end)
+  end
+
   # Swaps the three holders for newcomers one at a time, waiting with
   # `repaired` before each swap, then reads the value from a node that never
   # held it.
@@ -197,6 +310,10 @@ defmodule Kadex.NodeClusterTest do
       repaired.(nodes, live, deadline)
       Node.get(nodes[reader], @key)
     end)
+  end
+
+  defp tombstone?(node) do
+    match?({:ok, {:tombstone, _}}, Store.entry(:sys.get_state(node).store, @key, now()))
   end
 
   defp value_deadline(node) do
