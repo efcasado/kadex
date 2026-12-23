@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "elixir",
+  "bootstrap-sha": "28281ea08d5d98089cac98dd259dfc101159a460",
+  "initial-version": "0.1.0",
+  "bump-minor-pre-major": true,
+  "packages": {
+    ".": {
+      "package-name": "kadex",
+      "include-component-in-tag": false,
+      "extra-files": [
+        { "type": "generic", "path": "README.md" }
+      ],
+      "changelog-sections": [
+        { "type": "feat",     "section": "Features" },
+        { "type": "fix",      "section": "Bug Fixes" },
+        { "type": "perf",     "section": "Performance Improvements" },
+        { "type": "deps",     "section": "Dependencies" },
+        { "type": "revert",   "section": "Reverts" },
+        { "type": "docs",     "section": "Documentation" },
+        { "type": "style",    "section": "Styles" },
+        { "type": "refactor", "section": "Code Refactoring" },
+        { "type": "test",     "section": "Tests" },
+        { "type": "build",    "section": "Build System" },
+        { "type": "ci",       "section": "Continuous Integration" },
+        { "type": "chore",    "section": "Miscellaneous Chores" }
+      ]
+    }
+  }
+}

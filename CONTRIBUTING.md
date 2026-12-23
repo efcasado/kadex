@@ -40,3 +40,7 @@ mise check
 Keep each pull request focused on one contribution and include the tests and documentation it needs.
 
 We use Conventional Commits for commit messages and pull request titles, such as `feat:`, `fix:`, `docs:`, `test:`, `ci:`, and `chore:`.
+
+## Releases
+
+[release-please](https://github.com/googleapis/release-please) keeps a release pull request open with the next version and its changelog, built from the commit messages on `main`. Merging it tags the version and publishes the package to Hex. Until 1.0, a breaking change raises the minor version.

@@ -31,7 +31,7 @@ Kadex needs Elixir 1.20 or later. Add it to your `mix.exs` dependencies:
 ```elixir
 def deps do
   [
-    {:kadex, "~> 0.1.0"}
+    {:kadex, "~> 0.1.0"} # x-release-please-version
   ]
 end
 ```
