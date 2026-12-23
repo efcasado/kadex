@@ -61,6 +61,90 @@ defmodule Kadex.NodeClusterTest do
     end
   end
 
+  describe "replacing every holder of a value after its writer left" do
+    @originals for n <- 1..6, do: :crypto.hash(:sha, <<n>>)
+    @newcomers for n <- 7..9, do: :crypto.hash(:sha, <<n>>)
+    @key ID.from_key("city")
+
+    test "keeps the value and its deadline when nodes repair" do
+      replace_holders([replication_interval: 200], fn nodes, live, deadline ->
+        closest = live |> Enum.sort_by(&ID.distance(&1, @key)) |> Enum.take(3)
+
+        eventually(
+          fn ->
+            for(id <- live, value_deadline(nodes[id]) == deadline, do: id)
+            |> MapSet.new()
+            |> then(&MapSet.subset?(MapSet.new(closest), &1))
+          end,
+          1_000
+        )
+      end)
+      |> then(&assert &1 == {:ok, "Madrid"})
+    end
+
+    test "loses the value when they don't" do
+      assert replace_holders([], fn _nodes, _live, _deadline -> :ok end) == {:error, :not_found}
+    end
+  end
+
+  test "a value that a delete missed doesn't come back when the tombstones expire" do
+    opts = [k: 20, replication_factor: 3, request_timeout: 100, replication_interval: 200]
+    [newcomer | _] = Enum.sort_by(@newcomers, &ID.distance(&1, @key))
+
+    with_cluster([newcomer | @originals], opts, fn nodes ->
+      join(nodes, @originals, 1)
+      former = @originals |> Enum.sort_by(&ID.distance(&1, @key)) |> Enum.at(2)
+      assert Node.put(nodes[former], @key, "Madrid", ttl: 60_000) == {:ok, 3}
+
+      # A closer node joins and gets a copy, which leaves four.
+      assert Node.join(nodes[newcomer], Node.contact(nodes[former]).endpoint) == :ok
+      eventually(fn -> is_integer(value_deadline(nodes[newcomer])) end, 1_000)
+      assert is_integer(value_deadline(nodes[former]))
+
+      assert Node.delete(nodes[newcomer], @key, ttl: 2_000) == {:ok, 3}
+      Process.sleep(2_500)
+
+      for {_id, node} <- nodes, do: assert(value_deadline(node) == :error)
+      assert Node.get(nodes[former], @key) == {:error, :not_found}
+    end)
+  end
+
+  # Swaps the three holders for newcomers one at a time, waiting with
+  # `repaired` before each swap, then reads the value from a node that never
+  # held it.
+  defp replace_holders(opts, repaired) do
+    opts = [k: 20, replication_factor: 3, request_timeout: 100, stale_after: 1] ++ opts
+
+    with_cluster(@originals ++ @newcomers, opts, fn nodes ->
+      join(nodes, @originals, 1)
+      by_distance = Enum.sort_by(@originals, &ID.distance(&1, @key))
+      {holders, [reader, _other, writer]} = Enum.split(by_distance, 3)
+
+      assert Node.put(nodes[writer], @key, "Madrid", ttl: 60_000) == {:ok, 3}
+      deadline = value_deadline(nodes[hd(holders)])
+      Process.exit(nodes[writer], :kill)
+
+      live =
+        holders
+        |> Enum.zip(@newcomers)
+        |> Enum.reduce(@originals -- [writer], fn {holder, newcomer}, live ->
+          assert Node.join(nodes[newcomer], Node.contact(nodes[reader]).endpoint) == :ok
+          repaired.(nodes, [newcomer | live], deadline)
+          Process.exit(nodes[holder], :kill)
+          [newcomer | live] -- [holder]
+        end)
+
+      repaired.(nodes, live, deadline)
+      Node.get(nodes[reader], @key)
+    end)
+  end
+
+  defp value_deadline(node) do
+    with {:ok, {:value, _value, expiry}} <-
+           Store.entry(:sys.get_state(node).store, @key, System.monotonic_time(:millisecond)),
+         do: expiry.unix_ms
+  end
+
   test "under 20% loss lookups stay sound and dead contacts make way for waiting ones" do
     ids = for n <- 1..40, do: :crypto.hash(:sha, <<n>>)
     failed = Enum.take_every(ids, 4)

@@ -30,6 +30,7 @@ defmodule KadexSite.Network do
             k: @default_k,
             replication_factor: @default_replication_factor,
             refresh_ms: @default_refresh,
+            repair_ms: "off",
             check_ms: @default_check,
             latency_ms: @default_latency
 
@@ -72,12 +73,13 @@ defmodule KadexSite.Network do
   end
 
   def handle_call(
-        ["reset", count, k, replication_factor, refresh_ms, check_ms, latency_ms],
+        ["reset", count, k, replication_factor, refresh_ms, repair_ms, check_ms, latency_ms],
         _from,
         state
       )
       when count in 0..@max_nodes and k in 1..@max_k and replication_factor in 1..k//1 and
              (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
+             (repair_ms == "off" or repair_ms in 15_000..3_600_000) and
              check_ms in 0..900_000 and latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
     state = stop_all(state)
 
@@ -86,6 +88,7 @@ defmodule KadexSite.Network do
       | k: k,
         replication_factor: replication_factor,
         refresh_ms: refresh_ms,
+        repair_ms: repair_ms,
         check_ms: check_ms,
         latency_ms: latency_ms
     }
@@ -241,7 +244,8 @@ defmodule KadexSite.Network do
       expire_interval: :timer.seconds(1),
       alpha: @alpha,
       stale_after: 2,
-      refresh_interval: if(state.refresh_ms == "off", do: :infinity, else: state.refresh_ms),
+      refresh_interval: interval(state.refresh_ms),
+      replication_interval: interval(state.repair_ms),
       check_after: state.check_ms,
       request_timeout: request_timeout(latency)
     ]
@@ -380,11 +384,15 @@ defmodule KadexSite.Network do
       k: state.k,
       replication_factor: state.replication_factor,
       refresh_ms: state.refresh_ms,
+      repair_ms: state.repair_ms,
       check_ms: state.check_ms,
       latency_ms: state.latency_ms,
       operation_timeout_ms: operation_timeout(state.latency_ms)
     }
   end
+
+  defp interval("off"), do: :infinity
+  defp interval(ms), do: ms
 
   defp node_summary(node) do
     %{key: node.key, id: hex(node.id), joining: node.joining}

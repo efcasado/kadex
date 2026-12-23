@@ -79,6 +79,15 @@ defmodule Kadex do
       can answer before the next is due. The node looks for due buckets
       every quarter of the interval and refreshes them one at a time, so a
       bucket can wait a little longer. Defaults to 3,600,000, one hour.
+    * `:replication_interval` - how often, in milliseconds, the node sends
+      the entries it holds to the `:replication_factor` nodes closest to each
+      key, or `:infinity` to never do so. This replaces copies lost when nodes
+      leave, and never extends an entry's lifetime. It must exceed the request
+      timeout. The node sends a few entries at a time, so a round over a large
+      store can take longer than the interval, and the next one then waits.
+      Repair with a low `:replication_factor`: the traffic grows with its
+      square.
+      Defaults to `:infinity`.
     * `:store` - the `Kadex.Store` backend module, or `{module, opts}` to
       pass `opts` to its `init/1`. Defaults to `Kadex.Store.Map`.
     * `:max_value_size` - the largest value, in bytes, the node stores,
@@ -236,7 +245,8 @@ defmodule Kadex do
   local acceptance, or `{:error, :not_deleted}` when none were acknowledged.
 
   Delete is best effort. A former holder outside the selected replicas
-  keeps its copy until it expires, and a `get` that reaches it first finds
+  keeps its copy until it expires, or with `:replication_interval` set until
+  its next repair learns of the delete, and a `get` that reaches it first finds
   the value. Raises in the caller when the key or an option is invalid.
 
   ## Options

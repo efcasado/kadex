@@ -185,9 +185,11 @@ nodes by XOR distance from the responding contacts and itself. If the writer
 is one of the three, it stores one copy locally and sends two `STORE` requests.
 With only two nodes available, it targets both.
 
-Use the same replication factor across the network. A receiver uses its own
-setting to decide whether to accept a new key. It refuses if it knows at
-least that many closer contacts, excluding the writer, stale contacts and
+Use the same replication factor across the network. A receiver accepts a new
+key when it is among the `k` nodes closest to it, as far as it knows, rather
+than the three: its table may still list nodes that have left, and lookups
+search the `k` closest anyway. It refuses if it knows at least `k` closer
+contacts, excluding the writer, stale contacts and
 replacements. A held value or tombstone still follows the usual conflict
 rules. The writer counts acknowledgments and does not replace a refusing
 node with a more distant one.
@@ -240,7 +242,6 @@ The default lifetime is 24 hours and there is no maximum. Each holder keeps
 the deadline it receives and acknowledges it. An application can extend a
 live copy by putting the same value again with a later deadline. Copying an
 entry with its own deadline never renews it, however often it is sent.
-Kadex does not yet copy entries between nodes automatically.
 
 `Kadex.delete/3` uses the same placement rules and gives its tombstone an
 independent deadline. A live tombstone blocks even a value with a later
@@ -256,6 +257,32 @@ until it restarts: tombstones, which are never evicted, or values under keys
 near the node's identifier, which give way only to nearer keys. Setting
 `:accept_deletes` to `false` stops the tombstones, but then peers cannot
 delete a value either. Run Kadex among nodes you trust.
+
+### Repairing replicas
+
+Copies disappear as nodes leave, and nodes that join closer to a key start
+without one. Set `:replication_interval` on every node to repair this. Once
+per interval a node looks up each key it holds and sends the entry, with its
+own deadline, to the `:replication_factor` nodes closest to it. A value
+survives a rolling restart as long as one holder repairs it before the next
+one leaves, so between restarts wait an interval plus the time a round takes.
+
+Every holder does this on its own. There is no owner to elect, and an entry
+that a node already holds stays as it is. A node sends a few entries at a
+time, starting at a random moment within the first interval, and a round that
+outlasts the interval finishes before the next one starts. A holder that is no
+longer among the closest nodes keeps its copy, and keeps repairing it, until
+it expires.
+
+Repairs carry tombstones too, and a holder that a delete didn't reach drops
+its value when it tries to repair it. Give a tombstone more than one interval
+to live, or it can expire before that happens and the value comes back.
+
+Repair is off by default. With a replication factor of R, a key costs about
+R × (R − 1) writes per interval, plus R for each former holder: 6 writes with
+three copies, but 380 with twenty. Set a low `:replication_factor` with it.
+
+### Clocks
 
 Keep clocks synchronized, and start a node only once its clock is right.
 A slow receiver keeps a new copy too long, by as much as its clock is

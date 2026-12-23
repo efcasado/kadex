@@ -21,6 +21,9 @@ defmodule Kadex.Node do
   @default_max_values 10_000
   @default_ttl :timer.hours(24)
   @default_expire_interval 60_000
+  # A lookup that reaches a dead node waits for a request timeout, so
+  # repairing one entry at a time would crawl just when nodes leave.
+  @concurrent_repairs 10
   @max_timeout 0xFFFF_FFFF - 1_000
   # A routing table has at most 160 buckets of k contacts.
   @buckets 160
@@ -38,6 +41,8 @@ defmodule Kadex.Node do
     :check_after,
     :refresh_interval,
     :refresh_timer,
+    :replication_interval,
+    :replication_timer,
     :transport,
     :transport_state,
     :endpoint,
@@ -50,7 +55,8 @@ defmodule Kadex.Node do
     requests: %{},
     lookups: %{},
     probes: %{},
-    last_lookup: %{}
+    last_lookup: %{},
+    replication_queue: []
   ]
 
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -69,6 +75,7 @@ defmodule Kadex.Node do
         stale_after: @default_stale_after,
         check_after: @default_check_after,
         refresh_interval: @default_refresh_interval,
+        replication_interval: :infinity,
         store: Store.Map,
         max_value_size: @default_max_value_size,
         max_values: @default_max_values,
@@ -101,15 +108,20 @@ defmodule Kadex.Node do
       raise ArgumentError, "expected :replication_factor to be an integer from 1 to :k"
     end
 
-    unless opts[:refresh_interval] == :infinity or
-             (is_integer(opts[:refresh_interval]) and
-                opts[:refresh_interval] in (opts[:request_timeout] + 1)..@max_timeout//1) do
-      raise ArgumentError,
-            "expected :refresh_interval to be :infinity or above the request timeout, " <>
-              "up to #{@max_timeout} milliseconds"
-    end
-
+    validate_intervals!(opts)
     validate_store!(opts)
+  end
+
+  defp validate_intervals!(opts) do
+    for key <- [:refresh_interval, :replication_interval] do
+      unless opts[key] == :infinity or
+               (is_integer(opts[key]) and
+                  opts[key] in (opts[:request_timeout] + 1)..@max_timeout//1) do
+        raise ArgumentError,
+              "expected #{inspect(key)} to be :infinity or above the request timeout, " <>
+                "up to #{@max_timeout} milliseconds"
+      end
+    end
   end
 
   defp validate_store!(opts) do
@@ -332,6 +344,7 @@ defmodule Kadex.Node do
          request_timeout: request_timeout,
          check_after: Keyword.fetch!(opts, :check_after),
          refresh_interval: Keyword.fetch!(opts, :refresh_interval),
+         replication_interval: Keyword.fetch!(opts, :replication_interval),
          transport: transport,
          transport_state: transport_state,
          endpoint: endpoint,
@@ -343,6 +356,7 @@ defmodule Kadex.Node do
        }
        |> stamp_start()
        |> schedule_refresh()
+       |> start_replication()
        |> schedule_expiry()}
     else
       {:error, reason} -> {:stop, reason}
@@ -511,6 +525,19 @@ defmodule Kadex.Node do
   end
 
   def handle_info({:timeout, _timer, :refresh}, state), do: {:noreply, state}
+
+  def handle_info({:timeout, timer, :replicate}, %{replication_timer: timer} = state)
+      when is_reference(timer) do
+    {:noreply,
+     state
+     |> schedule_replication(state.replication_interval)
+     |> queue_entries()
+     |> replicate()}
+  end
+
+  def handle_info({:timeout, _timer, :replicate}, state), do: {:noreply, state}
+
+  def handle_info(:replicate_next, state), do: {:noreply, replicate_next(state)}
 
   def handle_info({:timeout, timer, :expire}, %{expiry_timer: timer} = state)
       when is_reference(timer) do
@@ -797,9 +824,12 @@ defmodule Kadex.Node do
 
   defp write_response(outcome, request_id, id), do: {outcome, request_id, id}
 
+  # Writers choose the `replication_factor` closest nodes. A receiver only
+  # checks that it is among the `k` closest, since it may still count nodes
+  # that left as closer.
   defp accepts_key?(state, key, writer_id, now) do
     Store.get(state.store, key, now) != :error or
-      RoutingTable.responsible?(state.table, key, writer_id, state.replication_factor)
+      RoutingTable.responsible?(state.table, key, writer_id)
   end
 
   # Sends the lookup's next queries, replacing any that cannot be delivered.
@@ -916,7 +946,9 @@ defmodule Kadex.Node do
         finish_value(state, ref, {:error, :not_found})
 
       _write ->
-        start_writes(state, ref, entry)
+        if entry.owner == :replication and held_write(state, entry.lookup.target) != entry.write,
+          do: drop_lookup(state, ref, {:error, :cancelled}),
+          else: start_writes(state, ref, entry)
     end
   end
 
@@ -948,21 +980,39 @@ defmodule Kadex.Node do
 
     with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)
 
-    drop_lookup(state, ref, result)
+    state |> forget_deleted(entry) |> drop_lookup(ref, result)
   end
+
+  # A holder that a delete didn't reach learns of it here. Dropping its copy
+  # keeps it from bringing the value back once the tombstones expire.
+  defp forget_deleted(
+         %{accept_deletes: true} = state,
+         %{owner: :replication, conflict: :deleted} = entry
+       ) do
+    key = entry.lookup.target
+
+    if held_write(state, key) == entry.write,
+      do: %{state | store: Store.drop(state.store, key)},
+      else: state
+  end
+
+  defp forget_deleted(state, _entry), do: state
 
   defp start_write(state, key, content, ttl, timeout, {caller, _tag} = from) do
     expiry = Expiry.start(ttl || @default_ttl, unix_ms(), now())
 
     if is_deadline(expiry.unix_ms) do
       owner = {:caller, from, Process.monitor(caller)}
-      kind = if content == :tombstone, do: :delete, else: :store
-      extra = %{expiry: expiry, content: content}
-      {:noreply, start_lookup(state, key, owner, timeout - state.request_timeout, kind, extra)}
+      extra = %{write: {content, expiry}}
+      timeout = timeout - state.request_timeout
+      {:noreply, start_lookup(state, key, owner, timeout, write_kind(content), extra)}
     else
       {:reply, {:argument_error, "expected :ttl to fit a 64-bit Unix deadline"}, state}
     end
   end
+
+  defp write_kind(:tombstone), do: :delete
+  defp write_kind({:value, _value}), do: :store
 
   defp start_writes(state, ref, entry) do
     Process.cancel_timer(entry.deadline_timer)
@@ -1010,12 +1060,13 @@ defmodule Kadex.Node do
   defp apply_local_write(state, ref) do
     entry = Map.fetch!(state.lookups, ref)
     key = entry.lookup.target
+    {content, expiry} = entry.write
     now = now()
 
-    if Expiry.elapsed?(entry.expiry, unix_ms(), now) do
+    if Expiry.elapsed?(expiry, unix_ms(), now) do
       state
     else
-      case write_entry(state, key, entry.content, entry.expiry, now) do
+      case write_entry(state, key, content, expiry, now) do
         {{:accepted, _expiry}, state} -> note_answer(state, ref, :accepted)
         {outcome, state} -> note_answer(state, ref, outcome)
       end
@@ -1032,8 +1083,9 @@ defmodule Kadex.Node do
 
   defp send_write(state, ref, contact) do
     entry = Map.fetch!(state.lookups, ref)
+    {_content, expiry} = entry.write
 
-    if Expiry.elapsed?(entry.expiry, unix_ms(), now()) do
+    if Expiry.elapsed?(expiry, unix_ms(), now()) do
       note_write_answer(state, ref, nil)
     else
       deliver_write(state, ref, contact, entry)
@@ -1042,11 +1094,11 @@ defmodule Kadex.Node do
 
   defp deliver_write(state, ref, contact, entry) do
     key = entry.lookup.target
-    deadline = entry.expiry.unix_ms
+    {content, %{unix_ms: deadline}} = entry.write
     request = %{owner: {:write, ref}, contact: contact}
 
     message =
-      case entry.content do
+      case content do
         {:value, value} -> &{:store, &1, state.id, key, deadline, value}
         :tombstone -> &{:delete, &1, state.id, key, deadline}
       end
@@ -1085,7 +1137,8 @@ defmodule Kadex.Node do
   end
 
   # Ending a lookup cancels its request timers without counting failures.
-  # The end of a refresh starts the next.
+  # The end of a refresh starts the next, and so does the end of a repair,
+  # after the messages already waiting.
   defp drop_lookup(state, ref, result) do
     {entry, lookups} = Map.pop!(state.lookups, ref)
     Process.cancel_timer(entry.deadline_timer)
@@ -1105,7 +1158,18 @@ defmodule Kadex.Node do
 
     requests = cancel_requests(state.requests, entry.request_ids)
     state = %{state | lookups: lookups, requests: requests}
-    if entry.owner == :refresh, do: refresh_next(state), else: state
+
+    case entry.owner do
+      :refresh ->
+        refresh_next(state)
+
+      :replication ->
+        send(self(), :replicate_next)
+        state
+
+      _caller ->
+        state
+    end
   end
 
   defp cancel_requests(requests, request_ids) do
@@ -1335,10 +1399,63 @@ defmodule Kadex.Node do
          [index | _later] <-
            due(state.last_lookup, now(), state.refresh_interval, refresh_range(state)) do
       target = ID.random_in_bucket(state.id, index)
-      timeout = min(max(@default_lookup_timeout, 2 * state.request_timeout), @max_timeout)
-      start_lookup(state, target, :refresh, timeout, :node, %{reason: :refresh})
+      extra = %{reason: :refresh}
+      start_lookup(state, target, :refresh, maintenance_timeout(state), :node, extra)
     else
       _running_or_none_due -> state
+    end
+  end
+
+  defp maintenance_timeout(state),
+    do: min(max(@default_lookup_timeout, 2 * state.request_timeout), @max_timeout)
+
+  # The first round starts at a random time within one interval, so nodes
+  # started together don't repair in step.
+  defp start_replication(%{replication_interval: :infinity} = state), do: state
+
+  defp start_replication(state),
+    do: schedule_replication(state, :rand.uniform(state.replication_interval))
+
+  defp schedule_replication(state, delay),
+    do: %{state | replication_timer: :erlang.start_timer(delay, self(), :replicate)}
+
+  # A round that outlasts the interval finishes before the next one starts.
+  defp queue_entries(%{replication_queue: []} = state),
+    do: %{state | replication_queue: Store.keys(state.store)}
+
+  defp queue_entries(state), do: state
+
+  defp replicate(state),
+    do: Enum.reduce(1..@concurrent_repairs, state, fn _slot, state -> replicate_next(state) end)
+
+  # Sends the next queued entry to the nodes closest to its key, unless
+  # enough are on their way. Entries keep their own deadlines.
+  defp replicate_next(%{replication_queue: []} = state), do: state
+
+  defp replicate_next(%{replication_queue: [key | keys]} = state) do
+    if Enum.count(state.lookups, &match?({_ref, %{owner: :replication}}, &1)) >=
+         @concurrent_repairs do
+      state
+    else
+      state = %{state | replication_queue: keys}
+
+      case held_write(state, key) do
+        {content, _expiry} = write ->
+          extra = %{reason: :replication, write: write}
+          timeout = maintenance_timeout(state)
+          start_lookup(state, key, :replication, timeout, write_kind(content), extra)
+
+        nil ->
+          replicate_next(state)
+      end
+    end
+  end
+
+  defp held_write(state, key) do
+    case Store.entry(state.store, key, now()) do
+      {:ok, {:value, value, expiry}} -> {{:value, value}, expiry}
+      {:ok, {:tombstone, expiry}} -> {:tombstone, expiry}
+      :error -> nil
     end
   end
 

@@ -3,6 +3,7 @@
   --control-height: 34px;
   --bar-gap: var(--space-lg);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--bar-gap);
   padding: 10px 0 22px;
@@ -12,6 +13,7 @@
 .stage-actions {
   display: flex;
   gap: var(--space-md);
+  margin-left: auto;
 }
 
 .metrics {
@@ -119,6 +121,7 @@
 }
 
 .metrics label.refresh, .metrics label.latency { width: 90px; }
+.metrics label.repair { width: 72px; }
 .metrics label.check { width: 118px; }
 
 #toggle-settings[aria-expanded="true"],
@@ -204,10 +207,8 @@
 
 .store-form {
   display: flex;
-  flex: 1;
+  flex: 1 1 100%;
   gap: var(--space-md);
-  max-width: 720px;
-  margin-left: auto;
   min-width: 0;
 }
 

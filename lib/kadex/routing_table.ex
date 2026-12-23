@@ -317,19 +317,6 @@ defmodule Kadex.RoutingTable do
   """
   @spec responsible?(t(), ID.t(), ID.t()) :: boolean()
   def responsible?(%__MODULE__{} = table, key, except_id) do
-    responsible?(table, key, except_id, table.k)
-  end
-
-  @doc """
-  Like `responsible?/3`, with a threshold of `replication_factor` closer
-  contacts. The threshold must be an integer between 1 and the bucket size.
-  """
-  @spec responsible?(t(), ID.t(), ID.t(), pos_integer()) :: boolean()
-  def responsible?(%__MODULE__{} = table, key, except_id, replication_factor) do
-    unless replication_factor in 1..table.k do
-      raise ArgumentError, "expected a replication factor between 1 and the bucket size"
-    end
-
     unless ID.valid?(key) do
       raise ArgumentError, "expected a 20-byte identifier"
     end
@@ -345,7 +332,7 @@ defmodule Kadex.RoutingTable do
             not stale_id?(table, &1.id))
       )
 
-    closer < replication_factor
+    closer < table.k
   end
 
   @doc """

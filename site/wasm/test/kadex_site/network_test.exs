@@ -279,9 +279,13 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "maintenance settings reach initial and later nodes, including disabled refresh" do
-    for {refresh, check} <- [{15_000, 3_750}, {3_600_000, 900_000}, {"off", 0}] do
-      assert %{snapshot: %{refresh_ms: ^refresh, check_ms: ^check}} =
-               reset(2, refresh: refresh, check: check)
+    for {refresh, repair, check} <- [
+          {15_000, "off", 3_750},
+          {3_600_000, 15_000, 900_000},
+          {"off", 300_000, 0}
+        ] do
+      assert %{snapshot: %{refresh_ms: ^refresh, repair_ms: ^repair, check_ms: ^check}} =
+               reset(2, refresh: refresh, repair: repair, check: check)
 
       add_and_wait()
       nodes = :sys.get_state(@network).nodes
@@ -292,10 +296,38 @@ defmodule KadexSite.NetworkTest do
         assert settings.refresh_interval == if(refresh == "off", do: :infinity, else: refresh)
         assert settings.check_after == check
         assert is_reference(settings.refresh_timer) == (refresh != "off")
+        assert settings.replication_interval == if(repair == "off", do: :infinity, else: repair)
       end
     end
 
-    assert %{snapshot: %{refresh_ms: 30_000, check_ms: 7_500}} = reset(1)
+    assert %{snapshot: %{refresh_ms: 30_000, repair_ms: "off", check_ms: 7_500}} = reset(1)
+  end
+
+  test "a repair replaces the copy of a stopped holder and reports it" do
+    assert %{ok: true} = reset(5, repair: 3_600_000)
+    assert %{count: 3} = put("city", "Madrid")
+    assert_receive {:kadex_trace, %{type: "operation", id: id}}
+
+    holders =
+      for _ <- 1..3 do
+        assert_receive {:kadex_trace, %{type: "entry", id: ^id, kind: "value", key: key}}
+        key
+      end
+
+    [stopped, holder, _other] = holders
+    assert %{ok: true} = call(["remove_node", stopped])
+    flush_traces()
+
+    pid = :sys.get_state(@network).nodes[holder].pid
+    send(pid, {:timeout, :sys.get_state(pid).replication_timer, :replicate})
+
+    assert_receive {:kadex_trace,
+                    %{type: "repair", key: ^holder, action: "put", id: ^id, count: 3}},
+                   3_000
+
+    received = Stream.repeatedly(&next_trace/0) |> Enum.take_while(& &1)
+    new = for %{type: "entry", kind: "value", key: key} <- received, key not in holders, do: key
+    assert [_replacement] = Enum.uniq(new)
   end
 
   test "invalid reset settings leave the current cluster and data intact" do
@@ -307,6 +339,10 @@ defmodule KadexSite.NetworkTest do
     end
 
     for k <- [0, 21, 1.5, "4"], do: assert({:error, _} = reset(0, k: k))
+
+    for repair <- [0, 14_999, 3_600_001, "on", nil] do
+      assert {:error, _} = reset(0, repair: repair)
+    end
 
     for {refresh, check} <- [
           {0, 0},
@@ -370,6 +406,7 @@ defmodule KadexSite.NetworkTest do
       Keyword.get(opts, :k, 20),
       Keyword.get(opts, :replication_factor, 3),
       Keyword.get(opts, :refresh, 30_000),
+      Keyword.get(opts, :repair, "off"),
       Keyword.get(opts, :check, 7_500),
       Keyword.get(opts, :latency, 0)
     ])
@@ -389,6 +426,14 @@ defmodule KadexSite.NetworkTest do
     inspection.buckets
     |> Enum.flat_map(fn bucket -> bucket.contacts ++ bucket.replacements end)
     |> Enum.find(&(&1.key == key))
+  end
+
+  defp next_trace do
+    receive do
+      {:kadex_trace, event} -> event
+    after
+      100 -> nil
+    end
   end
 
   defp flush_traces do

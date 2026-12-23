@@ -84,6 +84,27 @@ defmodule Kadex.StoreTest do
     end
   end
 
+  test "entry/3 returns live entries with their expiry, and keys/1 every key" do
+    {:ok, store} = Store.put(new_store(), <<1::160>>, "value", expiry(100), 0)
+    {:ok, store} = Store.delete(store, <<2::160>>, expiry(50), 0)
+
+    assert Store.entry(store, <<1::160>>, 99) == {:ok, {:value, "value", expiry(100)}}
+    assert Store.entry(store, <<2::160>>, 49) == {:ok, {:tombstone, expiry(50)}}
+    assert Store.entry(store, <<2::160>>, 50) == :error
+    assert Store.entry(store, <<3::160>>, 0) == :error
+    assert Enum.sort(Store.keys(store)) == [<<1::160>>, <<2::160>>]
+  end
+
+  test "drop/2 removes an entry without leaving a tombstone" do
+    {:ok, store} = Store.put(new_store(), <<1::160>>, "value", expiry(100), 0)
+
+    assert Store.drop(store, <<2::160>>) == store
+    assert Store.drop(store, <<1::160>>) == new_store()
+
+    assert {:ok, _store} =
+             Store.put(Store.drop(store, <<1::160>>), <<1::160>>, "other", expiry(100), 0)
+  end
+
   describe "new/3" do
     test "creates an empty store with the default limits" do
       store = new_store()
