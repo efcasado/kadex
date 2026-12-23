@@ -165,7 +165,6 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await page.locator("#toggle-settings").click();
   await latency.selectOption("50");
   await page.locator("#cluster-refresh").selectOption("15000");
-  await page.locator("#cluster-check-after").selectOption("3750");
   await reset.click();
   await expect(page.locator("#settings-note")).toBeEmpty();
   await expect(live).toHaveCount(5);

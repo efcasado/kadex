@@ -389,9 +389,10 @@ for. To **probe** a contact, the node pings it until it replies, turns
 stale, or leaves the table, and never runs two probes for one identifier at
 once.
 
-The node probes for three reasons. The first is a **liveness check**: when a
-newcomer waits for a full bucket, the node probes the contact the bucket has
-heard from least recently.
+The node probes for three reasons. The first is a **liveness check**. Every
+quarter of the refresh interval, 15 minutes by default, when the node looks
+for idle buckets, it also looks for full buckets with a newcomer waiting. In
+each one it probes the contact the bucket has heard from least recently.
 
 ```mermaid
 sequenceDiagram
@@ -400,6 +401,7 @@ sequenceDiagram
     participant H as Least recently seen contact
     N->>A: a message
     Note over A: The bucket is full, so the<br>newcomer waits in the replacement cache
+    Note over A: The refresh timer fires
     loop until the contact replies, turns stale or leaves
         A->>H: PING
     end
@@ -411,14 +413,20 @@ sequenceDiagram
     end
 ```
 
-The paper waits to probe a contact until the node has something useful to
-send it. Kadex probes when a newcomer is waiting, because that's when a slot
-is at stake, and keeps it cheap with two limits. A contact that has replied
-within `:check_after`, 15 minutes by default, the time BitTorrent's DHT
-considers a node good for, is left alone. And no check starts while a
-contact in the bucket is already being probed. Without these limits, a peer
-could invent identifiers to trigger checks at will and wear down a live
-contact of its choosing.
+A contact that answers counts as just seen, so each check moves on to the next
+one, and a dead contact always gets its turn. The paper goes further and waits
+to probe a contact until the node has something useful to send it (§4.1). But
+a lookup often finishes without asking a dead contact, which could then keep
+its slot for many hours. In
+[measurements](https://github.com/efcasado/kadex/issues/49) without these
+checks, nearly half of the slots newcomers wanted were still held by dead
+contacts 15 refresh intervals after a fifth of the network was replaced.
+
+The timer keeps probes cheap: each bucket starts at most four checks per
+interval, one at a time, however many newcomers arrive. If a newcomer could
+start one, a peer could invent identifiers to trigger checks at will and wear
+down a live contact. With `:refresh_interval` set to `:infinity` there are no
+liveness checks, and a newcomer waits until other requests to a contact fail.
 
 The second is a **recheck**. Stale contacts step back from lookups, so the
 node might never hear again from one that has recovered. The node probes a

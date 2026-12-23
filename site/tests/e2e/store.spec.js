@@ -120,7 +120,6 @@ test("TTL expires values and unblocks keys", async ({ page }) => {
   await page.locator("#cluster-k").selectOption("2");
   await expect(page.locator("#cluster-replicas")).toHaveValue("2");
   await page.locator("#cluster-refresh").selectOption("off");
-  await page.locator("#cluster-check-after").selectOption("900000");
   await page.locator("#cluster-latency").selectOption("0");
   await page.locator("#reset").click();
   await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
@@ -158,7 +157,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   const k = page.locator("#cluster-k");
   const replicas = page.locator("#cluster-replicas");
   const refresh = page.locator("#cluster-refresh");
-  const checkAfter = page.locator("#cluster-check-after");
+  const staleAfter = page.locator("#cluster-stale-after");
   const latency = page.locator("#cluster-latency");
   const settings = page.locator("#settings-note");
 
@@ -166,9 +165,9 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await expect(replicas).toHaveValue("2");
   await expect(replicas.locator("option")).toHaveCount(2);
   await refresh.selectOption("off");
-  await checkAfter.selectOption("900000");
+  await staleAfter.selectOption("5");
   await latency.selectOption("0");
-  await expect(settings).toContainText("Active K 20 · Replicas 3 · Refresh 30s · Check after 7.5s · Latency 500ms");
+  await expect(settings).toContainText("Active K 20 · Replicas 3 · Refresh 30s · Stale after 2 · Latency 500ms");
 
   await choose(page, "delete");
   await ttl.selectOption("5");
@@ -184,7 +183,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await expect(k).toHaveValue("2");
   await expect(replicas).toHaveValue("2");
   await expect(refresh).toHaveValue("off");
-  await expect(checkAfter).toHaveValue("900000");
+  await expect(staleAfter).toHaveValue("5");
   await expect(latency).toHaveValue("0");
   await expect(page.locator("[data-request] .log-duration").first()).toHaveText("0 ms");
   await expect(page.locator(".packet")).toHaveCount(0);

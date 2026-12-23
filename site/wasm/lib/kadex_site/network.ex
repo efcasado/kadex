@@ -14,7 +14,6 @@ defmodule KadexSite.Network do
   @max_ttl 86_400
   @default_refresh 30_000
   @default_repair 15_000
-  @default_check 7_500
   @default_stale_after 2
   @max_nodes 32
   @max_k 20
@@ -33,7 +32,6 @@ defmodule KadexSite.Network do
             replication_factor: @default_replication_factor,
             refresh_ms: @default_refresh,
             repair_ms: @default_repair,
-            check_ms: @default_check,
             stale_after: @default_stale_after,
             latency_ms: @default_latency
 
@@ -83,7 +81,6 @@ defmodule KadexSite.Network do
           replication_factor,
           refresh_ms,
           repair_ms,
-          check_ms,
           stale_after,
           latency_ms
         ],
@@ -93,8 +90,7 @@ defmodule KadexSite.Network do
       when count in 0..@max_nodes and k in 1..@max_k and replication_factor in 1..k//1 and
              (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
              (repair_ms == "off" or repair_ms in 15_000..3_600_000) and
-             check_ms in 0..900_000 and stale_after in 1..5 and
-             latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
+             stale_after in 1..5 and latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
     state = stop_all(state)
 
     state = %{
@@ -103,7 +99,6 @@ defmodule KadexSite.Network do
         replication_factor: replication_factor,
         refresh_ms: refresh_ms,
         repair_ms: repair_ms,
-        check_ms: check_ms,
         stale_after: stale_after,
         latency_ms: latency_ms
     }
@@ -261,7 +256,6 @@ defmodule KadexSite.Network do
       stale_after: state.stale_after,
       refresh_interval: interval(state.refresh_ms),
       replication_interval: interval(state.repair_ms),
-      check_after: state.check_ms,
       request_timeout: request_timeout(latency)
     ]
 
@@ -400,7 +394,6 @@ defmodule KadexSite.Network do
       replication_factor: state.replication_factor,
       refresh_ms: state.refresh_ms,
       repair_ms: state.repair_ms,
-      check_ms: state.check_ms,
       stale_after: state.stale_after,
       latency_ms: state.latency_ms,
       operation_timeout_ms: operation_timeout(state.latency_ms)
