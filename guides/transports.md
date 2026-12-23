@@ -171,7 +171,9 @@ defmodule MyApp.SignedUDP do
     opts = Keyword.validate!(opts, [:host, :key, port: 0])
     host = Keyword.fetch!(opts, :host)
     key = Keyword.fetch!(opts, :key)
-    buffers = [buffer: @buffer_size, recbuf: @buffer_size, sndbuf: @buffer_size]
+    buffers = [buffer: @buffer_size, sndbuf: @buffer_size]
+
+    if !(is_binary(key) and key != ""), do: raise(ArgumentError, "expected :key to be a non-empty binary")
 
     with {:ok, socket} <- :gen_udp.open(opts[:port], [:binary, ip: host, active: true] ++ buffers),
          {:ok, port} <- :inet.port(socket) do
@@ -233,7 +235,10 @@ It is an example, not a secure channel. Messages aren't encrypted. The
 signature doesn't cover the sender's address, so someone who records a datagram
 can send it again from any address and pass for its sender. Any node with the
 key can pass for any other. The key is in the node's options and state, so it
-shows up in crash reports.
+shows up in crash reports. And `active: true` puts no limit on the datagrams
+that wait in the node's mailbox, so anyone who can reach the port can flood it.
+`Kadex.Transport.UDP` takes 100 at a time, with `active: 100`, and asks for more
+when it gets `{:udp_passive, socket}`.
 
 ### Rules to follow
 
@@ -245,7 +250,8 @@ shows up in crash reports.
 - **Don't block.** The node makes every call but `bootstrap/1` in its own
   process, so a slow `deliver/3` stops it from answering peers. If sending can
   wait, for example to open a connection, hand the message to another process
-  and return `:ok`.
+  and return `:ok`. That process also keeps the connection, since `deliver/3`
+  can't change the transport's state. Only `handle_message/2` can.
 - **Don't raise on what peers send.** An exception in `deliver/3`,
   `handle_message/2` or `valid_endpoint?/1` crashes the node. Return
   `{:ignore, state}` for data that doesn't decode, even from peers you trust: a
@@ -264,10 +270,15 @@ shows up in crash reports.
   normal exit, such as `GenServer.stop/1`.
 - **Tag the messages your own processes send to the node.** They share its
   mailbox with its timers. Start them with your module's name, as in
-  `{MyApp.Transport, sender, message}`.
+  `{MyApp.Transport, sender, message}`, and use `send/2`: an unexpected
+  `GenServer.cast/2` or `GenServer.call/3` crashes the node.
+- **Leave room for the largest messages.** They are a `:store` or `:value` with
+  `:max_value_size` bytes, and a `:nodes` reply with `:k` contacts. If your
+  transport limits the size of a message, lower those options to fit.
 
 Return `{:error, reason}` from `deliver/3` when you know a message can't be
-sent. A lookup then moves on at once instead of waiting for the timeout.
+sent. If it is a request, the lookup then moves on at once instead of waiting
+for the timeout. If it is a reply, the peer isn't told and waits for its own.
 Messages are plain terms, described in `Kadex.Message`, so a transport that
 sends bytes chooses its own encoding.
 
@@ -278,12 +289,12 @@ a node:
 
 ```elixir
 test "ignores datagrams signed with another key" do
-  {:ok, state, endpoint} = SignedUDP.open(host: {127, 0, 0, 1}, key: "secret")
+  {:ok, %{socket: socket} = state, endpoint} = SignedUDP.open(host: {127, 0, 0, 1}, key: "secret")
   {:ok, stranger, _endpoint} = SignedUDP.open(host: {127, 0, 0, 1}, key: "other")
 
   :ok = SignedUDP.deliver(stranger, endpoint, {:ping, <<0::64>>, Kadex.ID.new()})
 
-  assert_receive datagram, 1_000
+  assert_receive {:udp, ^socket, _ip, _port, _packet} = datagram, 1_000
   assert SignedUDP.handle_message(datagram, state) == {:ignore, state}
 end
 ```
