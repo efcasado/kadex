@@ -986,23 +986,23 @@ defmodule Kadex.Node do
 
     with {:caller, from, _monitor} <- entry.owner, do: GenServer.reply(from, result)
 
-    state |> forget_deleted(entry) |> drop_lookup(ref, result)
+    state |> release_value(entry) |> drop_lookup(ref, result)
   end
 
-  # A holder that a delete didn't reach learns of it here. Dropping its copy
-  # keeps it from bringing the value back once the tombstones expire.
-  defp forget_deleted(
-         %{accept_deletes: true} = state,
-         %{owner: :replication, conflict: :deleted} = entry
-       ) do
+  # A repair shows a holder that its value is no longer needed: a delete that
+  # didn't reach it, or `replication_factor` closer nodes that all hold it.
+  # The closest holders never drop theirs, so that many copies remain.
+  defp release_value(state, %{owner: :replication, write: {{:value, _value}, _expiry}} = entry) do
     key = entry.lookup.target
+    deleted? = state.accept_deletes and entry.conflict == :deleted
+    replaced? = not entry.local? and entry.accepted == state.replication_factor
 
-    if held_write(state, key) == entry.write,
+    if (deleted? or replaced?) and held_write(state, key) == entry.write,
       do: %{state | store: Store.drop(state.store, key)},
       else: state
   end
 
-  defp forget_deleted(state, _entry), do: state
+  defp release_value(state, _entry), do: state
 
   defp start_write(state, key, content, ttl, timeout, {caller, _tag} = from) do
     expiry = Expiry.start(ttl || @default_ttl, unix_ms(), now())
@@ -1028,6 +1028,7 @@ defmodule Kadex.Node do
     entry =
       Map.merge(entry, %{
         phase: 2,
+        local?: local?,
         pending: length(targets),
         accepted: 0,
         conflict: nil,

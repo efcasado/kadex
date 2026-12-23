@@ -330,6 +330,38 @@ defmodule KadexSite.NetworkTest do
     assert [_replacement] = Enum.uniq(new)
   end
 
+  test "repairs move copies to closer nodes that join" do
+    assert %{ok: true} = reset(5, repair: 3_600_000)
+    assert %{count: 3} = put("city", "Madrid")
+    for _ <- 1..8, do: add_and_wait()
+    id = Kadex.ID.from_key("city")
+
+    nodes = fn -> Map.values(:sys.get_state(@network).nodes) end
+
+    holders = fn ->
+      for node <- nodes.(), id in Kadex.Store.keys(:sys.get_state(node.pid).store), do: node.key
+    end
+
+    closest =
+      nodes.()
+      |> Enum.sort_by(&Kadex.ID.distance(&1.id, id))
+      |> Enum.take(3)
+      |> Enum.map(& &1.key)
+
+    refute Enum.sort(holders.()) == Enum.sort(closest)
+
+    assert Enum.any?(1..50, fn _round ->
+             for node <- nodes.() do
+               send(node.pid, {:timeout, :sys.get_state(node.pid).replication_timer, :replicate})
+             end
+
+             Process.sleep(50)
+             Enum.sort(holders.()) == Enum.sort(closest)
+           end)
+
+    assert %{value: "Madrid"} = call(["get", "city"])
+  end
+
   test "stale after sets how many failures rule a contact out" do
     assert %{snapshot: %{stale_after: 1, nodes: [source, target]}} = reset(2, stale_after: 1)
     assert %{ok: true} = call(["remove_node", target.key])

@@ -8,6 +8,7 @@ defmodule Kadex.NodeClusterTest do
   @moduletag :capture_log
 
   alias Kadex.{ID, LossyTransport, Node, RoutingTable, Store}
+  alias Kadex.Store.Expiry
   alias Kadex.Transport.LocalProcess
 
   # Kademlia promises no exact routing tables, but with no loss and nodes
@@ -121,24 +122,49 @@ defmodule Kadex.NodeClusterTest do
     end
   end
 
+  test "a value moves to the closest nodes as the cluster grows, and a delete then removes it" do
+    opts = [k: 20, replication_factor: 3, request_timeout: 100, replication_interval: 200]
+    ids = @originals ++ @newcomers
+    closest = ids |> Enum.sort_by(&ID.distance(&1, @key)) |> Enum.take(3) |> Enum.sort()
+
+    with_cluster(ids, opts, fn nodes ->
+      join(nodes, @originals, 1)
+      assert Node.put(nodes[hd(@originals)], @key, "Madrid", ttl: 60_000) == {:ok, 3}
+      deadline = ids |> Enum.map(&value_deadline(nodes[&1])) |> Enum.find(&is_integer/1)
+      holders = fn -> for id <- ids, value_deadline(nodes[id]) == deadline, do: id end
+      refute Enum.sort(holders.()) == closest
+
+      for id <- @newcomers do
+        assert Node.join(nodes[id], Node.contact(nodes[hd(@originals)]).endpoint) == :ok
+      end
+
+      eventually(fn -> Enum.sort(holders.()) == closest end, 1_000)
+      for id <- ids, do: assert(Node.get(nodes[id], @key) == {:ok, "Madrid"})
+
+      assert Node.delete(nodes[hd(@originals)], @key, ttl: 2_000) == {:ok, 3}
+      Process.sleep(2_500)
+      assert holders.() == []
+      assert Node.get(nodes[hd(@originals)], @key) == {:error, :not_found}
+    end)
+  end
+
   test "a value that a delete missed doesn't come back when the tombstones expire" do
     opts = [k: 20, replication_factor: 3, request_timeout: 100, replication_interval: 200]
-    [newcomer | _] = Enum.sort_by(@newcomers, &ID.distance(&1, @key))
+    former = Enum.max_by(@originals, &ID.distance(&1, @key))
 
-    with_cluster([newcomer | @originals], opts, fn nodes ->
+    with_cluster(@originals, opts, fn nodes ->
       join(nodes, @originals, 1)
-      former = @originals |> Enum.sort_by(&ID.distance(&1, @key)) |> Enum.at(2)
-      assert Node.put(nodes[former], @key, "Madrid", ttl: 60_000) == {:ok, 3}
+      expiry = Expiry.start(60_000, System.system_time(:millisecond), now())
+      assert Node.delete(nodes[hd(@originals)], @key, ttl: 2_000) == {:ok, 3}
 
-      # A closer node joins and gets a copy, which leaves four.
-      assert Node.join(nodes[newcomer], Node.contact(nodes[former]).endpoint) == :ok
-      eventually(fn -> is_integer(value_deadline(nodes[newcomer])) end, 1_000)
-      assert is_integer(value_deadline(nodes[former]))
+      :sys.replace_state(nodes[former], fn state ->
+        {:ok, store} = Store.put(state.store, @key, "Madrid", expiry, now())
+        %{state | store: store}
+      end)
 
-      assert Node.delete(nodes[newcomer], @key, ttl: 2_000) == {:ok, 3}
+      eventually(fn -> value_deadline(nodes[former]) == :error end)
       Process.sleep(2_500)
-
-      for {_id, node} <- nodes, do: assert(value_deadline(node) == :error)
+      for id <- @originals, do: assert(value_deadline(nodes[id]) == :error)
       assert Node.get(nodes[former], @key) == {:error, :not_found}
     end)
   end
