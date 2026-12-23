@@ -11,7 +11,7 @@ mise install
 mise setup
 ```
 
-The tool versions are defined in [mise.toml](mise.toml).
+The tool versions are defined in [mise.toml](https://github.com/efcasado/kadex/blob/main/mise.toml).
 
 ## Verification
 

@@ -7,14 +7,31 @@
 
 Kadex is a Kademlia distributed hash table library for Elixir.
 
+## Status
+
+Kadex is alpha software. Before you use it:
+
+- **Data lives in memory.** A node that stops loses what it held, and a value
+  is gone once every node holding it has stopped. Set `:replication_interval`
+  on every node to replace lost copies. Every value also expires, after 24
+  hours by default.
+- **Nodes trust each other.** Messages are neither authenticated nor
+  encrypted. Anyone who can reach a node can read, store and delete values, so
+  run Kadex on a private network.
+- **Clocks must agree.** Values carry the time they expire, so keep the clocks
+  of all nodes synchronized.
+- **Things will change.** Until 1.0, a new minor version can change the API and
+  the UDP wire format. Run the same version on every node, and read the
+  [changelog](CHANGELOG.md) before you upgrade.
+
 ## Installation
 
-Add Kadex to your `mix.exs` dependencies:
+Kadex needs Elixir 1.20 or later. Add it to your `mix.exs` dependencies:
 
 ```elixir
 def deps do
   [
-    {:kadex, github: "efcasado/kadex", branch: "main"}
+    {:kadex, "~> 0.1.0"}
   ]
 end
 ```
@@ -136,7 +153,8 @@ ignored.
 
 ## Development
 
-Install [mise](https://mise.jdx.dev/). Tool versions are defined in [mise.toml](mise.toml).
+Install [mise](https://mise.jdx.dev/). Tool versions are defined in
+[mise.toml](https://github.com/efcasado/kadex/blob/main/mise.toml).
 
 ```sh
 mise install
