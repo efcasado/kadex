@@ -122,8 +122,7 @@ defmodule Kadex.NodeClusterTest do
   defp mark_stale(node, contacts) do
     :sys.replace_state(node, fn state ->
       Enum.reduce(contacts, state, fn contact, state ->
-        {:stale, table} = RoutingTable.record_failure(state.table, contact, now())
-        %{state | table: table}
+        %{state | table: RoutingTable.record_failure(state.table, contact, now())}
       end)
     end)
   end

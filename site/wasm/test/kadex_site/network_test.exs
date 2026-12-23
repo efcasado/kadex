@@ -60,7 +60,7 @@ defmodule KadexSite.NetworkTest do
       %{state | last_lookup: Map.new(state.last_lookup, fn {index, at} -> {index, at - 60_000} end)}
     end)
 
-    send(pid, {:timeout, :sys.get_state(pid).refresh_timer, :refresh})
+    send(pid, :refresh)
     assert_receive {:kadex_trace, %{kind: "FIND_NODE", context: "refresh"}}, 1_000
 
     assert %{ok: true} = call(["remove_node", target.key])
@@ -369,7 +369,6 @@ defmodule KadexSite.NetworkTest do
       for {_key, node} <- nodes do
         settings = :sys.get_state(node.pid)
         assert settings.refresh_interval == if(refresh == "off", do: :infinity, else: refresh)
-        assert is_reference(settings.refresh_timer) == (refresh != "off")
         assert settings.replication_interval == if(repair == "off", do: :infinity, else: repair)
       end
     end
@@ -393,7 +392,7 @@ defmodule KadexSite.NetworkTest do
     flush_traces()
 
     pid = :sys.get_state(@network).nodes[holder].pid
-    send(pid, {:timeout, :sys.get_state(pid).replication_timer, :replicate})
+    send(pid, :replicate)
 
     assert_receive {:kadex_trace, %{kind: "FIND_NODE", from: ^holder, target_id: ^id, context: "repair"}}, 1_000
     assert_receive {:kadex_trace, %{kind: "STORE", from: ^holder, target_id: ^id, context: "repair"}}, 3_000
@@ -425,7 +424,7 @@ defmodule KadexSite.NetworkTest do
 
     assert Enum.any?(1..50, fn _round ->
              for node <- nodes.() do
-               send(node.pid, {:timeout, :sys.get_state(node.pid).replication_timer, :replicate})
+               send(node.pid, :replicate)
              end
 
              Process.sleep(50)

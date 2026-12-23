@@ -117,9 +117,7 @@ defmodule Kadex.Store do
   """
   @spec new(ID.t(), {module(), backend_state()}, max_values: pos_integer()) :: t()
   def new(local_id, {backend, backend_state}, opts \\ []) do
-    if !ID.valid?(local_id) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+    ID.validate!(local_id)
 
     if !valid_backend?(backend) do
       raise ArgumentError, "expected a valid store backend module"
@@ -211,9 +209,7 @@ defmodule Kadex.Store do
   @spec write(t(), ID.t(), content(), Expiry.t(), now :: integer()) ::
           {:ok, t(), Expiry.t()} | {:error, :exists | :deleted | :full | :expired}
   def write(%__MODULE__{} = store, key, content, expiry, now) when is_struct(expiry, Expiry) and is_integer(now) do
-    if !ID.valid?(key) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+    ID.validate!(key)
 
     if !(content == :tombstone or match?({:value, value} when is_binary(value), content)) do
       raise ArgumentError, "expected a binary value"
@@ -233,7 +229,7 @@ defmodule Kadex.Store do
 
       {:ok, entry} ->
         if expired?(entry, now) do
-          put_entry(store, key, new_entry(content, expiry), store.size)
+          put_entry(store, key, new_entry(content, expiry))
         else
           write_live(store, key, content, entry, expiry)
         end
@@ -264,9 +260,7 @@ defmodule Kadex.Store do
   """
   @spec get(t(), ID.t(), now :: integer()) :: {:ok, binary()} | :deleted | :error
   def get(%__MODULE__{} = store, key, now) when is_integer(now) do
-    if !ID.valid?(key) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+    ID.validate!(key)
 
     case entry(store, key, now) do
       {:ok, {:value, value, _expiry}} -> {:ok, value}
@@ -315,76 +309,50 @@ defmodule Kadex.Store do
   defp new_entry(:tombstone, expiry), do: {:tombstone, expiry}
 
   defp write_live(store, key, {:value, value}, {:value, stored, current}, expiry) when stored == value,
-    do: put_entry(store, key, {:value, stored, Expiry.later(current, expiry)}, store.size)
+    do: put_entry(store, key, {:value, stored, Expiry.later(current, expiry)})
 
   defp write_live(_store, _key, {:value, _}, {:value, _, _}, _expiry), do: {:error, :exists}
   defp write_live(_store, _key, {:value, _}, {:tombstone, _}, _expiry), do: {:error, :deleted}
 
   defp write_live(store, key, :tombstone, {:tombstone, current}, expiry),
-    do: put_entry(store, key, {:tombstone, Expiry.later(current, expiry)}, store.size)
+    do: put_entry(store, key, {:tombstone, Expiry.later(current, expiry)})
 
-  defp write_live(store, key, :tombstone, {:value, _, _}, expiry),
-    do: put_entry(store, key, {:tombstone, expiry}, store.size)
+  defp write_live(store, key, :tombstone, {:value, _, _}, expiry), do: put_entry(store, key, {:tombstone, expiry})
 
   defp insert_entry(store, key, entry, now) do
-    if store.size < store.max_values do
-      put_entry(store, key, entry, store.size + 1)
-    else
-      with {:ok, store} <- make_room(store, key, now) do
-        put_entry(store, key, entry, store.size + 1)
-      end
-    end
+    with {:ok, store} <- make_room(store, key, now),
+         do: put_entry(%{store | size: store.size + 1}, key, entry)
   end
+
+  defp make_room(store, _key, _now) when store.size < store.max_values, do: {:ok, store}
 
   defp make_room(store, key, now) do
     store = expire(store, now)
-
-    if store.size < store.max_values do
-      {:ok, store}
-    else
-      evict_farthest(store, key, now)
-    end
+    if store.size < store.max_values, do: {:ok, store}, else: evict_farthest(store, key, now)
   end
 
-  defp evict_farthest(store, key, now) do
-    case farthest_value(store, now) do
-      nil ->
-        {:error, :full}
+  # The new key competes with the live values for the room.
+  defp evict_farthest(store, new_key, now) do
+    farthest =
+      store.backend.fold(store.backend_state, {ID.distance(store.local_id, new_key), new_key}, fn
+        {key, {:value, _value, expiry}}, farthest when expiry.monotonic_ms > now ->
+          max(farthest, {ID.distance(store.local_id, key), key})
 
-      farthest ->
-        if ID.distance(store.local_id, farthest) > ID.distance(store.local_id, key) do
-          {:ok, delete_entry(store, farthest)}
-        else
-          {:error, :full}
-        end
-    end
-  end
-
-  defp farthest_value(store, now) do
-    store.backend.fold(store.backend_state, nil, fn
-      {key, {:value, _value, expiry}}, farthest when expiry.monotonic_ms > now ->
-        if farthest == nil or
-             ID.distance(store.local_id, key) > ID.distance(store.local_id, farthest) do
-          key
-        else
+        _tombstone_or_expired, farthest ->
           farthest
-        end
+      end)
 
-      {_key, _entry}, farthest ->
-        farthest
-    end)
+    case farthest do
+      {_distance, ^new_key} -> {:error, :full}
+      {_distance, key} -> {:ok, delete_entry(store, key)}
+    end
   end
 
   defp fetch(store, key), do: store.backend.get(store.backend_state, key)
 
-  defp put_entry(store, key, entry, size) do
-    updated = %{
-      store
-      | backend_state: store.backend.put(store.backend_state, key, entry),
-        size: size
-    }
-
-    {:ok, updated, entry_expiry(entry)}
+  defp put_entry(store, key, entry) do
+    store = %{store | backend_state: store.backend.put(store.backend_state, key, entry)}
+    {:ok, store, entry_expiry(entry)}
   end
 
   defp delete_entry(store, key) do

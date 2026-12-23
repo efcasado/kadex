@@ -8,6 +8,9 @@ defmodule Kadex.Node do
 
   use GenServer
 
+  import Kadex.ID, only: [is_id: 1]
+  import Kadex.Message, only: [is_deadline: 1, is_request_id: 1]
+
   alias Kadex.Contact
   alias Kadex.ID
   alias Kadex.Maintenance
@@ -20,14 +23,10 @@ defmodule Kadex.Node do
   # A node that knows nobody tries again sooner, for example when it started
   # before its cluster connected.
   @alone_interval 1_000
-  # Ends a run whose callback hangs. A join in a large network with many dead
-  # nodes can take more than a minute.
-  @bootstrap_limit 120_000
   # A routing table has at most 160 buckets of k contacts.
   @buckets 160
 
-  defguardp is_deadline(deadline) when is_integer(deadline) and deadline in 1..0xFFFFFFFFFFFFFFFF
-  defguardp is_request_id(request_id) when is_binary(request_id) and byte_size(request_id) == 8
+  defguardp is_request(request_id, sender_id) when is_request_id(request_id) and is_id(sender_id)
 
   defstruct [
     :id,
@@ -36,9 +35,7 @@ defmodule Kadex.Node do
     :alpha,
     :request_timeout,
     :refresh_interval,
-    :refresh_timer,
     :replication_interval,
-    :replication_timer,
     :transport,
     :transport_state,
     :endpoint,
@@ -47,15 +44,13 @@ defmodule Kadex.Node do
     :max_value_size,
     :expire_interval,
     :accept_deletes,
-    :expiry_timer,
     :bootstrap,
     :bootstrap_interval,
-    :bootstrap_timer,
     :task_supervisor,
+    :last_lookup,
     jobs: %{},
     requests: %{},
-    probes: %{},
-    last_lookup: %{}
+    probes: %{}
   ]
 
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -87,8 +82,8 @@ defmodule Kadex.Node do
   # Writes to the node's own store. The response is like that of a peer. The
   # deadline is in Unix time, since the caller may run in another VM, with
   # another monotonic clock.
-  def send_write(node, key, content, unix_ms, label, pending),
-    do: :gen_server.send_request(node, {:write, key, content, unix_ms}, label, pending)
+  def send_write(node, key, content, deadline, label, pending),
+    do: :gen_server.send_request(node, {:write, key, content, deadline}, label, pending)
 
   def keys(node), do: GenServer.call(node, :keys, :infinity)
 
@@ -106,47 +101,32 @@ defmodule Kadex.Node do
     transport = Keyword.fetch!(opts, :transport)
     id = opts[:id] || ID.new()
 
-    with {:ok, transport_state, endpoint} <-
-           transport.open(Keyword.fetch!(opts, :transport_opts)),
+    with {:ok, transport_state, endpoint} <- transport.open(Keyword.fetch!(opts, :transport_opts)),
          {:ok, store} <- open_store(opts, id) do
-      k = Keyword.fetch!(opts, :k)
-      request_timeout = Keyword.fetch!(opts, :request_timeout)
-
-      table =
-        RoutingTable.new(id,
-          k: k,
-          stale_after: Keyword.fetch!(opts, :stale_after),
-          failure_window: request_timeout
-        )
-
+      table_opts = [k: opts[:k], stale_after: opts[:stale_after], failure_window: opts[:request_timeout]]
       {:ok, supervisor} = Task.Supervisor.start_link()
 
-      {:ok,
-       %__MODULE__{
-         id: id,
-         k: k,
-         replication_factor: Keyword.fetch!(opts, :replication_factor),
-         alpha: Keyword.fetch!(opts, :alpha),
-         request_timeout: request_timeout,
-         refresh_interval: Keyword.fetch!(opts, :refresh_interval),
-         replication_interval: Keyword.fetch!(opts, :replication_interval),
-         task_supervisor: supervisor,
-         transport: transport,
-         transport_state: transport_state,
-         endpoint: endpoint,
-         table: table,
-         store: store,
-         max_value_size: Keyword.fetch!(opts, :max_value_size),
-         expire_interval: Keyword.fetch!(opts, :expire_interval),
-         accept_deletes: Keyword.fetch!(opts, :accept_deletes),
-         bootstrap: Keyword.get_lazy(opts, :bootstrap, fn -> default_bootstrap(transport, endpoint) end),
-         bootstrap_interval: Keyword.fetch!(opts, :bootstrap_interval)
-       }
-       |> stamp_start()
-       |> schedule_refresh()
-       |> start_replication()
-       |> schedule_expiry()
-       |> start_bootstrap()}
+      # Takes the options that are also fields, then sets the other fields.
+      state =
+        __MODULE__
+        |> struct(opts)
+        |> struct!(
+          id: id,
+          transport_state: transport_state,
+          endpoint: endpoint,
+          table: RoutingTable.new(id, table_opts),
+          store: store,
+          task_supervisor: supervisor,
+          bootstrap: Keyword.get_lazy(opts, :bootstrap, fn -> default_bootstrap(transport, endpoint) end),
+          last_lookup: first_lookups(opts[:refresh_interval])
+        )
+
+      schedule_refresh(state)
+      schedule_first_repair(state)
+      schedule(:expire, state.expire_interval)
+      if state.bootstrap, do: schedule(:bootstrap, 0)
+
+      {:ok, state}
     else
       {:error, reason} -> {:stop, reason}
     end
@@ -206,24 +186,18 @@ defmodule Kadex.Node do
   end
 
   def handle_call(:refresh_target, _from, state) do
-    case due(state.last_lookup, now(), state.refresh_interval, refresh_range(state)) do
-      [index | _later] -> {:reply, ID.random_in_bucket(state.id, index), state}
-      [] -> {:reply, nil, state}
-    end
+    now = now()
+    index = Enum.find(refresh_range(state), &(now - state.last_lookup[&1] >= state.refresh_interval))
+    {:reply, index && ID.random_in_bucket(state.id, index), state}
   end
 
   def handle_call(:keys, _from, state), do: {:reply, Store.keys(state.store), state}
   def handle_call({:entry, key}, _from, state), do: {:reply, held_write(state, key), state}
 
-  def handle_call({:write, key, content, unix_ms}, _from, state) do
-    now = now()
-
-    with %Expiry{} = expiry <- Expiry.from_deadline(unix_ms, unix_ms(), now),
-         {{:accepted, _expiry}, state} <- write_entry(state, key, content, expiry, now) do
-      {:reply, :accepted, state}
-    else
-      :expired -> {:reply, :refused, state}
-      {outcome, state} -> {:reply, outcome, state}
+  def handle_call({:write, key, content, deadline}, _from, state) do
+    case write_entry(state, key, content, deadline) do
+      {{:accepted, _deadline}, state} -> {:reply, :accepted, state}
+      {refusal, state} -> {:reply, refusal, state}
     end
   end
 
@@ -257,47 +231,34 @@ defmodule Kadex.Node do
   # The reply came just before the timeout.
   def handle_info({:request_timeout, _request_id}, state), do: {:noreply, state}
 
-  def handle_info({:timeout, timer, :refresh}, %{refresh_timer: timer} = state) when is_reference(timer) do
-    {:noreply, state |> schedule_refresh() |> probe_oldest() |> run_job(:refresh, &Maintenance.refresh/1)}
+  def handle_info(:refresh, state) when state.refresh_interval != :infinity do
+    schedule_refresh(state)
+    {:noreply, state |> probe_oldest() |> run_job(:refresh, &Maintenance.refresh/1)}
   end
 
-  def handle_info({:timeout, timer, :replicate}, %{replication_timer: timer} = state) when is_reference(timer) do
-    {:noreply,
-     state
-     |> schedule_replication(state.replication_interval)
-     |> run_job(:replicate, &Maintenance.repair/1)}
+  def handle_info(:replicate, state) when state.replication_interval != :infinity do
+    schedule(:replicate, state.replication_interval)
+    {:noreply, run_job(state, :replicate, &Maintenance.repair/1)}
   end
 
-  def handle_info({:timeout, timer, :expire}, %{expiry_timer: timer} = state) when is_reference(timer) do
-    {:noreply, state |> sweep_expired() |> schedule_expiry()}
+  def handle_info(:expire, state) do
+    schedule(:expire, state.expire_interval)
+    {:noreply, %{state | store: Store.expire(state.store, now())}}
   end
 
-  def handle_info({:timeout, timer, :bootstrap}, %{bootstrap_timer: timer} = state) when is_reference(timer) do
-    {:noreply, run_bootstrap(state)}
+  def handle_info(:bootstrap, state) when state.bootstrap != nil do
+    callback = state.bootstrap
+    {:noreply, run_job(state, :bootstrap, &Maintenance.bootstrap(&1, callback))}
   end
-
-  def handle_info({:timeout, timer, :bootstrap_limit}, %{bootstrap_timer: timer} = state) when is_reference(timer) do
-    :logger.warning("Kadex stopped a bootstrap run after #{@bootstrap_limit} ms")
-    {pid, _monitor} = state.jobs.bootstrap
-    Process.exit(pid, :kill)
-    {:noreply, state}
-  end
-
-  def handle_info({:timeout, _timer, kind}, state)
-      when kind in [:refresh, :replicate, :expire, :bootstrap, :bootstrap_limit], do: {:noreply, state}
 
   # A job logs its own crash.
-  def handle_info({:DOWN, monitor, :process, pid, _reason} = info, state) do
-    case Enum.find(state.jobs, &match?({_name, {^pid, ^monitor}}, &1)) do
-      {:bootstrap, _job} -> {:noreply, end_bootstrap(state)}
-      {name, _job} -> {:noreply, %{state | jobs: Map.delete(state.jobs, name)}}
-      nil -> handle_transport_message(info, state)
-    end
+  def handle_info({:DOWN, monitor, :process, _pid, _reason}, state) when is_map_key(state.jobs, monitor) do
+    {name, jobs} = Map.pop!(state.jobs, monitor)
+    if name == :bootstrap, do: schedule(:bootstrap, bootstrap_delay(state))
+    {:noreply, %{state | jobs: jobs}}
   end
 
-  def handle_info(info, state), do: handle_transport_message(info, state)
-
-  defp handle_transport_message(info, state) do
+  def handle_info(info, state) do
     case state.transport.handle_message(info, state.transport_state) do
       {:ok, endpoint, message, transport_state} ->
         state = %{state | transport_state: transport_state}
@@ -309,67 +270,41 @@ defmodule Kadex.Node do
     end
   end
 
-  defp handle_peer_message(state, endpoint, {:ping, request_id, sender_id}) when is_request_id(request_id) do
-    if ID.valid?(sender_id) do
-      state
-      |> reply(endpoint, {:pong, request_id, state.id})
-      |> heard_from(sender_id, endpoint)
-      |> recheck_stale(sender_id, endpoint)
-    else
-      state
-    end
-  end
+  # A malformed message gets no reply.
+  defp handle_peer_message(state, endpoint, {:ping, request_id, sender_id}) when is_request(request_id, sender_id),
+    do: respond(state, endpoint, sender_id, {:pong, request_id, state.id})
 
-  defp handle_peer_message(state, endpoint, {:find_node, request_id, sender_id, target}) when is_request_id(request_id) do
-    if ID.valid?(sender_id) and ID.valid?(target) do
-      state
-      |> reply(endpoint, {:nodes, request_id, state.id, closest_pairs(state, target, sender_id)})
-      |> heard_from(sender_id, endpoint)
-      |> recheck_stale(sender_id, endpoint)
-    else
-      state
-    end
-  end
+  defp handle_peer_message(state, endpoint, {:find_node, request_id, sender_id, target})
+       when is_request(request_id, sender_id) and is_id(target),
+       do: respond(state, endpoint, sender_id, nodes_reply(state, request_id, target, sender_id))
 
-  defp handle_peer_message(state, endpoint, {:find_value, request_id, sender_id, key}) when is_request_id(request_id) do
-    if ID.valid?(sender_id) and ID.valid?(key) do
-      message = find_value_reply(state, request_id, key, sender_id)
-
-      state
-      |> reply(endpoint, message)
-      |> heard_from(sender_id, endpoint)
-      |> recheck_stale(sender_id, endpoint)
-    else
-      state
-    end
-  end
+  defp handle_peer_message(state, endpoint, {:find_value, request_id, sender_id, key})
+       when is_request(request_id, sender_id) and is_id(key),
+       do: respond(state, endpoint, sender_id, find_value_reply(state, request_id, key, sender_id))
 
   defp handle_peer_message(state, endpoint, {:store, request_id, sender_id, key, deadline, value})
-       when is_request_id(request_id) and is_binary(value) do
-    receive_write(state, endpoint, request_id, sender_id, key, deadline, {:value, value})
-  end
+       when is_request(request_id, sender_id) and is_id(key) and is_deadline(deadline) and is_binary(value),
+       do: receive_write(state, endpoint, request_id, sender_id, key, {:value, value}, deadline)
 
   defp handle_peer_message(state, endpoint, {:delete, request_id, sender_id, key, deadline})
-       when is_request_id(request_id) do
-    receive_write(state, endpoint, request_id, sender_id, key, deadline, :tombstone)
-  end
+       when is_request(request_id, sender_id) and is_id(key) and is_deadline(deadline),
+       do: receive_write(state, endpoint, request_id, sender_id, key, :tombstone, deadline)
 
   # A reply counts only from the endpoint and the identifier that were asked,
   # and only if it answers that kind of request.
-  defp handle_peer_message(state, endpoint, reply) when is_tuple(reply) and tuple_size(reply) >= 3 do
+  defp handle_peer_message(state, endpoint, reply)
+       when is_tuple(reply) and tuple_size(reply) >= 3 and is_id(elem(reply, 2)) do
     request_id = elem(reply, 1)
-    sender_id = elem(reply, 2)
+    contact = contact(state, elem(reply, 2), endpoint)
 
     with %{^request_id => %{endpoint: ^endpoint} = request} <- state.requests,
-         true <-
-           ID.valid?(sender_id) and (request.contact == nil or request.contact.id == sender_id),
+         true <- request.contact == nil or request.contact.id == contact.id,
          true <- answers?(request.type, reply, state) do
-      contact = %Contact{id: sender_id, transport: state.transport, endpoint: endpoint}
-
-      state =
-        state |> forget_request(request_id) |> heard_from(sender_id, endpoint) |> replied(contact)
-
-      answer(state, request.owner, contact, reply)
+      state
+      |> forget_request(request_id)
+      |> heard_from(contact)
+      |> replied(contact)
+      |> answer(request.owner, contact, reply)
     else
       _unexpected -> state
     end
@@ -396,8 +331,8 @@ defmodule Kadex.Node do
 
   defp answer(state, {:caller, from}, _contact, {:nodes, _, _, pairs}) do
     contacts =
-      for {id, endpoint} <- pairs, ID.valid?(id) and state.transport.valid_endpoint?(endpoint) do
-        %Contact{id: id, transport: state.transport, endpoint: endpoint}
+      for {id, endpoint} <- pairs, is_id(id), state.transport.valid_endpoint?(endpoint) do
+        contact(state, id, endpoint)
       end
 
     {stale, contacts} = Enum.split_with(contacts, &RoutingTable.stale?(state.table, &1))
@@ -438,69 +373,72 @@ defmodule Kadex.Node do
     %{state | requests: Map.delete(state.requests, request_id)}
   end
 
+  # Every request teaches the node about its sender.
+  defp respond(state, endpoint, sender_id, message) do
+    contact = contact(state, sender_id, endpoint)
+    result = state.transport.deliver(state.transport_state, endpoint, message)
+    Telemetry.message_sent(state.id, endpoint, message, result)
+
+    state |> heard_from(contact) |> recheck_stale(contact)
+  end
+
+  defp nodes_reply(state, request_id, target, sender_id) do
+    contacts = closest_contacts(state, target, sender_id)
+    {:nodes, request_id, state.id, Enum.map(contacts, &{&1.id, &1.endpoint})}
+  end
+
   defp find_value_reply(state, request_id, key, sender_id) do
     case Store.get(state.store, key, now()) do
       {:ok, value} -> {:value, request_id, state.id, value}
       :deleted -> {:deleted, request_id, state.id}
-      :error -> {:nodes, request_id, state.id, closest_pairs(state, key, sender_id)}
+      :error -> nodes_reply(state, request_id, key, sender_id)
     end
   end
 
-  defp closest_pairs(state, target, except_id) do
-    state
-    |> closest_contacts(target, except_id)
-    |> Enum.map(&{&1.id, &1.endpoint})
-  end
+  defp receive_write(state, endpoint, request_id, sender_id, key, content, deadline) do
+    {outcome, state} =
+      if allowed?(state, content) and accepts_key?(state, key, sender_id),
+        do: write_entry(state, key, content, deadline),
+        else: {:refused, state}
 
-  defp receive_write(state, endpoint, request_id, sender_id, key, deadline, content) do
-    if ID.valid?(sender_id) and ID.valid?(key) and is_deadline(deadline) do
-      now = now()
-      expiry = Expiry.from_deadline(deadline, unix_ms(), now)
+    message =
+      case outcome do
+        {:accepted, held_deadline} -> {:accepted, request_id, state.id, held_deadline}
+        refusal -> {refusal, request_id, state.id}
+      end
 
-      {outcome, state} =
-        if expiry != :expired and allowed?(state, content) and
-             accepts_key?(state, key, sender_id, now) do
-          write_entry(state, key, content, expiry, now)
-        else
-          {:refused, state}
-        end
-
-      state
-      |> reply(endpoint, write_response(outcome, request_id, state.id))
-      |> heard_from(sender_id, endpoint)
-      |> recheck_stale(sender_id, endpoint)
-    else
-      state
-    end
+    respond(state, endpoint, sender_id, message)
   end
 
   defp allowed?(state, :tombstone), do: state.accept_deletes
   defp allowed?(state, {:value, value}), do: byte_size(value) <= state.max_value_size
 
-  defp write_response({:accepted, expiry}, request_id, id), do: {:accepted, request_id, id, expiry.unix_ms}
-
-  defp write_response(outcome, request_id, id), do: {outcome, request_id, id}
-
   # Writers choose the `replication_factor` closest nodes. A receiver only
   # checks that it is among the `k` closest, since it may still count nodes
   # that left as closer.
-  defp accepts_key?(state, key, writer_id, now) do
-    Store.get(state.store, key, now) != :error or
+  defp accepts_key?(state, key, writer_id) do
+    Store.get(state.store, key, now()) != :error or
       RoutingTable.responsible?(state.table, key, writer_id)
   end
 
-  defp write_entry(state, key, content, expiry, now) do
-    case Store.write(state.store, key, content, expiry, now) do
-      {:ok, store, actual} -> {{:accepted, actual}, %{state | store: store}}
-      {:error, reason} when reason in [:full, :expired] -> {:refused, state}
-      {:error, conflict} -> {conflict, state}
+  # Returns the deadline the store holds with `:accepted`, since it may be
+  # later than the one given.
+  defp write_entry(state, key, content, deadline) do
+    now = now()
+
+    with %Expiry{} = expiry <- Expiry.from_deadline(deadline, System.system_time(:millisecond), now),
+         {:ok, store, held} <- Store.write(state.store, key, content, expiry, now) do
+      {{:accepted, held.unix_ms}, %{state | store: store}}
+    else
+      {:error, conflict} when conflict in [:exists, :deleted] -> {conflict, state}
+      _expired_or_full -> {:refused, state}
     end
   end
 
   defp deliver_request(state, endpoint, request, body) do
     request_id = new_request_id(state.requests)
-    message = message(body, request_id, state.id)
-
+    # Every request carries its ID and the node's identifier after its type.
+    message = body |> Tuple.insert_at(1, state.id) |> Tuple.insert_at(1, request_id)
     result = state.transport.deliver(state.transport_state, endpoint, message)
 
     # Arm the timer before a synchronous handler can delay the node. Probes
@@ -514,12 +452,6 @@ defmodule Kadex.Node do
 
     Telemetry.message_sent(state.id, endpoint, message, result, request.purpose)
     outcome
-  end
-
-  # Every request carries its ID and the node's identifier after its type.
-  defp message(body, request_id, id) do
-    [type | args] = Tuple.to_list(body)
-    List.to_tuple([type, request_id, id | args])
   end
 
   defp track(state, request_id, message, request) do
@@ -540,65 +472,44 @@ defmodule Kadex.Node do
     if Map.has_key?(requests, request_id), do: new_request_id(requests), else: request_id
   end
 
-  defp reply(state, endpoint, message) do
-    result = state.transport.deliver(state.transport_state, endpoint, message)
-    Telemetry.message_sent(state.id, endpoint, message, result)
-    state
-  end
-
   # The `k` closest contacts to the target, other than `except_id`. Stale ones
   # count only when no fresh one is left.
   defp closest_contacts(state, target, except_id \\ nil) do
-    contacts =
+    {stale, fresh} =
       state.table
       |> RoutingTable.closest_to(target, @buckets * state.k)
       |> Enum.reject(&(&1.id == except_id))
+      |> Enum.split_with(&RoutingTable.stale?(state.table, &1))
 
-    case Enum.reject(contacts, &RoutingTable.stale?(state.table, &1)) do
-      [] -> Enum.take(contacts, state.k)
-      fresh -> Enum.take(fresh, state.k)
-    end
+    Enum.take(if(fresh == [], do: stale, else: fresh), state.k)
   end
 
   defp probe_all(state, stale), do: Enum.reduce(stale, state, &probe(&2, &1))
 
-  # Upserts a peer heard from directly. A claim on a stale identifier from
-  # another endpoint probes the old one.
-  defp heard_from(state, id, endpoint) do
-    if state.transport.valid_endpoint?(endpoint) do
-      contact = %Contact{id: id, transport: state.transport, endpoint: endpoint}
-      bucket = RoutingTable.bucket(state.table, id)
+  defp contact(state, id, endpoint), do: %Contact{id: id, transport: state.transport, endpoint: endpoint}
 
-      # Hearing from the same endpoint again only updates last-seen order.
-      if contact in bucket or contact in RoutingTable.replacements(state.table, id) do
-        %{state | table: RoutingTable.upsert(state.table, contact)}
-      else
-        learn_contact(state, contact, bucket)
-      end
+  # Upserts a peer heard from directly.
+  defp heard_from(state, contact) do
+    if state.transport.valid_endpoint?(contact.endpoint) do
+      state = register_claim(state, contact)
+      put_table(state, contact, RoutingTable.upsert(state.table, contact))
     else
       state
     end
   end
 
-  defp learn_contact(state, contact, bucket) do
-    state = register_claim(state, contact, bucket)
-    put_table(state, contact, RoutingTable.upsert(state.table, contact))
-  end
-
-  # The first claimant waits on the old contact's probe.
-  defp register_claim(state, claimant, bucket) do
-    held = Enum.find(bucket, &(&1.id == claimant.id))
+  # A claim on a stale identifier from another endpoint probes the old one.
+  # The first claimant waits on the probe.
+  defp register_claim(state, claimant) do
+    held = state.table |> RoutingTable.bucket(claimant.id) |> Enum.find(&(&1.id == claimant.id))
 
     if held not in [nil, claimant] and RoutingTable.stale?(state.table, held) do
       state = probe(state, held)
 
-      probes =
-        Map.update!(state.probes, held.id, fn
-          %{contact: ^held, claimant: nil} = current -> %{current | claimant: claimant}
-          current -> current
-        end)
-
-      %{state | probes: probes}
+      case state.probes[held.id] do
+        %{contact: ^held, claimant: nil} -> put_in(state.probes[held.id].claimant, claimant)
+        _claimed_or_other_endpoint -> state
+      end
     else
       state
     end
@@ -612,103 +523,66 @@ defmodule Kadex.Node do
         do: put_table(state, held, RoutingTable.delete(state.table, held.id)),
         else: state
 
-    heard_from(state, claimant.id, claimant.endpoint)
-  end
-
-  # The buckets in `range` that no lookup has stamped within `interval`,
-  # farthest first.
-  @spec due(%{non_neg_integer() => integer()}, integer(), pos_integer(), Range.t()) ::
-          [non_neg_integer()]
-  def due(last_lookup, now, interval, range) do
-    for index <- range, now - Map.fetch!(last_lookup, index) >= interval, do: index
+    heard_from(state, claimant)
   end
 
   # The buckets from the farthest to the one holding the closest contact.
   # Closer buckets are empty, and an empty table refreshes nothing.
   defp refresh_range(state) do
-    case RoutingTable.closest_to(state.table, state.id, 1) do
-      [closest] -> 0..ID.bucket_index(state.id, closest.id)
-      [] -> 0..-1//1
+    case List.last(RoutingTable.buckets(state.table)) do
+      {closest, _contacts, _waiting} -> 0..closest
+      nil -> 0..-1//1
     end
   end
 
   # Buckets no lookup has stamped count from a random time within one
   # interval before the start, so they don't all come due at once.
-  defp stamp_start(%{refresh_interval: :infinity} = state), do: state
+  defp first_lookups(:infinity), do: %{}
 
-  defp stamp_start(state) do
+  defp first_lookups(interval) do
     start = now()
-
-    last_lookup =
-      Map.new(0..(@buckets - 1), &{&1, start - :rand.uniform(state.refresh_interval) + 1})
-
-    %{state | last_lookup: last_lookup}
+    Map.new(0..(@buckets - 1), &{&1, start - :rand.uniform(interval) + 1})
   end
 
-  defp schedule_refresh(%{refresh_interval: :infinity} = state), do: state
+  defp schedule(message, delay), do: Process.send_after(self(), message, delay)
 
-  defp schedule_refresh(state) do
-    timer = :erlang.start_timer(max(div(state.refresh_interval, 4), 1), self(), :refresh)
-    %{state | refresh_timer: timer}
+  defp schedule_refresh(%{refresh_interval: :infinity}), do: :ok
+  defp schedule_refresh(%{refresh_interval: interval}), do: schedule(:refresh, max(div(interval, 4), 1))
+
+  # Starts at a random time within one interval, so nodes started together
+  # don't repair in step.
+  defp schedule_first_repair(%{replication_interval: :infinity}), do: :ok
+  defp schedule_first_repair(%{replication_interval: interval}), do: schedule(:replicate, :rand.uniform(interval))
+
+  # Waits 75% to 125% of the interval, so nodes started together drift apart.
+  defp bootstrap_delay(state) do
+    interval =
+      if RoutingTable.buckets(state.table) == [],
+        do: min(@alone_interval, state.bootstrap_interval),
+        else: state.bootstrap_interval
+
+    Enum.random((interval - div(interval, 4))..(interval + div(interval, 4)))
   end
 
   defp default_bootstrap(transport, endpoint) do
     if function_exported?(transport, :bootstrap, 1), do: {transport, :bootstrap, [endpoint]}
   end
 
-  defp start_bootstrap(%{bootstrap: nil} = state), do: state
-  defp start_bootstrap(state), do: schedule_bootstrap(state, 0)
-
-  defp schedule_bootstrap(state, delay), do: %{state | bootstrap_timer: :erlang.start_timer(delay, self(), :bootstrap)}
-
-  defp run_bootstrap(state) do
-    callback = state.bootstrap
-    state = run_job(state, :bootstrap, &Maintenance.bootstrap(&1, callback))
-    %{state | bootstrap_timer: :erlang.start_timer(@bootstrap_limit, self(), :bootstrap_limit)}
-  end
-
   # Runs maintenance in a task, since it calls the node, and one job of each
   # kind at a time. The task supervisor is linked to the node, so a job never
   # outlives it.
-  defp run_job(state, name, _fun) when is_map_key(state.jobs, name), do: state
-
   defp run_job(state, name, fun) do
-    node = self()
+    if name in Map.values(state.jobs) do
+      state
+    else
+      node = self()
 
-    {:ok, pid} =
-      Task.Supervisor.start_child(state.task_supervisor, fn -> fun.(node) end, shutdown: :brutal_kill)
+      {:ok, pid} =
+        Task.Supervisor.start_child(state.task_supervisor, fn -> fun.(node) end, shutdown: :brutal_kill)
 
-    put_in(state.jobs[name], {pid, Process.monitor(pid)})
+      put_in(state.jobs[Process.monitor(pid)], name)
+    end
   end
-
-  # Waits 75% to 125% of the interval, so nodes started together drift apart.
-  defp end_bootstrap(state) do
-    :erlang.cancel_timer(state.bootstrap_timer)
-
-    interval =
-      if RoutingTable.closest_to(state.table, state.id, 1) == [],
-        do: min(@alone_interval, state.bootstrap_interval),
-        else: state.bootstrap_interval
-
-    delay = div(3 * interval, 4) + :rand.uniform(div(interval, 2) + 1) - 1
-    schedule_bootstrap(%{state | jobs: Map.delete(state.jobs, :bootstrap)}, delay)
-  end
-
-  defp schedule_expiry(state) do
-    timer = :erlang.start_timer(state.expire_interval, self(), :expire)
-    %{state | expiry_timer: timer}
-  end
-
-  defp sweep_expired(state), do: %{state | store: Store.expire(state.store, now())}
-
-  # The first round starts at a random time within one interval, so nodes
-  # started together don't repair in step.
-  defp start_replication(%{replication_interval: :infinity} = state), do: state
-
-  defp start_replication(state), do: schedule_replication(state, :rand.uniform(state.replication_interval))
-
-  defp schedule_replication(state, delay),
-    do: %{state | replication_timer: :erlang.start_timer(delay, self(), :replicate)}
 
   defp held_write(state, key) do
     case Store.entry(state.store, key, now()) do
@@ -721,21 +595,16 @@ defmodule Kadex.Node do
   # In each bucket with a replacement waiting, probes the least recently seen
   # contact, unless one there is already being probed.
   defp probe_oldest(state) do
-    Enum.reduce(RoutingTable.buckets(state.table), state, fn
-      {_index, _bucket, []}, state ->
-        state
-
-      {_index, [oldest | _] = bucket, _waiting}, state ->
-        if Enum.any?(bucket, &Map.has_key?(state.probes, &1.id)),
-          do: state,
-          else: probe(state, oldest)
-    end)
+    for {_index, [oldest | _] = bucket, [_ | _]} <- RoutingTable.buckets(state.table),
+        not Enum.any?(bucket, &is_map_key(state.probes, &1.id)),
+        reduce: state do
+      state -> probe(state, oldest)
+    end
   end
 
   # A stale contact that sends the node a request is probed, so a reply can
   # make it fresh again.
-  defp recheck_stale(state, id, endpoint) do
-    contact = %Contact{id: id, transport: state.transport, endpoint: endpoint}
+  defp recheck_stale(state, contact) do
     if RoutingTable.stale?(state.table, contact), do: probe(state, contact), else: state
   end
 
@@ -756,7 +625,7 @@ defmodule Kadex.Node do
   # A reply to any of the node's requests resets the contact's failures and
   # ends its probe.
   defp replied(state, contact) do
-    state = put_table(state, contact, RoutingTable.record_reply(state.table, contact, now()))
+    state = put_table(state, contact, RoutingTable.record_reply(state.table, contact))
 
     case state.probes[contact.id] do
       %{contact: ^contact, request_id: request_id} ->
@@ -770,8 +639,7 @@ defmodule Kadex.Node do
   defp count_failure(state, nil), do: state
 
   defp count_failure(state, contact) do
-    {_outcome, table} = RoutingTable.record_failure(state.table, contact, now())
-    put_table(state, contact, table)
+    put_table(state, contact, RoutingTable.record_failure(state.table, contact, now()))
   end
 
   defp fresh?(state, contact) do
@@ -784,6 +652,5 @@ defmodule Kadex.Node do
     %{state | table: table}
   end
 
-  defp unix_ms, do: System.system_time(:millisecond)
   defp now, do: System.monotonic_time(:millisecond)
 end

@@ -35,9 +35,7 @@ defmodule Kadex.Contact do
   """
   @spec new(ID.t(), module(), Transport.endpoint()) :: t()
   def new(id, transport, endpoint) do
-    if !ID.valid?(id) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+    ID.validate!(id)
 
     if !valid_transport?(transport) do
       raise ArgumentError, "expected a valid transport module"

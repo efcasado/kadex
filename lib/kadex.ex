@@ -125,11 +125,9 @@ defmodule Kadex do
           :ok | {:error, :unreachable | :own_endpoint}
   def join(node, endpoint, opts \\ []) when is_list(opts) do
     [timeout: timeout] = Keyword.validate!(opts, timeout: @default_timeout)
-    validate_timeout!(timeout)
-    %{id: id} = local = Node.info(node, timeout)
-    validate_timeout!(timeout, local)
+    local = lookup_info!(node, timeout)
 
-    Telemetry.join(id, endpoint, fn -> join_through(local, endpoint, timeout) end)
+    Telemetry.join(local.id, endpoint, fn -> join_through(local, endpoint, timeout) end)
   end
 
   defp join_through(%{id: id} = local, endpoint, timeout) do
@@ -160,13 +158,10 @@ defmodule Kadex do
   """
   @spec find_node(GenServer.server(), ID.t(), timeout: pos_integer()) :: [Contact.t()]
   def find_node(node, target, opts \\ []) when is_list(opts) do
-    validate_id!(target)
+    ID.validate!(target)
     [timeout: timeout] = Keyword.validate!(opts, timeout: @default_timeout)
-    validate_timeout!(timeout)
-    local = Node.info(node, timeout)
-    validate_timeout!(timeout, local)
 
-    Operation.find_node(local, target, timeout, :caller)
+    node |> lookup_info!(timeout) |> Operation.find_node(target, timeout, :caller)
   end
 
   @doc """
@@ -214,7 +209,7 @@ defmodule Kadex do
           {:ok, pos_integer()}
           | {:error, {:exists | :deleted, non_neg_integer()} | :not_stored}
   def put(node, key, value, opts \\ []) when is_list(opts) do
-    validate_id!(key)
+    ID.validate!(key)
     if !is_binary(value), do: raise(ArgumentError, "expected a binary value")
     write(node, key, {:value, value}, opts)
   end
@@ -241,18 +236,16 @@ defmodule Kadex do
   """
   @spec get(GenServer.server(), ID.t(), keyword()) :: {:ok, binary()} | {:error, :not_found}
   def get(node, key, opts \\ []) when is_list(opts) do
-    validate_id!(key)
+    ID.validate!(key)
     opts = Keyword.validate!(opts, timeout: @default_timeout, verify: nil)
     timeout = opts[:timeout]
     verify = opts[:verify]
-    validate_timeout!(timeout)
 
     if !(is_nil(verify) or is_function(verify, 1)) do
       raise ArgumentError, "expected :verify to be nil or a one-argument function"
     end
 
-    local = Node.info(node, timeout)
-    validate_timeout!(timeout, local)
+    local = lookup_info!(node, timeout)
     accept? = &(byte_size(&1) <= local.max_value_size and verified?(verify, &1))
 
     Operation.find_value(local, key, timeout, accept?)
@@ -294,7 +287,7 @@ defmodule Kadex do
   def delete(node, key, opts \\ []) when is_list(opts), do: write(node, key, :tombstone, opts)
 
   defp write(node, key, content, opts) do
-    validate_id!(key)
+    ID.validate!(key)
     opts = Keyword.validate!(opts, ttl: nil, timeout: @default_timeout)
     ttl = opts[:ttl] || @default_ttl
     timeout = opts[:timeout]
@@ -370,19 +363,21 @@ defmodule Kadex do
   @spec routing_table(GenServer.server()) :: Kadex.RoutingTable.t()
   defdelegate routing_table(node), to: Node
 
-  defp validate_id!(id) do
-    if !ID.valid?(id), do: raise(ArgumentError, "expected a 20-byte identifier")
+  # A lookup's deadline must leave time for at least one request.
+  defp lookup_info!(node, timeout) do
+    validate_timeout!(timeout)
+    local = Node.info(node, timeout)
+
+    if !(timeout > local.request_timeout) do
+      raise ArgumentError, "expected a timeout longer than the request timeout"
+    end
+
+    local
   end
 
   defp validate_timeout!(timeout) do
     if !(is_integer(timeout) and timeout in 1..@max_timeout) do
       raise ArgumentError, "expected a timeout from 1 to #{@max_timeout} milliseconds"
-    end
-  end
-
-  defp validate_timeout!(timeout, %{request_timeout: request_timeout}) do
-    if !(timeout > request_timeout) do
-      raise ArgumentError, "expected a timeout longer than the request timeout"
     end
   end
 

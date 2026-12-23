@@ -14,6 +14,9 @@ defmodule Kadex.ID do
 
   @type t :: <<_::160>>
 
+  @doc false
+  defguard is_id(term) when is_binary(term) and byte_size(term) == @byte_size
+
   @doc """
   Generates a cryptographically random identifier.
 
@@ -88,9 +91,12 @@ defmodule Kadex.ID do
       false
   """
   @spec valid?(term()) :: boolean()
-  def valid?(id) do
-    is_binary(id) and byte_size(id) == @byte_size
-  end
+  def valid?(id), do: is_id(id)
+
+  @doc false
+  @spec validate!(term()) :: t()
+  def validate!(id) when is_id(id), do: id
+  def validate!(_other), do: raise(ArgumentError, "expected a 20-byte identifier")
 
   @doc """
   Returns the XOR distance between two identifiers.
@@ -110,16 +116,8 @@ defmodule Kadex.ID do
       0
   """
   @spec distance(t(), t()) :: non_neg_integer()
-  def distance(left, right) do
-    if !(valid?(left) and valid?(right)) do
-      raise ArgumentError, "expected two 20-byte identifiers"
-    end
-
-    left_integer = :binary.decode_unsigned(left)
-    right_integer = :binary.decode_unsigned(right)
-
-    bxor(left_integer, right_integer)
-  end
+  def distance(<<left::size(@bit_size)>>, <<right::size(@bit_size)>>), do: bxor(left, right)
+  def distance(_left, _right), do: raise(ArgumentError, "expected two 20-byte identifiers")
 
   @doc """
   Returns the number of leading bits shared by two identifiers.
@@ -140,7 +138,7 @@ defmodule Kadex.ID do
   def common_prefix_length(left, right) do
     case distance(left, right) do
       0 -> @bit_size
-      xor -> @bit_size - bit_length(xor)
+      distance -> @bit_size - bit_length(distance)
     end
   end
 
@@ -169,11 +167,8 @@ defmodule Kadex.ID do
     end
   end
 
-  defp bit_length(integer), do: do_bit_length(integer, 0)
-
-  defp do_bit_length(0, length), do: length
-
-  defp do_bit_length(integer, length) do
-    do_bit_length(bsr(integer, 1), length + 1)
-  end
+  # Runs for every contact in a lookup. `Integer.digits/2` takes twice as long.
+  defp bit_length(integer, length \\ 0)
+  defp bit_length(0, length), do: length
+  defp bit_length(integer, length), do: bit_length(bsr(integer, 1), length + 1)
 end

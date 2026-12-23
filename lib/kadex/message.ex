@@ -73,4 +73,10 @@ defmodule Kadex.Message do
           | exists()
           | deleted()
           | refused()
+
+  @doc false
+  defguard is_request_id(term) when is_binary(term) and byte_size(term) == 8
+
+  @doc false
+  defguard is_deadline(term) when is_integer(term) and term in 1..0xFFFFFFFFFFFFFFFF
 end

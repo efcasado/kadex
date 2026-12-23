@@ -68,9 +68,8 @@ defmodule Kadex.Lookup do
   """
   @spec new(ID.t(), ID.t(), [Contact.t()], k: pos_integer(), alpha: pos_integer()) :: t()
   def new(local_id, target, contacts, opts \\ []) when is_list(contacts) and is_list(opts) do
-    if !(ID.valid?(local_id) and ID.valid?(target)) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+    ID.validate!(local_id)
+    ID.validate!(target)
 
     if !Enum.all?(contacts, &valid_contact?/1) do
       raise ArgumentError, "expected contacts with 20-byte identifiers"
@@ -102,14 +101,8 @@ defmodule Kadex.Lookup do
   """
   @spec next_contacts(t()) :: {[Contact.t()], t()}
   def next_contacts(%__MODULE__{} = lookup) do
-    slots = lookup.alpha - Enum.count(Map.values(lookup.contacts), &(elem(&1, 1) == :waiting))
-
-    for_result =
-      for {contact, :new} <- closest(lookup) do
-        contact
-      end
-
-    contacts = Enum.take(for_result, max(slots, 0))
+    waiting = Enum.count(lookup.contacts, &match?({_id, {_contact, :waiting}}, &1))
+    contacts = lookup |> closest() |> with_status(:new) |> Enum.take(max(lookup.alpha - waiting, 0))
 
     {contacts, Enum.reduce(contacts, lookup, &put_status(&2, &1, :waiting))}
   end
@@ -165,14 +158,9 @@ defmodule Kadex.Lookup do
   Before `done?/1` it is the best result so far.
   """
   @spec result(t()) :: [Contact.t()]
-  def result(%__MODULE__{} = lookup) do
-    for_result =
-      for {contact, :responded} <- sorted(lookup) do
-        contact
-      end
+  def result(%__MODULE__{} = lookup), do: lookup |> sorted() |> with_status(:responded) |> Enum.take(lookup.k)
 
-    Enum.take(for_result, lookup.k)
-  end
+  defp with_status(contacts, status), do: for({contact, ^status} <- contacts, do: contact)
 
   defp closest(lookup) do
     lookup

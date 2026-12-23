@@ -1,6 +1,9 @@
 defmodule Kadex.Transport.UDP.Codec do
   @moduledoc false
 
+  import Kadex.ID, only: [is_id: 1]
+  import Kadex.Message, only: [is_deadline: 1, is_request_id: 1]
+
   @version 1
   @max_packet_size 65_507
   @max_contacts 65_535
@@ -18,12 +21,6 @@ defmodule Kadex.Transport.UDP.Codec do
   @bare_types Map.new(@bare_tags, fn {type, tag} -> {tag, type} end)
   @tags [@find_value, @find_node, @value, @nodes, @store, @delete, @accepted] ++
           Map.keys(@bare_types)
-
-  defguardp is_id(id) when is_binary(id) and byte_size(id) == 20
-  defguardp is_request_id(request_id) when is_binary(request_id) and byte_size(request_id) == 8
-
-  defguardp is_deadline(deadline)
-            when is_integer(deadline) and deadline > 0 and deadline <= 0xFFFFFFFFFFFFFFFF
 
   @spec valid_endpoint?(term()) :: boolean()
   def valid_endpoint?({address, port}),
@@ -88,13 +85,14 @@ defmodule Kadex.Transport.UDP.Codec do
        do: {:ok, <<header(@value, request_id, from)::binary, byte_size(value)::32, value::binary>>}
 
   defp encode_message({:nodes, request_id, from, contacts})
-       when is_request_id(request_id) and is_id(from) and is_list(contacts) do
-    case encode_contacts(contacts, 0, []) do
-      {:ok, count, encoded} when count <= @max_contacts ->
-        {:ok, <<header(@nodes, request_id, from)::binary, count::16, encoded::binary>>}
+       when is_request_id(request_id) and is_id(from) and length(contacts) <= @max_contacts do
+    if Enum.all?(contacts, &contact?/1) do
+      encoded =
+        for {id, {address, port}} <- contacts, into: <<>>, do: <<id::binary, encode_address(address)::binary, port::16>>
 
-      _invalid ->
-        {:error, :invalid_message}
+      {:ok, <<header(@nodes, request_id, from)::binary, length(contacts)::16, encoded::binary>>}
+    else
+      {:error, :invalid_message}
     end
   end
 
@@ -116,18 +114,8 @@ defmodule Kadex.Transport.UDP.Codec do
 
   defp header(tag, request_id, from), do: <<@version, tag, request_id::binary, from::binary>>
 
-  defp encode_contacts([], count, acc), do: {:ok, count, acc |> Enum.reverse() |> IO.iodata_to_binary()}
-
-  defp encode_contacts([{id, {address, port} = endpoint} | rest], count, acc) when is_id(id) do
-    if valid_endpoint?(endpoint) do
-      contact = <<id::binary, encode_address(address)::binary, port::16>>
-      encode_contacts(rest, count + 1, [contact | acc])
-    else
-      :error
-    end
-  end
-
-  defp encode_contacts(_contacts, _count, _acc), do: :error
+  defp contact?({id, endpoint}) when is_id(id), do: valid_endpoint?(endpoint)
+  defp contact?(_other), do: false
 
   defp encode_address({a, b, c, d}), do: <<4, a, b, c, d>>
 
