@@ -20,6 +20,19 @@ description = "Build and serve the playground on loopback at /kadex/"
 run = "npm run dev"
 depends = ["setup"]
 
+[tasks.build]
+description = "Build the playground"
+run = "npm run build"
+depends = ["setup"]
+
+[tasks."test:e2e"]
+description = "Run browser tests against the built site"
+run = [
+  "npx playwright install --with-deps chromium firefox webkit",
+  "npm run test:e2e"
+]
+depends = ["build"]
+
 [tasks.check]
 description = "Test and build the playground"
 run = [

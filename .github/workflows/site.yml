@@ -27,6 +27,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  MIX_ENV: test
+
 jobs:
   check:
     name: Test and build the playground
@@ -71,6 +74,64 @@ jobs:
       - name: Run checks and build
         run: mise run check
 
+      - name: Upload the built site
+        uses: actions/upload-artifact@v6
+        with:
+          name: site-dist
+          path: site/dist/kadex
+          retention-days: 1
+
+  test-e2e:
+    name: Browser tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: site
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Install mise
+        uses: jdx/mise-action@v5.6.0
+        with:
+          experimental: true
+
+      - name: Cache mise tools
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/share/mise
+            ~/.cache/mise
+          key: ${{ runner.os }}-site-mise-${{ hashFiles('mise.toml', 'site/mise.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-site-mise-
+
+      - name: Install tools
+        run: mise install
+
+      - name: Cache npm dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-site-npm-${{ hashFiles('site/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-site-npm-
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Download the built site
+        uses: actions/download-artifact@v7
+        with:
+          name: site-dist
+          path: site/dist/kadex
+
       - name: Cache Playwright browsers
         uses: actions/cache@v6
         with:
@@ -82,18 +143,12 @@ jobs:
       - name: Install browsers
         run: npx playwright install --with-deps chromium firefox webkit
 
-      - name: Test the GitHub Pages build
-        run: npm run test:e2e
-
-      - name: Upload the tested site
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: site/dist/kadex
+      - name: Run browser tests
+        run: npx playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   deploy:
     name: Deploy to GitHub Pages
-    needs: check
+    needs: [check, test-e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -103,6 +158,17 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Download the tested site
+        uses: actions/download-artifact@v7
+        with:
+          name: site-dist
+          path: site/dist/kadex
+
+      - name: Upload the tested site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist/kadex
+
       - name: Deploy the tested site
         id: deployment
         uses: actions/deploy-pages@v5

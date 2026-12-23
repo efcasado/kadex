@@ -4,7 +4,7 @@ const baseURL = "http://127.0.0.1:4173/kadex/";
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  workers: 1,
+  fullyParallel: true,
   timeout: 120_000,
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
@@ -19,5 +19,6 @@ export default defineConfig({
     command: "npm run serve -- 4173",
     stderr: "ignore",
     url: baseURL,
+    reuseExistingServer: !process.env.CI,
   },
 });
