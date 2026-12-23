@@ -1,7 +1,7 @@
 # Kadex
 
-[![CI](https://github.com/efcasado/kadex/actions/workflows/ci.yml/badge.svg)](https://github.com/efcasado/kadex/actions/workflows/ci.yml)
-[![See it live!](https://img.shields.io/badge/See%20it%20live%21-7054d3)](https://efcasado.github.io/kadex/)
+[![CI](https://img.shields.io/github/actions/workflow/status/efcasado/kadex/ci.yml?branch=main&label=CI&logo=github&logoColor=white&labelColor=343b42)](https://github.com/efcasado/kadex/actions/workflows/ci.yml)
+[![See it live!](https://img.shields.io/badge/See%20it%20live%21-7054d3?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNCIgaGVpZ2h0PSIxNCI%2BPHBhdGggZD0iTTMgMSAxMyA3IDMgMTNaIiBmaWxsPSJ3aGl0ZSIvPjwvc3ZnPg%3D%3D&labelColor=343b42)](https://efcasado.github.io/kadex/)
 
 <img src="assets/logo/kadex-icon.svg" alt="Kadex logo" width="96">
 
