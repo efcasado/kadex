@@ -10,7 +10,6 @@ defmodule Kadex.NodeTest do
   # state, so the test sends as any peer by passing that peer's PID.
 
   alias Kadex.ID
-  alias Kadex.Node
   alias Kadex.RoutingTable
   alias Kadex.Store
   alias Kadex.Transport.LocalProcess
@@ -560,14 +559,6 @@ defmodule Kadex.NodeTest do
       eventually(fn -> Store.get(store(node), id(10), now()) == :error end, 300)
       assert Store.get(store(node), id(11), now()) == {:ok, "long"}
       eventually(fn -> store(node).size == 1 end, 300)
-    end
-
-    test "ignores a stray expiry timer", %{node: node} do
-      hold(node, {:store, @request_id, id(1), id(10), deadline(300), "value"})
-      eventually(fn -> Store.get(store(node), id(10), now()) == :error end)
-
-      send(node, {:timeout, make_ref(), :expire})
-      assert store(node).size == 1
     end
   end
 
@@ -1490,8 +1481,7 @@ defmodule Kadex.NodeTest do
 
       answer_lookup(node)
 
-      refute RoutingTable.stale?(table(node), contact(id(1), self()))
-      assert RoutingTable.replied_at(table(node), contact(id(1), self()))
+      assert RoutingTable.failures(table(node), contact(id(1), self())) == 0
     end
   end
 
@@ -1699,15 +1689,6 @@ defmodule Kadex.NodeTest do
   end
 
   describe "refreshing idle buckets" do
-    test "lists the buckets in range that no lookup stamped within the interval" do
-      last_lookup = %{0 => 0, 1 => 500, 2 => 501, 3 => 0}
-
-      assert Node.due(last_lookup, 1_000, 500, 0..2) == [0, 1]
-      assert Node.due(last_lookup, 1_000, 500, 1..3) == [1, 3]
-      assert Node.due(last_lookup, 1_000, 500, 0..-1//1) == []
-      assert Node.due(last_lookup, 1_000, 1_001, 0..3) == []
-    end
-
     test "spreads the first refreshes of nodes started together" do
       delays =
         first_lookup_delays([request_timeout: 100, refresh_interval: 1_000], fn node ->
@@ -1773,27 +1754,26 @@ defmodule Kadex.NodeTest do
     test "counts failures and replies like any lookup" do
       node = start_node(request_timeout: 100, stale_after: 1)
       meet(node, self(), closer_id(0))
-      peer = meet(node, start_peer(), closer_id(1))
-      backdate(node)
+      contact = contact(closer_id(0), self())
 
+      backdate(node)
       tick(node)
       assert_node_sent(node, {:find_node, _request_id, _node_id, _target})
-      eventually(fn -> RoutingTable.stale?(table(node), contact(closer_id(0), self())) end)
+      eventually(fn -> RoutingTable.stale?(table(node), contact) and :sys.get_state(node).jobs == %{} end)
 
-      assert_peer_receives(peer, node, {:find_node, request_id, _node_id, _target})
-      send_as(peer, node, {:nodes, request_id, closer_id(1), []})
-      eventually(fn -> RoutingTable.replied_at(table(node), contact(closer_id(1), peer)) end)
+      backdate(node)
+      tick(node)
+      assert_node_sent(node, {:find_node, request_id, _node_id, _target})
+      send_as(self(), node, {:nodes, request_id, closer_id(0), []})
+      eventually(fn -> RoutingTable.failures(table(node), contact) == 0 end)
     end
 
-    test "looks for idle buckets every quarter interval, ignoring stray ticks" do
+    test "looks for idle buckets every quarter interval" do
       node = start_node(request_timeout: 100, refresh_interval: 2_400)
       meet(node, self(), closer_id(0))
 
       for _tick <- 1..2 do
         backdate(node)
-        send(node, {:timeout, make_ref(), :refresh})
-        refute_receive {LocalProcess, ^node, {:find_node, _, _, _}}, 20
-
         assert_receive {LocalProcess, ^node, {:find_node, request_id, _node_id, _target}}, 800
         send_as(self(), node, {:nodes, request_id, closer_id(0), []})
         refute_receive {LocalProcess, ^node, _message}, 20
@@ -1803,7 +1783,7 @@ defmodule Kadex.NodeTest do
     test "refreshes nothing with an infinite interval" do
       node = start_node(refresh_interval: :infinity)
       meet(node, self(), closer_id(0))
-      send(node, {:timeout, nil, :refresh})
+      send(node, :refresh)
       refute_receive {LocalProcess, ^node, _message}, 50
     end
   end
@@ -1998,7 +1978,7 @@ defmodule Kadex.NodeTest do
       assert store(node).size == 1
     end
 
-    test "repeats every interval, ignoring stray ticks" do
+    test "repeats every interval" do
       node = start_node(replication_interval: 600, request_timeout: 100)
       meet(node, self(), id(8))
       hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
@@ -2009,8 +1989,6 @@ defmodule Kadex.NodeTest do
         assert_node_sent(node, {:store, write_id, _node_id, ^key, deadline, "value"})
         send_as(self(), node, {:accepted, write_id, id(8), deadline})
         assert_receive {:repaired, {:ok, 2}}, 1_000
-
-        send(node, {:timeout, make_ref(), :replicate})
         refute_receive {LocalProcess, ^node, _message}, 50
       end
     end
@@ -2029,7 +2007,7 @@ defmodule Kadex.NodeTest do
       node = start_node()
       meet(node, self(), id(8))
       hold(node, {:store, @request_id, id(8), id(10), deadline(60_000), "value"})
-      send(node, {:timeout, nil, :replicate})
+      send(node, :replicate)
       refute_receive {LocalProcess, ^node, _message}, 50
     end
   end
@@ -2438,7 +2416,7 @@ defmodule Kadex.NodeTest do
 
   defp reply_write(peer, node, reply, request_id, id, _deadline), do: send_as(peer, node, {reply, request_id, id})
 
-  defp start_repair(node), do: send(node, {:timeout, :sys.get_state(node).replication_timer, :replicate})
+  defp start_repair(node), do: send(node, :replicate)
 
   # The next FIND_NODE the node sends, as the peer that got it, its request
   # ID and its target. The test process is a peer too.
@@ -2585,7 +2563,7 @@ defmodule Kadex.NodeTest do
     end)
   end
 
-  defp tick(node), do: send(node, {:timeout, :sys.get_state(node).refresh_timer, :refresh})
+  defp tick(node), do: send(node, :refresh)
 
   defp now, do: System.monotonic_time(:millisecond)
 

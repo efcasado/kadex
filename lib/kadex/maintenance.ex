@@ -12,11 +12,29 @@ defmodule Kadex.Maintenance do
   @concurrent_repairs 10
   @min_timeout 10_000
   @max_timeout 0xFFFF_FFFF - 1_000
+  # Ends a run whose callback hangs. A join in a large network with many dead
+  # nodes can take more than a minute.
+  @bootstrap_limit 120_000
 
-  # Joins through each endpoint the callback returns.
-  def bootstrap(pid, callback) do
-    timeout = lookup_timeout(Node.info(pid).request_timeout)
-    Enum.each(call(callback), &Kadex.join(pid, &1, timeout: timeout))
+  # Joins through each endpoint the callback returns. A watchdog kills the
+  # calling process at the limit, since the callback may trap exits.
+  def bootstrap(pid, callback, limit \\ @bootstrap_limit) do
+    {:ok, watchdog} = :timer.apply_after(limit, __MODULE__, :stop_bootstrap, [self(), limit])
+
+    try do
+      timeout = lookup_timeout(Node.info(pid).request_timeout)
+      Enum.each(call(callback), &Kadex.join(pid, &1, timeout: timeout))
+    after
+      :timer.cancel(watchdog)
+    end
+  end
+
+  # Does nothing for a run that was killed before the limit.
+  def stop_bootstrap(run, limit) do
+    if Process.alive?(run) do
+      :logger.warning("Kadex stopped a bootstrap run after #{limit} ms")
+      Process.exit(run, :kill)
+    end
   end
 
   defp call({module, fun, args}), do: apply(module, fun, args)

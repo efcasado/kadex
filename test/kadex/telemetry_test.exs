@@ -64,7 +64,7 @@ defmodule Kadex.TelemetryTest do
     start_supervised!({Kadex, opts}, id: id)
   end
 
-  defp tick(node), do: send(node, {:timeout, :sys.get_state(node).refresh_timer, :refresh})
+  defp tick(node), do: send(node, :refresh)
 
   test "a handler can subscribe during a lookup and detach before the next", ids do
     :ok = :telemetry.detach(ids.handler)
