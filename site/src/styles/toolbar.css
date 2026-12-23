@@ -100,6 +100,7 @@
   font-size: var(--text-small);
 }
 
+.settings-actions { display: contents; }
 .settings-hint { display: none; }
 
 #settings-note:not(:empty) {

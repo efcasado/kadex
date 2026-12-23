@@ -12,6 +12,7 @@ const byId = (id) => document.getElementById(id);
 const elements = {
   addNode: byId("add-node"),
   removeNode: byId("remove-node"),
+  stopNode: byId("stop-node"),
   reset: byId("reset"),
   nodeCount: byId("node-count"),
   toggleSettings: byId("toggle-settings"),
@@ -90,7 +91,9 @@ function updateControls() {
   elements.reset.disabled = unavailable;
   for (const [, , select] of settings) select.disabled = unavailable;
   elements.removeNode.disabled = unavailable || !hasSelection;
-  store.disable(unavailable || !state.snapshot.nodes.some((node) => !node.joining));
+  const noneReady = !state.snapshot.nodes.some((node) => !node.joining);
+  elements.stopNode.disabled = unavailable || noneReady;
+  store.disable(unavailable || noneReady);
 }
 
 function setRange(select, max) {
@@ -513,7 +516,7 @@ async function addNode() {
   } finally {
     state.adding = false;
     updateControls();
-    restoreFocus(focused === elements.addNode && elements.addNode.disabled ? elements.reset : focused);
+    restoreFocus(focused === elements.addNode && elements.addNode.disabled ? elements.stopNode : focused);
   }
 }
 
@@ -530,8 +533,17 @@ function removeNode() {
   }, next);
 }
 
+function stopRandomNode() {
+  const nodes = state.snapshot.nodes.filter((node) => !node.joining);
+  const { key } = nodes[Math.floor(Math.random() * nodes.length)];
+  const next = nodes.length > 1 ? elements.stopNode : elements.addNode;
+  return runAction(() => callNetwork(["remove_node", key]), next);
+}
+
 function resetNetwork() {
-  return runAction(() => buildNetwork(INITIAL_NODES));
+  const next = settingsOpen() ? elements.toggleSettings : elements.reset;
+  setSettingsOpen(false);
+  return runAction(() => buildNetwork(INITIAL_NODES), next);
 }
 
 function runStore(action, name, args) {
@@ -589,8 +601,9 @@ for (const event of ["pointerdown", "focusin"]) {
     }
   });
 }
-window.matchMedia("(max-width: 800px)").addEventListener("change", () => setSettingsOpen(false));
+window.matchMedia("(max-width: 1100px)").addEventListener("change", () => setSettingsOpen(false));
 elements.removeNode.addEventListener("click", removeNode);
+elements.stopNode.addEventListener("click", stopRandomNode);
 elements.reset.addEventListener("click", resetNetwork);
 elements.closeInspector.addEventListener("click", dismissInspector);
 elements.copyId.addEventListener("click", copyNodeId);

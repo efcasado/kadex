@@ -259,7 +259,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
       expect(heights[0]).toBe(34);
       expect(field.height).toBe(heights[0]);
       expect(metrics.x + metrics.width, `cluster controls at ${width}px`).toBeLessThan(actions.x);
-      await expect(page.getByRole("button", { name: "Reset" })).toBeVisible();
+      await expect(page.locator("#stop-node")).toBeVisible();
       expect(Math.abs(metrics.y + metrics.height / 2 - actions.y - actions.height / 2)).toBeLessThan(1);
       expect(field.y).toBeGreaterThan(actions.y + actions.height);
     }
@@ -417,6 +417,36 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
   await expect(page.locator(".node.is-ghost")).toHaveCount(0, { timeout: 30_000 });
 });
 
+test("stop node picks random nodes until the ring is empty", async ({ page }) => {
+  await page.goto("./", { waitUntil: "commit" });
+  const stop = page.locator("#stop-node");
+  const add = page.locator("#add-node");
+  const run = page.locator("#run");
+  const count = page.locator("#node-count");
+  await expect(stop).toBeEnabled({ timeout: 90_000 });
+  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  for (let remaining = 4; remaining >= 0; remaining -= 1) {
+    await stop.click();
+    await expect(count).toHaveText(String(remaining));
+    await expect(page.locator(".node.is-ghost")).toHaveCount(5 - remaining);
+    await expect(page.locator("#announcement")).toHaveText(/^Node [0-9a-f]{4} stopped$/);
+    await expect(remaining > 0 ? stop : add).toBeFocused();
+  }
+  await expect(stop).toBeDisabled();
+  await expect(run).toBeDisabled();
+  await expect(page.locator(".center-title")).toHaveText("No nodes");
+
+  await add.click();
+  await expect(count).toHaveText("1");
+  await run.click();
+  await expect(page.locator("#log .is-result").first()).toContainText("city · 1 copy");
+  await stop.click();
+  await expect(count).toHaveText("0");
+  await page.locator("#reset").click();
+  await expect(count).toHaveText("5");
+  await expect(stop).toBeEnabled();
+});
+
 test("joins overlap, respect the cap and cannot leak across reset", async ({ page }) => {
   await page.goto("./", { waitUntil: "commit" });
   const add = page.locator("#add-node");
@@ -494,7 +524,7 @@ test("mobile settings overlay the store without moving the ring or closing the i
   const ring = page.locator(".stage-canvas");
   const form = page.locator("#store-form");
   await expect(page.locator("#run")).toBeEnabled({ timeout: 90_000 });
-  for (const width of [320, 390, 560, 561, 800]) {
+  for (const width of [320, 390, 560, 561, 800, 1100]) {
     await page.setViewportSize({ width, height: 844 });
     const before = await ring.boundingBox();
     await toggle.click();
@@ -506,7 +536,7 @@ test("mobile settings overlay the store without moving the ring or closing the i
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     await page.keyboard.press("Tab");
     await expect(page.locator("#cluster-k")).toBeFocused();
-    await page.locator("#reset").focus();
+    await page.locator("#add-node").focus();
     await expect(panel).toBeHidden();
     await expect(form).toBeVisible();
   }
@@ -518,7 +548,7 @@ test("mobile settings overlay the store without moving the ring or closing the i
   await expect(toggle).toBeFocused();
   await expect(page.locator("#inspector")).toBeVisible();
   await toggle.click();
-  await page.setViewportSize({ width: 801, height: 844 });
+  await page.setViewportSize({ width: 1101, height: 844 });
   await expect(toggle).toBeHidden();
   await expect(panel).toBeVisible();
   await expect(form).toBeVisible();
@@ -531,8 +561,11 @@ test("mobile settings overlay the store without moving the ring or closing the i
   await toggle.click();
   const note = page.locator("#settings-note");
   await expect(note).toContainText("Active Replicas 3");
+  await toggle.click();
   await page.locator("#reset").click();
+  await expect(panel).toBeHidden();
   await expect(note).toBeEmpty();
+  await expect(toggle).toBeFocused();
   await page.locator("#add-node").click();
   await expect(page.locator("#node-count")).toHaveText("6");
   await expect(page.locator(".node.is-joining")).toHaveCount(0);
