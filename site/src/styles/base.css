@@ -102,7 +102,10 @@ code {
 }
 
 .site-shell {
+  display: flex;
+  flex-direction: column;
   width: min(1200px, calc(100% - 48px));
+  min-height: 100vh;
   margin: 0 auto;
 }
 
@@ -169,6 +172,7 @@ code {
 /* Footer */
 
 .site-footer {
+  margin-top: auto;
   padding: 28px 0 36px;
   color: var(--faint);
   font-size: 12.5px;
@@ -193,7 +197,6 @@ code {
 .workspace {
   /* Keep the newest event in view on shorter desktop screens. */
   --ring-size: clamp(430px, 100vh - 322px, 740px);
-  --inspector-width: 248px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
@@ -201,8 +204,17 @@ code {
   margin: 16px auto 0;
 }
 
+/* The inspector and the messages. */
+.side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: inherit;
+  width: 100%;
+  min-width: 0;
+}
+
 .stage {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;

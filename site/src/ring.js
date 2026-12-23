@@ -273,7 +273,11 @@ export function createRing(container, { onSelect }) {
 
   function setCenter(title, caption) {
     centerTitle.textContent = title;
-    centerCaption.textContent = caption;
+    // A key with copies and tombstones can outgrow the ring on one line.
+    const lines = caption.length > 26 ? caption.split(/ · (?!.* · )/) : [caption];
+    centerCaption.replaceChildren(
+      ...lines.map((line, index) => svg("tspan", { x: CENTER, dy: index ? "1.6em" : 0 }, line)),
+    );
   }
 
   function updateSelection(key) {

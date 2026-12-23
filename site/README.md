@@ -4,8 +4,8 @@
 
 The [playground](https://efcasado.github.io/kadex/) runs real `Kadex` nodes
 in the browser on Popcorn's OTP/WebAssembly VM.
-The [mobile view](docs/playground-mobile.png) keeps the ring and recent
-messages together, just like the desktop view.
+On desktop, the messages sit beside the ring. The
+[mobile view](docs/playground-mobile.png) keeps them just below it.
 
 ## Try it
 
@@ -113,7 +113,8 @@ expire. **Get** will then report a miss.
   violet, `find_value` cyan, `store` green and `delete` fuchsia. A reply has
   the color of its request and a hollow dot. Pink marks copies.
 - **[Node inspector](docs/playground-inspector.png).** Click or tap a node
-  to open a compact table beside the ring, or below it on smaller screens.
+  to open its routing table above the messages. On desktop, a long table
+  scrolls on its own.
   Hover over a bucket to highlight its arc or a live contact to locate the
   node. Tapping either one or pressing Enter highlights it for two seconds.
   Select a key to bring the toolbar back into view with Get ready to run.
@@ -130,10 +131,11 @@ expire. **Get** will then report a miss.
   **Reset** and add nodes until the inspector shows one waiting. Then stop a
   contact in that bucket: once enough pings fail, the waiting node takes its
   slot.
-- **Messages.** The table below the ring shows the last 200 rows, newest
-  first, with one row per request or reply. **Source** sent it and **Target**
-  receives it. **Latency** is the one-way delay, or `timeout` when a request
-  got no reply. Phones hide the time and detail columns.
+- **Messages.** The table shows the last 200 rows, newest first, with one
+  row per request or reply. **Source** sent it and **Target** receives it.
+  **Latency** is the one-way delay, or `timeout` when a request got no reply.
+  Only tablets have room for the detail column. Elsewhere, hover over a row
+  to see details such as the ID a request looks for. Phones also hide the time.
   - **Context** tells why a request was sent: `join`, `refresh`, `probe`,
     `put`, `get`, `delete` or `repair`, with the key where there is one. A
     reply has the context of its request. Use the menu above the table to show

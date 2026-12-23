@@ -14,6 +14,7 @@ test("node inspector shows routing table and copies the full ID", async ({ page 
   expect(id).toMatch(/^[a-f0-9]{40}$/);
   await expect(firstNode.locator(".node-label")).toHaveText(id.slice(0, 2));
   await expect(inspectorId).toHaveText(`${id.slice(0, 8)}…`);
+  await expect(page.locator("#remove-node")).toHaveText(`Stop ${id.slice(0, 4)}`);
 
   const copy = page.getByRole("button", { name: "Copy full node ID" });
   await copy.click();
@@ -58,6 +59,7 @@ test("selecting a key in the inspector prepares a get operation", async ({ page 
   await holder.click();
   await expect(page.locator("#node-keys .value")).toHaveText("city");
   await expect(page.locator("#inspector")).toBeVisible();
+  await expect(page.locator("#run")).toBeEnabled();
   await page.locator("#node-keys .value").click();
   await expect(page.locator("#run")).toHaveText("Get");
   await expect(page.locator("#store-key")).toHaveValue("city");

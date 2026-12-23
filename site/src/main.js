@@ -4,7 +4,7 @@ import { createEventLog } from "./events.js";
 import { createRequestTracker } from "./messages.js";
 import { Popcorn } from "@swmansion/popcorn";
 import { enableIsolation } from "./pages.js";
-import { createRing, idFraction, nodePrefixes, shortId } from "./ring.js";
+import { createRing, nodePrefixes, shortId } from "./ring.js";
 
 const INITIAL_NODES = 5;
 const JOIN_STAGGER_MS = 450;
@@ -121,6 +121,13 @@ function updateSettings() {
     : "";
 }
 
+// Name the key, since the outlines on the ring mark its copies.
+function describeKey(record) {
+  const letters = Array.from(record.name);
+  const name = letters.length > 10 ? letters.slice(0, 9).join("") + "…" : record.name;
+  return `${name} · ${describeCopies(record)}`;
+}
+
 function updateSelection() {
   const node = nodeByKey(state.selected);
   const record = store.active;
@@ -131,13 +138,9 @@ function updateSelection() {
   if (node) {
     const count = keys.get(node.key)?.length ?? 0;
     ring.setCenter(`Node ${labelForKey(node.key)}`, node.joining ? "Joining…" : `${count} ${count === 1 ? "key" : "keys"}`);
-  } else if (record) {
-    const letters = Array.from(record.name);
-    const title = letters.length > 10 ? letters.slice(0, 9).join("") + "…" : record.name;
-    ring.setCenter(title, describeCopies(record));
   } else if (state.snapshot.count) {
     const count = state.snapshot.count;
-    ring.setCenter(count === 1 ? "1 node" : `${count} nodes`, "Select a node to inspect");
+    ring.setCenter(count === 1 ? "1 node" : `${count} nodes`, record ? describeKey(record) : "Select a node to inspect");
   } else {
     ring.setCenter("No nodes", "Add a node to start");
   }
@@ -189,7 +192,8 @@ function renderInspectorHeader() {
   if (!node) return;
   elements.inspectorId.textContent = `${shortId(node.id)}…`;
   elements.inspectorId.title = node.id;
-  elements.inspector.dataset.side = idFraction(node.id) < 0.5 ? "right" : "left";
+  // The toolbar stops a random node, so name the one this button stops.
+  elements.removeNode.textContent = `Stop ${labelForKey(node.key)}`;
 }
 
 let copyTimer;
