@@ -11,7 +11,7 @@ defmodule KadexSite.Network do
   @node_supervisor KadexSite.NodeSupervisor
   @default_k 20
   @default_replication_factor 3
-  @default_ttl 86_400
+  @max_ttl 86_400
   @default_refresh 30_000
   @default_check 7_500
   @max_nodes 32
@@ -29,7 +29,6 @@ defmodule KadexSite.Network do
             slots: @slots,
             k: @default_k,
             replication_factor: @default_replication_factor,
-            ttl_seconds: @default_ttl,
             refresh_ms: @default_refresh,
             check_ms: @default_check,
             latency_ms: @default_latency
@@ -73,12 +72,11 @@ defmodule KadexSite.Network do
   end
 
   def handle_call(
-        ["reset", count, k, replication_factor, ttl_seconds, refresh_ms, check_ms, latency_ms],
+        ["reset", count, k, replication_factor, refresh_ms, check_ms, latency_ms],
         _from,
         state
       )
       when count in 0..@max_nodes and k in 1..@max_k and replication_factor in 1..k//1 and
-             ttl_seconds in 1..86_400 and
              (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
              check_ms in 0..900_000 and latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
     state = stop_all(state)
@@ -87,7 +85,6 @@ defmodule KadexSite.Network do
       state
       | k: k,
         replication_factor: replication_factor,
-        ttl_seconds: ttl_seconds,
         refresh_ms: refresh_ms,
         check_ms: check_ms,
         latency_ms: latency_ms
@@ -143,7 +140,7 @@ defmodule KadexSite.Network do
         {:reply, error("Add a node first."), state}
 
       String.trim(name) == "" or not valid_args?(action, args) ->
-        {:reply, error("Check the key and value."), state}
+        {:reply, error("Check the key, value and TTL."), state}
 
       true ->
         source = Enum.random(ready)
@@ -178,18 +175,26 @@ defmodule KadexSite.Network do
     end
   end
 
-  defp valid_args?("put", [value]), do: is_binary(value) and byte_size(value) in 1..1_000
-  defp valid_args?(action, []), do: action in ["get", "delete"]
+  defp valid_args?("put", [value, ttl]),
+    do: is_binary(value) and byte_size(value) in 1..1_000 and ttl in 1..@max_ttl
+
+  defp valid_args?("get", []), do: true
+  defp valid_args?("delete", [ttl]), do: ttl in 1..@max_ttl
   defp valid_args?(_, _), do: false
 
   defp operate(%{pid: pid, latency: latency}, action, key, args) do
-    opts = [timeout: operation_timeout(latency)]
+    timeout = operation_timeout(latency)
 
     result =
       case {action, args} do
-        {"put", [value]} -> Kadex.put(pid, key, value, opts)
-        {"get", []} -> Kadex.get(pid, key, opts)
-        {"delete", []} -> Kadex.delete(pid, key, opts)
+        {"put", [value, ttl]} ->
+          Kadex.put(pid, key, value, ttl: :timer.seconds(ttl), timeout: timeout)
+
+        {"get", []} ->
+          Kadex.get(pid, key, timeout: timeout)
+
+        {"delete", [ttl]} ->
+          Kadex.delete(pid, key, ttl: :timer.seconds(ttl), timeout: timeout)
       end
 
     case result do
@@ -233,7 +238,6 @@ defmodule KadexSite.Network do
       id: id,
       k: state.k,
       replication_factor: state.replication_factor,
-      expire_after: :timer.seconds(state.ttl_seconds),
       expire_interval: :timer.seconds(1),
       alpha: @alpha,
       stale_after: 2,
@@ -375,7 +379,6 @@ defmodule KadexSite.Network do
       max_nodes: @max_nodes,
       k: state.k,
       replication_factor: state.replication_factor,
-      ttl_seconds: state.ttl_seconds,
       refresh_ms: state.refresh_ms,
       check_ms: state.check_ms,
       latency_ms: state.latency_ms,

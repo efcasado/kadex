@@ -38,7 +38,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   );
   const k = page.locator("#cluster-k");
   const replicas = page.locator("#cluster-replicas");
-  const ttl = page.locator("#cluster-ttl");
+  const ttl = page.locator("#store-ttl");
   const refresh = page.locator("#cluster-refresh");
   const checkAfter = page.locator("#cluster-check-after");
   const latency = page.locator("#cluster-latency");
@@ -90,9 +90,13 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await expect(inspectorId).toHaveAttribute("title", id);
 
-  async function run(action, value) {
+  async function choose(action) {
     await page.locator("#choose-action").click();
     await page.locator(`[data-action="${action}"]`).click();
+  }
+
+  async function run(action, value) {
+    await choose(action);
     if (value) await page.locator("#store-value").fill(value);
     await page.locator("#run").click();
     await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
@@ -143,7 +147,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("#cluster-settings")).toBeHidden();
   await toggleSettings.click();
-  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(6);
+  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(5);
   const valueSize = await k.evaluate((select) => parseFloat(getComputedStyle(select).fontSize));
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(800);
@@ -271,16 +275,16 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await k.selectOption("2");
   await expect(replicas).toHaveValue("2");
   await expect(replicas.locator("option")).toHaveCount(2);
-  await ttl.selectOption("5");
   await refresh.selectOption("off");
   await checkAfter.selectOption("900000");
   await latency.selectOption("0");
-  await expect(settings).toContainText("Active K 20 · Replicas 3 · TTL 24h · Refresh 30s · Check after 7.5s · Latency 500ms");
+  await expect(settings).toContainText("Active K 20 · Replicas 3 · Refresh 30s · Check after 7.5s · Latency 500ms");
   await run("get");
   await expect(result).toContainText("city = Madrid");
   expect(await holderIds()).toEqual(cityHolders);
   await expect(page.locator("[data-request] .log-duration").first()).toHaveText("500 ms");
   await expect(page.locator("#value-field")).toBeHidden();
+  await expect(ttl).toBeHidden();
   await run("put", "London");
   await expect(result).toContainText("Another value already exists");
   const held = await totalCopies();
@@ -312,12 +316,19 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   const timeout = page.locator("#log .is-lost").first();
   await expect(timeout).toHaveAttribute("title", /timed out after \d+ ms/);
   await expect(page.locator("#log .log-row")).toHaveCount(6);
+  await choose("delete");
+  await ttl.selectOption("5");
+  await choose("put");
+  await ttl.selectOption("15");
   await page.locator("#reset").click();
   await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
+  await expect(ttl).toHaveValue("86400");
+  await choose("delete");
+  await expect(ttl).toHaveValue("86400");
+  await choose("put");
   await expect(settings).toBeEmpty();
   await expect(k).toHaveValue("2");
   await expect(replicas).toHaveValue("2");
-  await expect(ttl).toHaveValue("5");
   await expect(refresh).toHaveValue("off");
   await expect(checkAfter).toHaveValue("900000");
   await expect(latency).toHaveValue("0");
@@ -334,6 +345,12 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await firstNode.click();
   await expect(page.locator(".bucket-slots").first().locator(".contact-chip, .slot-empty")).toHaveCount(2);
   await page.locator("#close-inspector").click();
+  await ttl.selectOption("5");
+  await choose("delete");
+  await expect(ttl).toHaveValue("86400");
+  await expect(page.locator("#ttl-field")).toHaveAttribute("title", /key stays blocked/);
+  await choose("put");
+  await expect(ttl).toHaveValue("5");
   await run("put", "Lisbon");
   await expect(page.locator(".node.has-copy")).toHaveCount(2);
   await expect(page.locator(".node-count:visible")).toHaveCount(0, { timeout: 8_000 });
@@ -451,7 +468,7 @@ test("mobile settings overlay the store without moving the ring or closing the i
     const before = await ring.boundingBox();
     await toggle.click();
     await expect(form).toBeHidden();
-    await expect(panel.locator("select:visible")).toHaveCount(6);
+    await expect(panel.locator("select:visible")).toHaveCount(5);
     expect(await ring.boundingBox()).toEqual(before);
     const box = await panel.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);

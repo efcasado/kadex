@@ -28,7 +28,7 @@ stay in the browser. Reloading clears the network.
 
 ## Change the cluster
 
-Choose **K**, **Replicas**, **TTL**, **Refresh**, **Check after** and **Latency** in the
+Choose **K**, **Replicas**, **Refresh**, **Check after** and **Latency** in the
 toolbar. On phones, tap the sliders beside the node count to open the
 [settings popover](docs/playground-settings.png) over the store controls.
 Tap outside it or press Escape to close it without losing your edits.
@@ -51,8 +51,6 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
   Lowering K below Replicas lowers both pending settings. Raising K leaves
   Replicas unchanged. **Events** counts acknowledged writes, while the
   ring shows which nodes hold a copy.
-- **TTL** sets how long values and deletion markers live. It defaults to
-  24 hours. Nodes sweep expired entries every second.
 - **Refresh** sets how long a bucket can go without a lookup before it is
   due for a refresh. Choose 15 seconds to one hour, or **Off** to disable
   automatic bucket refreshes. The playground defaults to 30 seconds.
@@ -64,8 +62,21 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
   At 500 ms, a ping and its reply take about a second in total. With
   **Off**, nodes send messages immediately and flash on the ring.
 
-Try **Replicas 2** and **TTL 5s**, press **Reset**, then **Put**. Watch the two
-outlines disappear as the copies expire. **Get** will then report a miss.
+## Choose a TTL
+
+**Put** and **Delete** each have a **TTL** beside them, from 5 seconds to
+24 hours (default). It applies to that operation alone, so it needs no **Reset**.
+
+- For **Put**, it is how long the value lives.
+- For **Delete**, it is how long the key stays blocked. An older copy can
+  return after a short one.
+
+The countdown starts before lookup, so latency consumes part of the
+lifetime. If the deadline passes before any node accepts a write, the
+operation fails. Nodes sweep expired entries every second.
+
+Set **TTL 5s** and press **Put**. Watch the outlines disappear as the copies
+expire. **Get** will then report a miss.
 
 ## Explore the network
 

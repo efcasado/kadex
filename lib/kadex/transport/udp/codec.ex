@@ -13,14 +13,17 @@ defmodule Kadex.Transport.UDP.Codec do
   @nodes 6
   @store 7
   @delete 8
-
-  @bare_tags %{ping: @ping, pong: @pong, accepted: 9, exists: 10, deleted: 11, refused: 12}
+  @accepted 9
+  @bare_tags %{ping: @ping, pong: @pong, exists: 10, deleted: 11, refused: 12}
   @bare_types Map.new(@bare_tags, fn {type, tag} -> {tag, type} end)
-  @tags [@find_value, @find_node, @value, @nodes, @store, @delete | Map.values(@bare_tags)]
+  @tags [@find_value, @find_node, @value, @nodes, @store, @delete, @accepted] ++
+          Map.keys(@bare_types)
 
   defguardp is_id(id) when is_binary(id) and byte_size(id) == 20
   defguardp is_request_id(request_id) when is_binary(request_id) and byte_size(request_id) == 8
-  defguardp is_ttl(ttl) when is_integer(ttl) and ttl > 0 and ttl <= 0xFFFFFFFFFFFFFFFF
+
+  defguardp is_deadline(deadline)
+            when is_integer(deadline) and deadline > 0 and deadline <= 0xFFFFFFFFFFFFFFFF
 
   @spec valid_endpoint?(term()) :: boolean()
   def valid_endpoint?({address, port}),
@@ -81,7 +84,7 @@ defmodule Kadex.Transport.UDP.Codec do
        when is_binary(value) and byte_size(value) > @max_packet_size,
        do: {:error, :message_too_large}
 
-  defp encode_message({:store, _request_id, _from, _key, _ttl, value})
+  defp encode_message({:store, _request_id, _from, _key, _deadline, value})
        when is_binary(value) and byte_size(value) > @max_packet_size,
        do: {:error, :message_too_large}
 
@@ -101,17 +104,21 @@ defmodule Kadex.Transport.UDP.Codec do
     end
   end
 
-  defp encode_message({:store, request_id, from, key, ttl, value})
-       when is_request_id(request_id) and is_id(from) and is_id(key) and is_ttl(ttl) and
+  defp encode_message({:store, request_id, from, key, deadline, value})
+       when is_request_id(request_id) and is_id(from) and is_id(key) and is_deadline(deadline) and
               is_binary(value),
        do:
          {:ok,
-          <<header(@store, request_id, from)::binary, key::binary, ttl::64, byte_size(value)::32,
-            value::binary>>}
+          <<header(@store, request_id, from)::binary, key::binary, deadline::64,
+            byte_size(value)::32, value::binary>>}
 
-  defp encode_message({:delete, request_id, from, key, ttl})
-       when is_request_id(request_id) and is_id(from) and is_id(key) and is_ttl(ttl),
-       do: {:ok, <<header(@delete, request_id, from)::binary, key::binary, ttl::64>>}
+  defp encode_message({:delete, request_id, from, key, deadline})
+       when is_request_id(request_id) and is_id(from) and is_id(key) and is_deadline(deadline),
+       do: {:ok, <<header(@delete, request_id, from)::binary, key::binary, deadline::64>>}
+
+  defp encode_message({:accepted, request_id, from, deadline})
+       when is_request_id(request_id) and is_id(from) and is_deadline(deadline),
+       do: {:ok, <<header(@accepted, request_id, from)::binary, deadline::64>>}
 
   defp encode_message(_message), do: {:error, :invalid_message}
 
@@ -155,13 +162,17 @@ defmodule Kadex.Transport.UDP.Codec do
          @store,
          request_id,
          from,
-         <<key::binary-size(20), ttl::64, size::32, value::binary-size(size)>>
+         <<key::binary-size(20), deadline::64, size::32, value::binary-size(size)>>
        )
-       when ttl > 0,
-       do: {:ok, {:store, request_id, from, :binary.copy(key), ttl, value}}
+       when deadline > 0,
+       do: {:ok, {:store, request_id, from, :binary.copy(key), deadline, value}}
 
-  defp decode_body(@delete, request_id, from, <<key::binary-size(20), ttl::64>>) when ttl > 0,
-    do: {:ok, {:delete, request_id, from, :binary.copy(key), ttl}}
+  defp decode_body(@delete, request_id, from, <<key::binary-size(20), deadline::64>>)
+       when deadline > 0,
+       do: {:ok, {:delete, request_id, from, :binary.copy(key), deadline}}
+
+  defp decode_body(@accepted, request_id, from, <<deadline::64>>) when deadline > 0,
+    do: {:ok, {:accepted, request_id, from, deadline}}
 
   defp decode_body(_tag, _request_id, _from, _body), do: {:error, :malformed}
 

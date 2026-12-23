@@ -34,7 +34,6 @@ const replicas = byId("cluster-replicas");
 const settings = [
   ["k", "K", bucketSize],
   ["replication_factor", "Replicas", replicas],
-  ["ttl_seconds", "TTL", byId("cluster-ttl")],
   ["refresh_ms", "Refresh", byId("cluster-refresh")],
   ["check_ms", "Check after", byId("cluster-check-after")],
   ["latency_ms", "Latency", byId("cluster-latency")],
@@ -529,10 +528,9 @@ function resetNetwork() {
   return runAction(() => buildNetwork(INITIAL_NODES));
 }
 
-function runStore(action, name, value) {
+function runStore(action, name, args) {
   return runAction(async () => {
-    const request = action === "put" ? [action, name, value] : [action, name];
-    const result = await callNetwork(request).catch((error) => ({ error: error.message }));
+    const result = await callNetwork([action, name, ...args]).catch((error) => ({ error: error.message }));
     events.finish(action, name, result);
   });
 }

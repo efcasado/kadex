@@ -173,8 +173,9 @@ would hash it again.
 A node keeps a small store of values under keys, a `Kadex.Store`, split the
 way transports are: the store holds the rules, pure and taking an explicit
 `now`, and a backend holds the entries. An entry is a value or a tombstone
-with an expiry on the node's own monotonic clock, and an entry whose expiry
-has passed counts as missing everywhere.
+with two timestamps. The UTC deadline in Unix milliseconds travels between
+nodes. The monotonic expiry determines when this node stops serving the
+entry, even if the next sweep has yet to remove it.
 
 By default, `Kadex.put/4` targets `k` copies. Set `:replication_factor` on
 `Kadex.start_link/1` to any integer from 1 to `k` to choose fewer copies
@@ -198,8 +199,8 @@ sequenceDiagram
     A->>B: FIND_NODE key, request ID r (the lookup)
     B->>A: NODES contacts closest to key, request ID r
     Note over A: Choose the closest replicas<br>from the lookup results and A
-    A->>B: STORE key, ttl, value, request ID s
-    B->>A: ACCEPTED, or EXISTS, DELETED, REFUSED, request ID s
+    A->>B: STORE key, deadline, value, request ID s
+    B->>A: ACCEPTED with effective deadline, or EXISTS, DELETED, REFUSED, request ID s
 ```
 
 A holder that already holds another value answers `EXISTS`, one that holds
@@ -228,20 +229,43 @@ key = Kadex.ID.from_key(value)
 Kadex.get(other_node, key, verify: &(Kadex.ID.from_key(&1) == key))
 ```
 
-`Kadex.delete/3` works like a put, sending `DELETE` instead. Each node that
-accepts writes a tombstone, whether or not it held the key, lasting the
-delete's `:ttl` whatever the value's expiry, so a `STORE` and a `DELETE` end
-the same whichever arrives first. A publisher that passes its value's `:ttl`
-frees the key when the value would have expired. Delete is best effort.
-A former holder outside the current replica set keeps its copy until it
-expires, and a get that reaches it first finds the value.
+### Deadlines and deletion
 
-Values expire unless the application puts them again. Holders never
-republish, and nodes don't hand values to newcomers (§2.5 is left to the
-application), so a publisher keeps a value alive by putting it again before
-its `:ttl` passes, at half the `:ttl` to be safe. Each holder caps the
-`:ttl` at its own `:expire_after`, 24 hours by default as in the paper, so
-the `:ttl` is the longest a value lives, not a promise.
+The writer adds `:ttl` to its clock **before lookup**. Every target receives
+the same deadline. For example, if a 60-second write takes 4 seconds to
+arrive, the receiving node has at most 56 seconds left. The writer skips
+expired writes and a receiver refuses a write that arrives too late.
+
+The default lifetime is 24 hours and there is no maximum. Each holder keeps
+the deadline it receives and acknowledges it. An application can extend a
+live copy by putting the same value again with a later deadline. Copying an
+entry with its own deadline never renews it, however often it is sent.
+Kadex does not yet copy entries between nodes automatically.
+
+`Kadex.delete/3` uses the same placement rules and gives its tombstone an
+independent deadline. A live tombstone blocks even a value with a later
+deadline. If the marker expires at 12:05 and a delayed copy valid until
+12:10 arrives at 12:06, the value can reappear. This can happen without
+a partition. A former holder outside the replica set can also serve a
+copy until it expires. Choose a tombstone lifetime long enough to cover
+outstanding copies.
+
+Peers are not authenticated, and nothing limits the deadline they send. A
+hostile peer can fill a node up to its `:max_values` with entries that last
+until it restarts: tombstones, which are never evicted, or values under keys
+near the node's identifier, which give way only to nearer keys. Setting
+`:accept_deletes` to `false` stops the tombstones, but then peers cannot
+delete a value either. Run Kadex among nodes you trust.
+
+Keep clocks synchronized, and start a node only once its clock is right.
+A slow receiver keeps a new copy too long, by as much as its clock is
+behind, even if the clock is corrected later. A fast receiver can
+discard it early. After admission the local monotonic clock controls
+expiry. A wall-clock step cannot by itself renew an admitted entry. The
+next transfer still uses the stored UTC deadline, so clock skew can
+affect admission on other nodes. After a fast clock is corrected,
+putting a value again extends the local copy only once the new deadline
+passes the one it already holds.
 
 ## Joining and staying current
 

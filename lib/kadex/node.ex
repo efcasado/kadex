@@ -7,6 +7,7 @@ defmodule Kadex.Node do
   use GenServer
 
   alias Kadex.{Contact, ID, Lookup, RoutingTable, Store}
+  alias Kadex.Store.Expiry
 
   @default_k 20
   @default_alpha 3
@@ -18,13 +19,14 @@ defmodule Kadex.Node do
   @default_refresh_interval 3_600_000
   @default_max_value_size 1_000
   @default_max_values 10_000
-  @default_expire_after 86_400_000
+  @default_ttl :timer.hours(24)
   @default_expire_interval 60_000
   @max_timeout 0xFFFF_FFFF - 1_000
   # A routing table has at most 160 buckets of k contacts.
   @buckets 160
   @routing_change [:kadex, :routing_table, :changed]
 
+  defguardp is_deadline(deadline) when is_integer(deadline) and deadline in 1..0xFFFFFFFFFFFFFFFF
   defguardp is_request_id(request_id) when is_binary(request_id) and byte_size(request_id) == 8
 
   defstruct [
@@ -42,7 +44,6 @@ defmodule Kadex.Node do
     :table,
     :store,
     :max_value_size,
-    :expire_after,
     :expire_interval,
     :accept_deletes,
     :expiry_timer,
@@ -71,7 +72,6 @@ defmodule Kadex.Node do
         store: Store.Map,
         max_value_size: @default_max_value_size,
         max_values: @default_max_values,
-        expire_after: @default_expire_after,
         expire_interval: @default_expire_interval,
         accept_deletes: true
       ])
@@ -131,7 +131,6 @@ defmodule Kadex.Node do
           :stale_after,
           :max_value_size,
           :max_values,
-          :expire_after,
           :expire_interval
         ] do
       unless is_integer(opts[key]) and opts[key] > 0 do
@@ -139,7 +138,7 @@ defmodule Kadex.Node do
       end
     end
 
-    for key <- [:request_timeout, :expire_after, :expire_interval] do
+    for key <- [:request_timeout, :expire_interval] do
       unless opts[key] <= @max_timeout do
         raise ArgumentError, "expected a #{inspect(key)} up to #{@max_timeout} milliseconds"
       end
@@ -339,7 +338,6 @@ defmodule Kadex.Node do
          table: table,
          store: store,
          max_value_size: Keyword.fetch!(opts, :max_value_size),
-         expire_after: Keyword.fetch!(opts, :expire_after),
          expire_interval: Keyword.fetch!(opts, :expire_interval),
          accept_deletes: Keyword.fetch!(opts, :accept_deletes)
        }
@@ -401,7 +399,7 @@ defmodule Kadex.Node do
     end
   end
 
-  def handle_call({:put, key, value, ttl, timeout}, {caller, _tag} = from, state) do
+  def handle_call({:put, key, value, ttl, timeout}, from, state) do
     cond do
       not is_binary(value) ->
         {:reply, {:argument_error, "expected a binary value"}, state}
@@ -414,25 +412,13 @@ defmodule Kadex.Node do
          state}
 
       true ->
-        owner = {:caller, from, Process.monitor(caller)}
-        ttl = ttl || state.expire_after
-
-        {:noreply,
-         start_lookup(state, key, owner, timeout - state.request_timeout, :store, %{
-           ttl: ttl,
-           value: value
-         })}
+        start_write(state, key, {:value, value}, ttl, timeout, from)
     end
   end
 
-  def handle_call({:delete, key, ttl, timeout}, {caller, _tag} = from, state) do
+  def handle_call({:delete, key, ttl, timeout}, from, state) do
     if is_integer(timeout) and timeout > 2 * state.request_timeout do
-      owner = {:caller, from, Process.monitor(caller)}
-
-      {:noreply,
-       start_lookup(state, key, owner, timeout - state.request_timeout, :delete, %{
-         ttl: ttl || state.expire_after
-       })}
+      start_write(state, key, :tombstone, ttl, timeout, from)
     else
       {:reply, {:argument_error, "expected a timeout longer than twice the request timeout"},
        state}
@@ -596,33 +582,14 @@ defmodule Kadex.Node do
     end
   end
 
-  defp handle_peer_message(state, endpoint, {:store, request_id, sender_id, key, ttl, value})
-       when is_request_id(request_id) do
-    if ID.valid?(sender_id) and ID.valid?(key) and is_binary(value) and is_integer(ttl) and
-         ttl > 0 do
-      {tag, state} = store_write(state, sender_id, key, ttl, value)
-
-      state
-      |> reply(endpoint, {tag, request_id, state.id})
-      |> heard_from(sender_id, endpoint)
-      |> recheck_stale(sender_id, endpoint)
-    else
-      state
-    end
+  defp handle_peer_message(state, endpoint, {:store, request_id, sender_id, key, deadline, value})
+       when is_request_id(request_id) and is_binary(value) do
+    receive_write(state, endpoint, request_id, sender_id, key, deadline, {:value, value})
   end
 
-  defp handle_peer_message(state, endpoint, {:delete, request_id, sender_id, key, ttl})
+  defp handle_peer_message(state, endpoint, {:delete, request_id, sender_id, key, deadline})
        when is_request_id(request_id) do
-    if ID.valid?(sender_id) and ID.valid?(key) and is_integer(ttl) and ttl > 0 do
-      {tag, state} = delete_write(state, sender_id, key, ttl)
-
-      state
-      |> reply(endpoint, {tag, request_id, state.id})
-      |> heard_from(sender_id, endpoint)
-      |> recheck_stale(sender_id, endpoint)
-    else
-      state
-    end
+    receive_write(state, endpoint, request_id, sender_id, key, deadline, :tombstone)
   end
 
   defp handle_peer_message(state, endpoint, {:pong, request_id, sender_id}) do
@@ -714,7 +681,8 @@ defmodule Kadex.Node do
     end
   end
 
-  defp handle_peer_message(state, endpoint, {:accepted, request_id, sender_id}) do
+  defp handle_peer_message(state, endpoint, {:accepted, request_id, sender_id, deadline})
+       when is_deadline(deadline) do
     match_write_reply(state, endpoint, request_id, sender_id, :accepted)
   end
 
@@ -799,35 +767,35 @@ defmodule Kadex.Node do
     |> Enum.map(&{&1.id, &1.endpoint})
   end
 
-  defp store_write(state, writer_id, key, ttl, value) do
-    now = now()
+  defp receive_write(state, endpoint, request_id, sender_id, key, deadline, content) do
+    if ID.valid?(sender_id) and ID.valid?(key) and is_deadline(deadline) do
+      now = now()
+      expiry = Expiry.from_deadline(deadline, unix_ms(), now)
 
-    cond do
-      byte_size(value) > state.max_value_size ->
-        {:refused, state}
+      {outcome, state} =
+        if expiry != :expired and allowed?(state, content) and
+             accepts_key?(state, key, sender_id, now) do
+          write_entry(state, key, content, expiry, now)
+        else
+          {:refused, state}
+        end
 
-      not accepts_key?(state, key, writer_id, now) ->
-        {:refused, state}
-
-      true ->
-        local_put(state, key, value, now + min(ttl, state.expire_after), now)
+      state
+      |> reply(endpoint, write_response(outcome, request_id, state.id))
+      |> heard_from(sender_id, endpoint)
+      |> recheck_stale(sender_id, endpoint)
+    else
+      state
     end
   end
 
-  defp delete_write(state, writer_id, key, ttl) do
-    now = now()
+  defp allowed?(state, :tombstone), do: state.accept_deletes
+  defp allowed?(state, {:value, value}), do: byte_size(value) <= state.max_value_size
 
-    cond do
-      not state.accept_deletes ->
-        {:refused, state}
+  defp write_response({:accepted, expiry}, request_id, id),
+    do: {:accepted, request_id, id, expiry.unix_ms}
 
-      not accepts_key?(state, key, writer_id, now) ->
-        {:refused, state}
-
-      true ->
-        local_delete(state, key, now + min(ttl, state.expire_after), now)
-    end
-  end
+  defp write_response(outcome, request_id, id), do: {outcome, request_id, id}
 
   defp accepts_key?(state, key, writer_id, now) do
     Store.get(state.store, key, now) != :error or
@@ -983,6 +951,19 @@ defmodule Kadex.Node do
     drop_lookup(state, ref, result)
   end
 
+  defp start_write(state, key, content, ttl, timeout, {caller, _tag} = from) do
+    expiry = Expiry.start(ttl || @default_ttl, unix_ms(), now())
+
+    if is_deadline(expiry.unix_ms) do
+      owner = {:caller, from, Process.monitor(caller)}
+      kind = if content == :tombstone, do: :delete, else: :store
+      extra = %{expiry: expiry, content: content}
+      {:noreply, start_lookup(state, key, owner, timeout - state.request_timeout, kind, extra)}
+    else
+      {:reply, {:argument_error, "expected :ttl to fit a 64-bit Unix deadline"}, state}
+    end
+  end
+
   defp start_writes(state, ref, entry) do
     Process.cancel_timer(entry.deadline_timer)
     state = %{state | requests: cancel_requests(state.requests, entry.request_ids)}
@@ -1030,42 +1011,44 @@ defmodule Kadex.Node do
     entry = Map.fetch!(state.lookups, ref)
     key = entry.lookup.target
     now = now()
-    expires_at = now + min(entry.ttl, state.expire_after)
 
-    {outcome, state} =
-      case entry.kind do
-        :store -> local_put(state, key, entry.value, expires_at, now)
-        :delete -> local_delete(state, key, expires_at, now)
+    if Expiry.elapsed?(entry.expiry, unix_ms(), now) do
+      state
+    else
+      case write_entry(state, key, entry.content, entry.expiry, now) do
+        {{:accepted, _expiry}, state} -> note_answer(state, ref, :accepted)
+        {outcome, state} -> note_answer(state, ref, outcome)
       end
-
-    note_answer(state, ref, outcome)
-  end
-
-  defp local_put(state, key, value, expires_at, now) do
-    case Store.put(state.store, key, value, expires_at, now) do
-      {:ok, store} -> {:accepted, %{state | store: store}}
-      {:error, :exists} -> {:exists, state}
-      {:error, :deleted} -> {:deleted, state}
-      {:error, :full} -> {:refused, state}
     end
   end
 
-  defp local_delete(state, key, expires_at, now) do
-    case Store.delete(state.store, key, expires_at, now) do
-      {:ok, store} -> {:accepted, %{state | store: store}}
-      {:error, :full} -> {:refused, state}
+  defp write_entry(state, key, content, expiry, now) do
+    case Store.write(state.store, key, content, expiry, now) do
+      {:ok, store, actual} -> {{:accepted, actual}, %{state | store: store}}
+      {:error, reason} when reason in [:full, :expired] -> {:refused, state}
+      {:error, conflict} -> {conflict, state}
     end
   end
 
   defp send_write(state, ref, contact) do
     entry = Map.fetch!(state.lookups, ref)
+
+    if Expiry.elapsed?(entry.expiry, unix_ms(), now()) do
+      note_write_answer(state, ref, nil)
+    else
+      deliver_write(state, ref, contact, entry)
+    end
+  end
+
+  defp deliver_write(state, ref, contact, entry) do
     key = entry.lookup.target
+    deadline = entry.expiry.unix_ms
     request = %{owner: {:write, ref}, contact: contact}
 
     message =
-      case entry.kind do
-        :store -> &{:store, &1, state.id, key, entry.ttl, entry.value}
-        :delete -> &{:delete, &1, state.id, key, entry.ttl}
+      case entry.content do
+        {:value, value} -> &{:store, &1, state.id, key, deadline, value}
+        :tombstone -> &{:delete, &1, state.id, key, deadline}
       end
 
     case send_request(state, contact.endpoint, request, message) do
@@ -1523,5 +1506,6 @@ defmodule Kadex.Node do
     end
   end
 
+  defp unix_ms, do: System.system_time(:millisecond)
   defp now, do: System.monotonic_time(:millisecond)
 end

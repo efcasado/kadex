@@ -198,18 +198,38 @@ defmodule KadexSite.NetworkTest do
     assert_receive {Transport, ^sender, :delayed}, 500
   end
 
+  test "message latency consumes the same TTL on both holders" do
+    assert %{ok: true} = reset(2, latency: 50)
+    before = System.system_time(:millisecond)
+    assert %{count: 2} = put("city", "Madrid", 5)
+
+    deadlines =
+      for {_, node} <- :sys.get_state(@network).nodes do
+        store = :sys.get_state(node.pid).store
+
+        assert {:ok, {:value, "Madrid", %Kadex.Store.Expiry{} = expiry}} =
+                 store.backend.get(store.backend_state, Kadex.ID.from_key("city"))
+
+        expiry.unix_ms
+      end
+
+    assert [deadline] = Enum.uniq(deadlines)
+    assert deadline >= before + 5_000
+    assert deadline <= System.system_time(:millisecond) + 5_000 - 100
+  end
+
   test "a local write, get and delete need no packets and preserve the tombstone" do
     assert %{ok: true} = reset(1)
-    assert %{source: 1, count: 1} = call(["put", "city", "Madrid"])
+    assert %{source: 1, count: 1} = put("city", "Madrid")
     assert_receive {:kadex_trace, %{type: "operation", id: id, name: "city", key: 1}}
     assert id == "11a62c23412b77477a71481aa2dc7323bcc61d07"
     assert_receive {:kadex_trace, %{type: "entry", id: ^id, kind: "value", key: 1}}
-    assert %{conflict: "exists", count: 0} = call(["put", "city", "London"])
+    assert %{conflict: "exists", count: 0} = put("city", "London")
     assert %{value: "Madrid"} = call(["get", "city"])
-    assert %{count: 1} = call(["delete", "city"])
+    assert %{count: 1} = delete("city")
     assert_receive {:kadex_trace, %{type: "entry", id: ^id, kind: "tombstone", key: 1}}
     assert %{missing: true} = call(["get", "city"])
-    assert %{conflict: "deleted", count: 0} = call(["put", "city", "Madrid"])
+    assert %{conflict: "deleted", count: 0} = put("city", "Madrid")
     refute_received {:kadex_trace, %{type: "message"}}
     assert %{ok: true} = reset(1)
     assert %{missing: true} = call(["get", "city"])
@@ -217,7 +237,7 @@ defmodule KadexSite.NetworkTest do
 
   test "the ring reports the three real holders in a larger network" do
     assert %{snapshot: %{nodes: nodes}} = reset(6)
-    assert %{source: source, count: 3} = call(["put", "city", "Madrid"])
+    assert %{source: source, count: 3} = put("city", "Madrid")
     assert_receive {:kadex_trace, %{type: "operation", id: id, key: ^source}}
     assert_receive {:kadex_trace, %{kind: "STORE", target_id: ^id}}
 
@@ -235,13 +255,13 @@ defmodule KadexSite.NetworkTest do
 
     assert Enum.sort(holders) == Enum.sort(expected)
     assert %{value: "Madrid"} = call(["get", "city"])
-    assert %{count: 3} = call(["delete", "city"])
+    assert %{count: 3} = delete("city")
     assert %{missing: true} = call(["get", "city"])
   end
 
   test "reset configures both initial nodes and nodes added later" do
-    assert %{snapshot: %{k: 5, replication_factor: 2, ttl_seconds: 1}} =
-             reset(3, k: 5, replication_factor: 2, ttl: 1)
+    assert %{snapshot: %{k: 5, replication_factor: 2}} =
+             reset(3, k: 5, replication_factor: 2)
 
     %{key: key} = add_and_wait()
     assert %{inspection: %{k: 5}} = call(["inspect", key])
@@ -250,12 +270,12 @@ defmodule KadexSite.NetworkTest do
       assert :sys.get_state(node.pid).replication_factor == 2
     end
 
-    assert %{count: 2} = call(["put", "city", "Madrid"])
-    assert %{count: 2} = call(["delete", "city"])
+    assert %{count: 2} = put("city", "Madrid", 60)
+    assert %{count: 2} = delete("city", 1)
     assert_receive {:kadex_trace, %{type: "entry", kind: "removed", key: first}}, 3_000
     assert_receive {:kadex_trace, %{type: "entry", kind: "removed", key: second}}, 3_000
     refute first == second
-    assert %{count: 2} = call(["put", "city", "London"])
+    assert %{count: 2} = put("city", "London")
   end
 
   test "maintenance settings reach initial and later nodes, including disabled refresh" do
@@ -280,15 +300,13 @@ defmodule KadexSite.NetworkTest do
 
   test "invalid reset settings leave the current cluster and data intact" do
     assert %{ok: true} = reset(1)
-    assert %{count: 1} = call(["put", "city", "Madrid"])
+    assert %{count: 1} = put("city", "Madrid")
 
     for replicas <- [0, 4, 1.5, "2", nil] do
       assert {:error, _} = reset(0, k: 3, replication_factor: replicas)
     end
 
-    for {k, ttl} <- [{0, 60}, {21, 60}, {1.5, 60}, {4, 0}, {4, 86_401}, {4, "5"}] do
-      assert {:error, _} = reset(0, k: k, ttl: ttl)
-    end
+    for k <- [0, 21, 1.5, "4"], do: assert({:error, _} = reset(0, k: k))
 
     for {refresh, check} <- [
           {0, 0},
@@ -311,7 +329,6 @@ defmodule KadexSite.NetworkTest do
                count: 1,
                k: 20,
                replication_factor: 3,
-               ttl_seconds: 86_400,
                refresh_ms: 30_000,
                check_ms: 7_500
              }
@@ -323,9 +340,15 @@ defmodule KadexSite.NetworkTest do
   test "invalid requests return errors without stopping the network" do
     assert {:error, _} = call(["get", "city"])
     assert %{ok: true} = reset(1)
-    assert {:error, _} = call(["put", "", "Madrid"])
-    assert {:error, _} = call(["put", "city", String.duplicate("x", 1_001)])
-    assert {:error, _} = call(["delete", "city", "Madrid"])
+    assert {:error, _} = put("", "Madrid")
+    assert {:error, _} = put("city", String.duplicate("x", 1_001))
+    assert {:error, _} = call(["get", "city", 60])
+
+    for ttl <- [0, 86_401, 1.5, "5", nil] do
+      assert {:error, _} = put("city", "Madrid", ttl)
+      assert {:error, _} = delete("city", ttl)
+    end
+
     assert %{ok: true} = reset(0)
     assert {:error, _message} = call(["inspect", 999])
     assert {:error, _message} = call(["lookup", 1, 2])
@@ -346,12 +369,14 @@ defmodule KadexSite.NetworkTest do
       count,
       Keyword.get(opts, :k, 20),
       Keyword.get(opts, :replication_factor, 3),
-      Keyword.get(opts, :ttl, 86_400),
       Keyword.get(opts, :refresh, 30_000),
       Keyword.get(opts, :check, 7_500),
       Keyword.get(opts, :latency, 0)
     ])
   end
+
+  defp put(name, value, ttl \\ 86_400), do: call(["put", name, value, ttl])
+  defp delete(name, ttl \\ 86_400), do: call(["delete", name, ttl])
 
   defp call(request) do
     case GenServer.call(@network, request, 15_000) do
