@@ -15,7 +15,6 @@ defmodule Kadex.Node do
   @default_lookup_timeout 10_000
   @default_ping_timeout 5_000
   @default_stale_after 5
-  @default_check_after 900_000
   @default_refresh_interval 3_600_000
   @default_max_value_size 1_000
   @default_max_values 10_000
@@ -38,7 +37,6 @@ defmodule Kadex.Node do
     :replication_factor,
     :alpha,
     :request_timeout,
-    :check_after,
     :refresh_interval,
     :refresh_timer,
     :replication_interval,
@@ -73,7 +71,6 @@ defmodule Kadex.Node do
         alpha: @default_alpha,
         request_timeout: @default_request_timeout,
         stale_after: @default_stale_after,
-        check_after: @default_check_after,
         refresh_interval: @default_refresh_interval,
         replication_interval: :infinity,
         store: Store.Map,
@@ -154,10 +151,6 @@ defmodule Kadex.Node do
       unless opts[key] <= @max_timeout do
         raise ArgumentError, "expected a #{inspect(key)} up to #{@max_timeout} milliseconds"
       end
-    end
-
-    unless is_integer(opts[:check_after]) and opts[:check_after] >= 0 do
-      raise ArgumentError, "expected a non-negative :check_after"
     end
   end
 
@@ -342,7 +335,6 @@ defmodule Kadex.Node do
          replication_factor: Keyword.fetch!(opts, :replication_factor),
          alpha: Keyword.fetch!(opts, :alpha),
          request_timeout: request_timeout,
-         check_after: Keyword.fetch!(opts, :check_after),
          refresh_interval: Keyword.fetch!(opts, :refresh_interval),
          replication_interval: Keyword.fetch!(opts, :replication_interval),
          transport: transport,
@@ -521,7 +513,7 @@ defmodule Kadex.Node do
 
   def handle_info({:timeout, timer, :refresh}, %{refresh_timer: timer} = state)
       when is_reference(timer) do
-    {:noreply, state |> schedule_refresh() |> refresh_next()}
+    {:noreply, state |> schedule_refresh() |> probe_oldest() |> refresh_next()}
   end
 
   def handle_info({:timeout, _timer, :refresh}, state), do: {:noreply, state}
@@ -1280,9 +1272,8 @@ defmodule Kadex.Node do
   defp probe_all(state, stale), do: Enum.reduce(stale, state, &probe(&2, &1))
 
   # Upserts a peer heard from directly. A claim on a stale identifier from
-  # another endpoint probes the old one, and a new identifier waiting for a
-  # full bucket may start a liveness check. A stale contact the upsert
-  # deletes takes its probe with it.
+  # another endpoint probes the old one. A stale contact the upsert deletes
+  # takes its probe with it.
   defp heard_from(state, id, endpoint) do
     if state.transport.valid_endpoint?(endpoint) do
       contact = %Contact{id: id, transport: state.transport, endpoint: endpoint}
@@ -1303,11 +1294,6 @@ defmodule Kadex.Node do
     state = register_claim(state, contact, bucket)
     state = put_table(state, contact, RoutingTable.upsert(state.table, contact))
     deleted = bucket -- RoutingTable.bucket(state.table, contact.id)
-
-    state =
-      if contact in RoutingTable.replacements(state.table, contact.id),
-        do: check_liveness(state, hd(bucket)),
-        else: state
 
     Enum.reduce(deleted, state, &settle(&2, &1))
   end
@@ -1461,17 +1447,18 @@ defmodule Kadex.Node do
     end
   end
 
-  # Probes the head of a full bucket, unless a contact in the bucket is
-  # already being probed or the head replied within `check_after`.
-  defp check_liveness(state, head) do
-    bucket = RoutingTable.bucket(state.table, head.id)
-    replied_at = RoutingTable.replied_at(state.table, head)
+  # In each bucket with a replacement waiting, probes the least recently seen
+  # contact, unless one there is already being probed.
+  defp probe_oldest(state) do
+    Enum.reduce(RoutingTable.buckets(state.table), state, fn
+      {_index, _bucket, []}, state ->
+        state
 
-    cond do
-      Enum.any?(state.probes, fn {_id, probe} -> probe.contact in bucket end) -> state
-      replied_at && now() - replied_at < state.check_after -> state
-      true -> probe(state, head)
-    end
+      {_index, [oldest | _] = bucket, _waiting}, state ->
+        if Enum.any?(bucket, &Map.has_key?(state.probes, &1.id)),
+          do: state,
+          else: probe(state, oldest)
+    end)
   end
 
   # A stale contact that sends the node a request is probed, so a reply can

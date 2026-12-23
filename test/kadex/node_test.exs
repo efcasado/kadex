@@ -1150,12 +1150,16 @@ defmodule Kadex.NodeTest do
   end
 
   # With k = 2, id(4) to id(7) share one bucket, and the test process is the
-  # least recently seen contact in it, its head.
+  # least recently seen contact in it.
   describe "liveness checks" do
-    test "keep the head of a full bucket when it answers", %{node: node, node_id: node_id} do
+    test "wait for the refresh timer, then keep a contact that answers",
+         %{node: node, node_id: node_id} do
       fill_bucket(node)
+      tick(node)
       meet(node, start_peer(), id(6))
+      assert :sys.get_state(node).requests == %{}
 
+      tick(node)
       assert_node_sent(node, {:ping, request_id, ^node_id})
       send_as(self(), node, {:pong, request_id, id(4)})
 
@@ -1164,10 +1168,11 @@ defmodule Kadex.NodeTest do
       assert :sys.get_state(node).requests == %{}
     end
 
-    test "ping again until the head is stale, then promote the newcomer", %{node_id: node_id} do
+    test "ping again until the contact is stale, then promote the newcomer", %{node_id: node_id} do
       node = start_node(request_timeout: 100, stale_after: 2)
       fill_bucket(node)
       meet(node, start_peer(), id(6))
+      tick(node)
 
       assert_node_sent(node, {:ping, first, ^node_id})
       assert_node_sent(node, {:ping, second, ^node_id})
@@ -1189,6 +1194,7 @@ defmodule Kadex.NodeTest do
       # The ping goes out after the query, so it times out within one request
       # timeout after the query's counted failure.
       meet(node, start_peer(), id(6))
+      tick(node)
 
       assert_node_sent(node, {:ping, _first, ^node_id})
       assert_node_sent(node, {:ping, _second, ^node_id})
@@ -1200,6 +1206,7 @@ defmodule Kadex.NodeTest do
       node = start_node(request_timeout: 100, stale_after: 3)
       fill_bucket(node)
       meet(node, start_peer(), id(6))
+      tick(node)
       assert_node_sent(node, {:ping, first, ^node_id})
       assert_node_sent(node, {:ping, _second, ^node_id})
 
@@ -1209,39 +1216,56 @@ defmodule Kadex.NodeTest do
       assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(4)]
     end
 
-    test "run one at a time per bucket, past an unsolicited message from the head",
+    test "run one at a time per bucket, past an unsolicited message from its contact",
          %{node: node, node_id: node_id} do
       fill_bucket(node)
       meet(node, start_peer(), id(6))
+      tick(node)
       assert_node_sent(node, {:ping, _request_id, ^node_id})
 
       send_as(self(), node, {:find_node, @request_id, id(4), id(4)})
       assert_node_sent(node, {:nodes, @request_id, ^node_id, _pairs})
-      meet(node, start_peer(), id(7))
+      tick(node)
 
       assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(4)]
 
-      assert [%{owner: :probe, contact: head}] =
+      assert [%{owner: :probe, contact: probed}] =
                Map.values(:sys.get_state(node).requests)
 
-      assert head == contact(id(4), self())
+      assert probed == contact(id(4), self())
       refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
     end
 
-    test "skip a head that replied within check_after", %{node: node} do
-      fill_bucket(node)
-      answer_lookup(node)
-
+    test "ping the least recently seen contact, even if another never answered",
+         %{node: node, node_id: node_id} do
+      [_self, silent] = fill_bucket(node)
       meet(node, start_peer(), id(6))
 
-      assert :sys.get_state(node).requests == %{}
-      refute_received {LocalProcess, ^node, {:ping, _request_id, _node_id}}
+      tick(node)
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      send_as(self(), node, {:pong, request_id, id(4)})
+      meet(node, silent, id(5))
+      assert ids(RoutingTable.bucket(table(node), id(4))) == [id(4), id(5)]
 
-      node = start_node(check_after: 0)
+      tick(node)
+      assert_node_sent(node, {:ping, request_id, ^node_id})
+      send_as(self(), node, {:pong, request_id, id(4)})
+      refute_received {^silent, {LocalProcess, ^node, {:ping, _request_id, _node_id}}}
+
+      tick(node)
+      assert_peer_receives(silent, node, {:ping, _request_id, ^node_id})
+    end
+
+    test "run in every bucket with a replacement waiting", %{node: node, node_id: node_id} do
       fill_bucket(node)
-      answer_lookup(node)
+      [far | _others] = for n <- 8..10, do: meet(node, start_peer(), id(n))
       meet(node, start_peer(), id(6))
-      assert_node_sent(node, {:ping, _request_id, _node_id})
+
+      tick(node)
+
+      assert_node_sent(node, {:ping, _request_id, ^node_id})
+      assert_peer_receives(far, node, {:ping, _request_id, ^node_id})
+      assert map_size(:sys.get_state(node).probes) == 2
     end
 
     test "start none when the newcomer takes a stale contact's slot" do
@@ -1252,6 +1276,7 @@ defmodule Kadex.NodeTest do
       assert_peer_receives(peer, node, {:find_node, _request_id, _node_id, @target})
 
       meet(node, start_peer(), id(6))
+      tick(node)
 
       assert ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)]
       assert :sys.get_state(node).requests == %{}
@@ -1266,6 +1291,7 @@ defmodule Kadex.NodeTest do
       exited_process(gone)
 
       meet(node, start_peer(), id(6))
+      tick(node)
 
       assert ids(RoutingTable.bucket(table(node), id(4))) == [id(4), id(5)]
       eventually(fn -> ids(RoutingTable.bucket(table(node), id(4))) == [id(5), id(6)] end)
@@ -2157,7 +2183,6 @@ defmodule Kadex.NodeTest do
             [transport: LocalProcess, replication_factor: 1.0],
             [transport: LocalProcess, k: 3, replication_factor: 4],
             [transport: LocalProcess, stale_after: 0],
-            [transport: LocalProcess, check_after: -1],
             [transport: LocalProcess, refresh_interval: :never],
             [transport: LocalProcess, request_timeout: 100, refresh_interval: 100],
             [transport: LocalProcess, refresh_interval: 0xFFFF_FFFF],

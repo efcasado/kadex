@@ -279,13 +279,9 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "maintenance settings reach initial and later nodes, including disabled refresh" do
-    for {refresh, repair, check} <- [
-          {15_000, "off", 3_750},
-          {3_600_000, 15_000, 900_000},
-          {"off", 300_000, 0}
-        ] do
-      assert %{snapshot: %{refresh_ms: ^refresh, repair_ms: ^repair, check_ms: ^check}} =
-               reset(2, refresh: refresh, repair: repair, check: check)
+    for {refresh, repair} <- [{15_000, "off"}, {3_600_000, 15_000}, {"off", 300_000}] do
+      assert %{snapshot: %{refresh_ms: ^refresh, repair_ms: ^repair}} =
+               reset(2, refresh: refresh, repair: repair)
 
       add_and_wait()
       nodes = :sys.get_state(@network).nodes
@@ -294,13 +290,12 @@ defmodule KadexSite.NetworkTest do
       for {_key, node} <- nodes do
         settings = :sys.get_state(node.pid)
         assert settings.refresh_interval == if(refresh == "off", do: :infinity, else: refresh)
-        assert settings.check_after == check
         assert is_reference(settings.refresh_timer) == (refresh != "off")
         assert settings.replication_interval == if(repair == "off", do: :infinity, else: repair)
       end
     end
 
-    assert %{snapshot: %{refresh_ms: 30_000, repair_ms: "off", check_ms: 7_500}} = reset(1)
+    assert %{snapshot: %{refresh_ms: 30_000, repair_ms: "off"}} = reset(1)
   end
 
   test "a repair replaces the copy of a stopped holder and reports it" do
@@ -389,16 +384,8 @@ defmodule KadexSite.NetworkTest do
       assert {:error, _} = reset(0, repair: repair)
     end
 
-    for {refresh, check} <- [
-          {0, 0},
-          {1_000, 0},
-          {"invalid", 0},
-          {3_600_001, 0},
-          {30_000, -1},
-          {"off", 900_001},
-          {30_000, 0.5}
-        ] do
-      assert {:error, _} = reset(0, refresh: refresh, check: check)
+    for refresh <- [0, 1_000, "invalid", 3_600_001] do
+      assert {:error, _} = reset(0, refresh: refresh)
     end
 
     for latency <- [-1, 0.5, 10, 2_001, "off"] do
@@ -410,8 +397,7 @@ defmodule KadexSite.NetworkTest do
                count: 1,
                k: 20,
                replication_factor: 3,
-               refresh_ms: 30_000,
-               check_ms: 7_500
+               refresh_ms: 30_000
              }
            } = call(["snapshot"])
 
@@ -452,7 +438,6 @@ defmodule KadexSite.NetworkTest do
       Keyword.get(opts, :replication_factor, 3),
       Keyword.get(opts, :refresh, 30_000),
       Keyword.get(opts, :repair, "off"),
-      Keyword.get(opts, :check, 7_500),
       Keyword.get(opts, :stale_after, 2),
       Keyword.get(opts, :latency, 0)
     ])

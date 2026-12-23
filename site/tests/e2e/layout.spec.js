@@ -29,7 +29,6 @@ test("boots with the default cluster and layout", async ({ page }) => {
   const ttl = page.locator("#store-ttl");
   const refresh = page.locator("#cluster-refresh");
   const repair = page.locator("#cluster-repair");
-  const checkAfter = page.locator("#cluster-check-after");
   const latency = page.locator("#cluster-latency");
   const toggleSettings = page.locator("#toggle-settings");
 
@@ -37,7 +36,6 @@ test("boots with the default cluster and layout", async ({ page }) => {
   await expect(refresh).toHaveValue("30000");
   await expect(repair).toHaveValue("15000");
   await expect(page.locator("#cluster-stale-after")).toHaveValue("2");
-  await expect(checkAfter).toHaveValue("7500");
   await expect(toggleSettings).toBeHidden();
   await expect(latency).toHaveValue("500");
   await expect(k).toHaveValue("20");

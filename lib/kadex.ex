@@ -71,16 +71,16 @@ defmodule Kadex do
       timeouts, while a live one rarely misses five replies in a row. A lookup
       pings stale contacts instead of waiting for them. See
       [How Kadex works](how-kadex-works.md#when-a-bucket-is-full).
-    * `:check_after` - how long, in milliseconds, a contact that replied
-      is spared from the liveness probes of a full bucket. Defaults to
-      900,000, 15 minutes. See
-      [How Kadex works](how-kadex-works.md#probes).
     * `:refresh_interval` - how long, in milliseconds, a bucket can go
       without a lookup before the node refreshes it, or `:infinity` to never
       refresh. It must exceed the request timeout, so a refresh's queries
       can answer before the next is due. The node looks for due buckets
       every quarter of the interval and refreshes them one at a time, so a
-      bucket can wait a little longer. Defaults to 3,600,000, one hour.
+      bucket can wait a little longer. At the same moments it probes full
+      buckets that newcomers are waiting for, so with `:infinity` a dead
+      contact keeps its slot until other requests to it fail. See
+      [How Kadex works](how-kadex-works.md#probes). Defaults to 3,600,000,
+      one hour.
     * `:replication_interval` - how often, in milliseconds, the node sends
       the entries it holds to the `:replication_factor` nodes closest to
       each key, or `:infinity` to never do so. This replaces copies lost

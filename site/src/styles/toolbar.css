@@ -121,7 +121,7 @@
 
 .metrics label.refresh, .metrics label.latency { width: 90px; }
 .metrics label.repair { width: 72px; }
-.metrics label.check, .metrics label.stale { width: 118px; }
+.metrics label.stale { width: 118px; }
 
 #toggle-settings[aria-expanded="true"],
 #toggle-settings.is-pending,

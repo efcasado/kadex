@@ -36,6 +36,8 @@ defmodule Kadex.TelemetryTest do
     start_supervised!({Kadex, opts}, id: id)
   end
 
+  defp tick(node), do: send(node, {:timeout, :sys.get_state(node).refresh_timer, :refresh})
+
   test "a handler can subscribe during a lookup and detach before the next", ids do
     :ok = :telemetry.detach(ids.handler)
     node = start_node(ids.first, request_timeout: 1_000)
@@ -77,6 +79,7 @@ defmodule Kadex.TelemetryTest do
     block_sent_ping(first, self())
     :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
     assert {:ok, ^newcomer} = Kadex.ping(first, newcomer.endpoint)
+    tick(first)
 
     answer_late(first, ids.second)
     assert [{0, [^newcomer], []}] = RoutingTable.buckets(Kadex.routing_table(first))
@@ -192,7 +195,7 @@ defmodule Kadex.TelemetryTest do
   end
 
   test "a newcomer waits until the stale contact has left its slot", %{first: id} = ids do
-    first = start_node(ids.first, k: 1, stale_after: 1, check_after: 0)
+    first = start_node(ids.first, k: 1, stale_after: 1)
     second = start_node(ids.second)
     third = start_node(ids.third)
     second_contact = Kadex.contact(second)
@@ -201,6 +204,7 @@ defmodule Kadex.TelemetryTest do
     assert {:ok, ^second_contact} = Kadex.ping(first, second_contact.endpoint)
     stop_supervised!(ids.second)
     assert {:ok, ^third_contact} = Kadex.ping(first, third_contact.endpoint)
+    tick(first)
 
     # Match the node only, so selective receive cannot hide a change out of order.
     for {change, contact} <- [

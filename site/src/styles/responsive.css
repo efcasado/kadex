@@ -106,12 +106,8 @@
     background: var(--surface-raised);
     box-shadow: var(--shadow-popover);
   }
-  /* Four settings, then three, sized to their labels. */
-  #cluster-settings label { flex: 1 1 16%; width: auto; }
-  #cluster-settings .replicas { flex-basis: 26%; }
-  #cluster-settings .refresh, #cluster-settings .latency { flex-basis: 25%; }
-  #cluster-settings .repair { flex-basis: 22%; }
-  #cluster-settings .check, #cluster-settings .stale { flex-basis: 32%; }
+  /* Two rows of three settings. */
+  #cluster-settings label { flex: 1 1 30%; width: auto; }
   .settings-actions {
     display: flex;
     flex: 0 0 100%;

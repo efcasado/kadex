@@ -6,7 +6,7 @@ test("settings stay pending until reset applies them", async ({ page }) => {
   const k = page.locator("#cluster-k");
   const replicas = page.locator("#cluster-replicas");
   const refresh = page.locator("#cluster-refresh");
-  const checkAfter = page.locator("#cluster-check-after");
+  const staleAfter = page.locator("#cluster-stale-after");
   const toggleSettings = page.locator("#toggle-settings");
   const settings = page.locator("#settings-note");
 
@@ -32,14 +32,14 @@ test("settings stay pending until reset applies them", async ({ page }) => {
   await expect(settings).toContainText("Active Replicas 3");
   await replicas.selectOption("3");
   await refresh.selectOption("off");
-  await checkAfter.selectOption("0");
-  await expect(settings).toContainText("Active Refresh 30s · Check after 7.5s");
+  await staleAfter.selectOption("5");
+  await expect(settings).toContainText("Active Refresh 30s · Stale after 2");
   await toggleSettings.click();
-  await expect(checkAfter).toBeHidden();
+  await expect(staleAfter).toBeHidden();
   await expect(toggleSettings).toHaveClass(/is-pending/);
   await toggleSettings.click();
   await refresh.selectOption("30000");
-  await checkAfter.selectOption("7500");
+  await staleAfter.selectOption("2");
   await expect(settings).toBeEmpty();
   await expect(toggleSettings).not.toHaveClass(/is-pending/);
 });
@@ -56,7 +56,7 @@ test("mobile settings overlay the store without moving the ring or closing the i
     const before = await ring.boundingBox();
     await toggle.click();
     await expect(form).toBeHidden();
-    await expect(panel.locator("select:visible")).toHaveCount(7);
+    await expect(panel.locator("select:visible")).toHaveCount(6);
     expect(await ring.boundingBox()).toEqual(before);
     const box = await panel.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);
@@ -110,7 +110,7 @@ test("mobile settings font sizes match across fields", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("#cluster-settings")).toBeHidden();
   await toggleSettings.click();
-  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(7);
+  await expect(page.locator("#cluster-settings select:visible")).toHaveCount(6);
   const valueSize = await k.evaluate((select) => parseFloat(getComputedStyle(select).fontSize));
   if (process.env.CAPTURE === "1") {
     await page.waitForTimeout(800);

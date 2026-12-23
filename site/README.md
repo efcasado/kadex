@@ -28,11 +28,11 @@ stay in the browser. Reloading clears the network.
 
 ## Change the cluster
 
-Choose **K**, **Replicas**, **Refresh**, **Repair**, **Check after**,
-**Stale after** and **Latency** in the toolbar. On phones and tablets, tap
-the sliders button to open them, along with **Reset**, in the [settings
-popover](docs/playground-settings.png) over the store controls. Tap outside
-it or press Escape to close it without losing your edits.
+Choose **K**, **Replicas**, **Refresh**, **Repair**, **Stale after** and
+**Latency** in the toolbar. On phones and tablets, tap the sliders button to
+open them, along with **Reset**, in the
+[settings popover](docs/playground-settings.png) over the store controls. Tap
+outside it or press Escape to close it without losing your edits.
 Changes stay pending until you press **Reset**, which clears the data and
 starts five nodes with the selected settings. Nodes added later inherit
 them too.
@@ -59,15 +59,14 @@ See the full ring on [desktop](docs/playground-32-desktop.png) and
   ring shows which nodes hold a copy.
 - **Refresh** sets how long a bucket can go without a lookup before it is
   due for a refresh. Choose 15 seconds to one hour, or **Off** to disable
-  automatic bucket refreshes. The playground defaults to 30 seconds.
+  automatic bucket refreshes. The playground defaults to 30 seconds. Four
+  times per interval, nodes also ping the least recently seen contact in each
+  full bucket that has another node waiting, so **Off** stops these pings too.
 - **Repair** sets how often each node sends the entries it holds to the
   closest nodes, replacing copies lost when nodes stop. When closer nodes
   have joined and all hold the value, a former holder drops its copy. Choose
   15 seconds to five minutes, or **Off** to disable repairs. The playground
   defaults to 15 seconds, the library to off. A repair never extends a TTL.
-- **Check after** sets how long a reply protects a contact from a full-bucket
-  liveness probe. The playground defaults to 7.5 seconds. **0s** removes
-  this protection. Pings still need a reason to run.
 - **Stale after** sets how many requests in a row a contact must fail before
   the node stops using it. The playground defaults to 2, the library to 5.
   The node inspector shows the failure count, then **!** for a stale contact.
@@ -122,8 +121,10 @@ expire. **Get** will then report a miss.
 - **Maintenance.** After joins finish, the only traffic comes from Kadex
   maintenance and your store operations. A quiet ring is normal. Nodes check
   for idle buckets every quarter of the refresh interval and refresh them
-  with `find_node`. To see probes, try **K 2**, **Refresh Off** and
-  **Check after 0s**, press **Reset** and add nodes to fill the buckets.
+  with `find_node`. To see probes, choose **K 2** and **Refresh 15s**, press
+  **Reset** and add nodes until the inspector shows one waiting. Then stop a
+  contact in that bucket: once enough pings fail, the waiting node takes its
+  slot.
 - **Events.** Up to six recent events appear below the ring, newest first.
   A single ID identifies the node handling an operation. Each `put`, `get`
   or `delete` row starts as pending, then moves to the top with its result.
@@ -158,8 +159,8 @@ contains the stored value.
 Packets travel for the selected latency regardless of distance on the ring.
 The demo uses `alpha: 2`. Each request gets a round trip
 plus 300 ms before timing out. Longer operations also get more time at high
-latencies. To use the library's maintenance defaults,
-choose **Refresh 1h** (`refresh_interval`) and **Check after 15m** (`check_after`).
+latencies. To use the library's default refresh, choose **Refresh 1h**
+(`refresh_interval`).
 IDs are deterministic to keep the picture stable across resets.
 
 ## Local development
