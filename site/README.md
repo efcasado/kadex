@@ -30,9 +30,9 @@ stay in the browser. Reloading clears the network.
 
 Choose **K**, **Replicas**, **Refresh**, **Repair**, **Check after**,
 **Stale after** and **Latency** in the toolbar. On phones and tablets, tap
-the sliders beside the node count to open them, along with **Reset**, in the
-[settings popover](docs/playground-settings.png) over the store controls.
-Tap outside it or press Escape to close it without losing your edits.
+the sliders button to open them, along with **Reset**, in the [settings
+popover](docs/playground-settings.png) over the store controls. Tap outside
+it or press Escape to close it without losing your edits.
 Changes stay pending until you press **Reset**, which clears the data and
 starts five nodes with the selected settings. Nodes added later inherit
 them too.

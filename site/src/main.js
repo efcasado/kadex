@@ -14,7 +14,6 @@ const elements = {
   removeNode: byId("remove-node"),
   stopNode: byId("stop-node"),
   reset: byId("reset"),
-  nodeCount: byId("node-count"),
   toggleSettings: byId("toggle-settings"),
   settingsPanel: byId("cluster-settings"),
   settingsNote: byId("settings-note"),
@@ -171,7 +170,6 @@ function closeInspector() {
 
 function applySnapshot(snapshot) {
   state.snapshot = snapshot;
-  elements.nodeCount.textContent = String(snapshot.count);
   ring.render(snapshot);
 
   if (state.selected !== null && !nodeByKey(state.selected)) {

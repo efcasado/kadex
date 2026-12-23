@@ -13,7 +13,7 @@ test("boots from plain static hosting and reuses the project worker", async ({ p
   expect(initial.headers()["cross-origin-opener-policy"]).toBeUndefined();
   const run = page.locator("#run");
   await expect(run).toBeEnabled({ timeout: 60_000 });
-  await expect(page.locator("#node-count")).toHaveText("5");
+  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(5);
   await expect(page.locator(".brand")).toHaveAttribute("href", "/kadex/");
   expect(await page.evaluate(() => sessionStorage.visits)).toBe("2");
   expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);

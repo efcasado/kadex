@@ -44,15 +44,12 @@
 
       <main id="playground" aria-label="Interactive Kadex network">
         <div class="stage-bar">
-          <div class="metrics" id="cluster" role="group" aria-label="Cluster">
-            <div><span>Nodes</span><strong id="node-count">0</strong></div>
-            <button type="button" class="button button-quiet" id="toggle-settings" aria-label="Cluster settings" title="Cluster settings" aria-controls="cluster-settings" aria-expanded="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/>
-                <circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
-              </svg>
-            </button>
-          </div>
+          <button type="button" class="button button-quiet" id="toggle-settings" aria-label="Cluster settings" title="Cluster settings" aria-controls="cluster-settings" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/>
+              <circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+            </svg>
+          </button>
           <div class="metrics" id="cluster-settings" role="group" aria-label="Cluster settings">
             <label title="Contacts per routing bucket and maximum lookup results">
               <span>K</span>

@@ -86,7 +86,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(page.locator(".route").first()).toBeVisible();
 
   await page.locator("#add-node").click();
-  await expect(page.locator("#node-count")).toHaveText("6");
+  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(6);
   const sixthId = (await page.locator('.node[data-key="6"] title').textContent()).split(" · ")[1];
   await expect(page.locator("#routing-table .contact-chip").getByText(sixthId.slice(0, 4), { exact: true })).toBeVisible();
   await expect(page.locator("[data-request] .log-route").first()).toHaveText(/^[0-9a-f]{4} → [0-9a-f]{4}$/);
@@ -190,7 +190,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(replicas.locator("option")).toHaveCount(10);
   await expect(page.locator(".settings-hint")).toBeVisible();
   const pendingRing = await page.locator(".stage-canvas").boundingBox();
-  await page.locator("#node-count").click();
+  await page.locator(".site-header").click();
   await expect(k).toBeHidden();
   expect(await page.locator(".stage-canvas").boundingBox()).toEqual(pendingRing);
   await expect(toggleSettings).toHaveClass(/is-pending/);
@@ -254,13 +254,13 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     expect(new Set(heights).size).toBe(1);
     if (width <= 720) {
       const actions = await page.locator(".stage-actions").boundingBox();
-      const metrics = await page.locator("#cluster").boundingBox();
+      const toggle = await toggleSettings.boundingBox();
       const field = await page.locator(".field").first().boundingBox();
       expect(heights[0]).toBe(34);
       expect(field.height).toBe(heights[0]);
-      expect(metrics.x + metrics.width, `cluster controls at ${width}px`).toBeLessThan(actions.x);
+      expect(toggle.x + toggle.width, `settings button at ${width}px`).toBeLessThan(actions.x);
       await expect(page.locator("#stop-node")).toBeVisible();
-      expect(Math.abs(metrics.y + metrics.height / 2 - actions.y - actions.height / 2)).toBeLessThan(1);
+      expect(Math.abs(toggle.y + toggle.height / 2 - actions.y - actions.height / 2)).toBeLessThan(1);
       expect(field.y).toBeGreaterThan(actions.y + actions.height);
     }
     await firstNode.click();
@@ -303,7 +303,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await holder.click();
   await expect(page.locator("#node-keys .tombstone")).toHaveText("city · deleted");
   await page.locator("#remove-node").click();
-  await expect(page.locator("#node-count")).toHaveText("5");
+  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(5);
   await expect(page.locator("#inspector")).toBeHidden();
   await expect(page.locator(".node:not(.is-ghost):focus")).toHaveCount(1);
 
@@ -313,7 +313,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
     await page.locator("#remove-node").click();
     await expect(page.locator("#inspector")).toBeHidden();
   }
-  await expect(page.locator("#node-count")).toHaveText("1");
+  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(1);
   await page.locator("#store-key").fill("unknown");
   await run("get");
   await expect(result.locator(".log-detail")).toHaveText("unknown · not found");
@@ -342,7 +342,7 @@ test("playground runs real Kadex nodes", async ({ page }) => {
   await expect(settings).toContainText("Active Refresh Off");
   await refresh.selectOption("off");
   await expect(settings).toBeEmpty();
-  await expect(page.locator("#node-count")).toHaveText("5");
+  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(5);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator(".node-count:visible")).toHaveCount(0);
   await expect(page.locator(".node.has-copy, .node.has-tombstone")).toHaveCount(0);
@@ -422,12 +422,12 @@ test("stop node picks random nodes until the ring is empty", async ({ page }) =>
   const stop = page.locator("#stop-node");
   const add = page.locator("#add-node");
   const run = page.locator("#run");
-  const count = page.locator("#node-count");
+  const live = page.locator(".node:not(.is-ghost)");
   await expect(stop).toBeEnabled({ timeout: 90_000 });
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   for (let remaining = 4; remaining >= 0; remaining -= 1) {
     await stop.click();
-    await expect(count).toHaveText(String(remaining));
+    await expect(live).toHaveCount(remaining);
     await expect(page.locator(".node.is-ghost")).toHaveCount(5 - remaining);
     await expect(page.locator("#announcement")).toHaveText(/^Node [0-9a-f]{4} stopped$/);
     await expect(remaining > 0 ? stop : add).toBeFocused();
@@ -437,20 +437,20 @@ test("stop node picks random nodes until the ring is empty", async ({ page }) =>
   await expect(page.locator(".center-title")).toHaveText("No nodes");
 
   await add.click();
-  await expect(count).toHaveText("1");
+  await expect(live).toHaveCount(1);
   await run.click();
   await expect(page.locator("#log .is-result").first()).toContainText("city · 1 copy");
   await stop.click();
-  await expect(count).toHaveText("0");
+  await expect(live).toHaveCount(0);
   await page.locator("#reset").click();
-  await expect(count).toHaveText("5");
+  await expect(live).toHaveCount(5);
   await expect(stop).toBeEnabled();
 });
 
 test("joins overlap, respect the cap and cannot leak across reset", async ({ page }) => {
   await page.goto("./", { waitUntil: "commit" });
   const add = page.locator("#add-node");
-  const count = page.locator("#node-count");
+  const live = page.locator(".node:not(.is-ghost)");
   const joining = page.locator(".node.is-joining");
   const run = page.locator("#run");
   const reset = page.locator("#reset");
@@ -461,7 +461,7 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   );
   await add.click();
   await add.click();
-  await expect(count).toHaveText("7");
+  await expect(live).toHaveCount(7);
   await expect(joining).toHaveCount(2);
   await expect(reset).toBeEnabled();
   await expect(page.locator("#cluster-k")).toBeEnabled();
@@ -479,7 +479,7 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await page.setViewportSize({ width: 390, height: 844 });
   for (let n = 8; n <= 32; n += 1) {
     await add.click();
-    await expect(count).toHaveText(String(n));
+    await expect(live).toHaveCount(n);
   }
   await expect(add).toBeDisabled();
   await expect(page.locator(".node")).toHaveCount(32);
@@ -490,7 +490,7 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(joining.first()).toBeVisible();
   await page.locator('.node[data-key="32"]').click();
   await page.locator("#remove-node").click();
-  await expect(count).toHaveText("31");
+  await expect(live).toHaveCount(31);
   await expect(add).toBeEnabled();
   await page.locator("#toggle-settings").click();
   const latency = page.locator("#cluster-latency");
@@ -507,7 +507,7 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await page.locator("#cluster-check-after").selectOption("3750");
   await reset.click();
   await expect(page.locator("#settings-note")).toBeEmpty();
-  await expect(count).toHaveText("5");
+  await expect(live).toHaveCount(5);
   await expect(joining).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator(".node")).toHaveCount(5);
   await expect(page.locator("[data-request] .log-duration").first()).toHaveText("50 ms");
@@ -567,7 +567,7 @@ test("mobile settings overlay the store without moving the ring or closing the i
   await expect(note).toBeEmpty();
   await expect(toggle).toBeFocused();
   await page.locator("#add-node").click();
-  await expect(page.locator("#node-count")).toHaveText("6");
+  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(6);
   await expect(page.locator(".node.is-joining")).toHaveCount(0);
   await page.locator("#run").click();
   await expect(page.locator(".node.has-copy")).toHaveCount(1);
