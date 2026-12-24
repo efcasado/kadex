@@ -20,7 +20,7 @@ defmodule KadexTest do
   test "names a child after its node" do
     opts = [transport: LocalProcess, name: KadexTest.Node]
 
-    assert Kadex.child_spec(opts) == %{id: KadexTest.Node, start: {Kadex, :start_link, [opts]}}
+    assert Kadex.child_spec(opts) == %{id: KadexTest.Node, start: {Kadex, :start_link, [opts]}, shutdown: 20_000}
     assert Kadex.child_spec(transport: LocalProcess).id == Kadex
   end
 

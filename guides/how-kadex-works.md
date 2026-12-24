@@ -269,8 +269,9 @@ Copies disappear as nodes leave, and nodes that join closer to a key start
 without one. Set `:replication_interval` on every node to repair this. Once
 per interval a node looks up each key it holds and sends the entry, with its
 own deadline, to the `:replication_factor` nodes closest to it. A value
-survives a rolling restart as long as one holder repairs it before the next
-one leaves, so between restarts wait an interval plus the time a round takes.
+survives a series of crashes as long as one holder repairs it before the next
+one crashes. A node that stops in an orderly way
+[hands its entries over](#stopping-a-node) without waiting for a repair.
 
 Every holder does this on its own. There is no owner to elect, and an entry
 that a node already holds stays as it is. A node sends a few entries at a
@@ -283,8 +284,7 @@ drops its own copy. If any of them refuses or doesn't answer, it keeps the
 copy and tries again in the next round. The closest holders never drop
 theirs, so cleaning up leaves as many copies as the replication factor. A node
 can still fail after it accepted, and losing all the closest nodes within one
-interval loses the value. When you remove nodes, do it one interval apart,
-even if they joined recently.
+interval loses the value.
 
 A node counts the closer nodes it knows before it takes a new key, and that
 includes dead ones it hasn't noticed yet. If `k` of them have died, it refuses
@@ -301,6 +301,35 @@ Repair is off by default. With a replication factor of R, a key costs about
 R × (R − 1) writes per interval once only the closest nodes hold it: 6 with
 three copies, but 380 with twenty. A former holder of a tombstone adds R more
 until it expires. Set a low `:replication_factor` with it.
+
+### Stopping a node
+
+A node that its supervisor stops, as in a deploy, hands its entries over
+first. So does one stopped with `GenServer.stop/1`. It looks up each key it holds and sends the entry, with its own
+deadline, to the `:replication_factor` closest other nodes. A node that
+refuses or doesn't answer makes way for the next closest, as long as the
+lookup found more, which takes a replication factor lower than `k`. This works
+with repair on or off.
+
+Meanwhile the node goes on answering its peers, but refuses every write, so
+that no writer counts on a copy that is about to go. Holders that stop together
+therefore hand over to the nodes that stay. A renewal or a delete of an entry
+the node holds still changes it, and the node sends it again if there is time.
+It stops once it has tried to send everything, or after `:handoff_timeout`, 15
+seconds by default, with a warning in the log. It doesn't retry an entry that
+no node took. A node that has no entries or knows no other node stops at once.
+
+The handoff doesn't cover a crash, a node that is killed, or one whose parent
+process has exited. Only [repair](#repairing-replicas) replaces those copies.
+And if every node stops at the same time, there is nobody left to take the
+values. A node that missed a delete may also pass the old value on to others
+that missed it.
+
+A node doesn't tell its peers that it leaves. They find out when it stops
+answering, so the next node to stop may first wait for requests to the ones
+that left: about `:stale_after` request timeouts, 5 seconds by default. Allow
+for that when you lower `:handoff_timeout`. In tests that stop nodes one after
+the other, set it to `0`.
 
 ### Clocks
 

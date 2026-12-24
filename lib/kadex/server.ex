@@ -45,6 +45,9 @@ defmodule Kadex.Server do
     :bootstrap_interval,
     :task_supervisor,
     :last_lookup,
+    :handoff_timeout,
+    # Why the node is stopping, while it hands its entries over.
+    :stopping,
     jobs: %{},
     requests: %{},
     probes: %{}
@@ -96,6 +99,8 @@ defmodule Kadex.Server do
 
   @impl true
   def init(opts) do
+    # For `terminate/2` to run when a supervisor stops the node.
+    Process.flag(:trap_exit, true)
     transport = Keyword.fetch!(opts, :transport)
     id = opts[:id] || ID.new()
 
@@ -255,11 +260,21 @@ defmodule Kadex.Server do
     {:noreply, run_job(state, :bootstrap, &Maintenance.bootstrap(&1, callback))}
   end
 
+  def handle_info(:handoff_timeout, state) when state.stopping != nil do
+    :logger.warning("Kadex stopped a handoff after #{state.handoff_timeout} ms")
+    {:stop, state.stopping, state}
+  end
+
+  # The node traps exits only to run `terminate/2`, so it still stops with a
+  # linked process, and without a handoff.
+  def handle_info({:EXIT, _pid, reason}, state) when reason != :normal, do: {:stop, reason, %{state | stopping: reason}}
+
   # A job logs its own crash.
   def handle_info({:DOWN, monitor, :process, _pid, _reason}, state) when is_map_key(state.jobs, monitor) do
     {name, jobs} = Map.pop!(state.jobs, monitor)
     if name == :bootstrap, do: schedule(:bootstrap, bootstrap_delay(state))
-    {:noreply, %{state | jobs: jobs}}
+    state = %{state | jobs: jobs}
+    if name == :handoff, do: {:stop, state.stopping, state}, else: {:noreply, state}
   end
 
   def handle_info(info, state) do
@@ -272,6 +287,33 @@ defmodule Kadex.Server do
       {:ignore, transport_state} ->
         {:noreply, %{state | transport_state: transport_state}}
     end
+  end
+
+  # A node that is told to stop goes on serving until it has handed its entries
+  # over. `terminate/2` runs outside the message loop, so it enters a new one.
+  # `hibernate/3` first drops the old loop, which would log the exit as a crash.
+  @impl true
+  def terminate(reason, %{stopping: nil} = state) do
+    if told_to_stop?(reason) and entries_to_hand_over?(state) and parent_alive?() do
+      schedule(:handoff_timeout, state.handoff_timeout)
+      state = %{run_job(state, :handoff, &Maintenance.handoff/1) | stopping: reason}
+      :proc_lib.hibernate(:gen_server, :enter_loop, [__MODULE__, [], state])
+    end
+  end
+
+  def terminate(_reason, _state), do: :ok
+
+  defp told_to_stop?({:shutdown, _reason}), do: true
+  defp told_to_stop?(reason), do: reason in [:normal, :shutdown]
+
+  defp entries_to_hand_over?(state),
+    do: state.handoff_timeout > 0 and state.store.size > 0 and RoutingTable.buckets(state.table) != []
+
+  # A node whose parent has exited stops at once, so that it doesn't keep its
+  # name from a new one.
+  defp parent_alive? do
+    {:parent, parent} = Process.info(self(), :parent)
+    is_pid(parent) and Process.alive?(parent)
   end
 
   # A malformed message gets no reply.
@@ -410,7 +452,7 @@ defmodule Kadex.Server do
 
   # Returns the reply for the writer. An accepted write reports the deadline
   # the store holds, since it may be later than the one given.
-  defp write_entry(state, key, content, deadline) do
+  defp write_entry(%{stopping: nil} = state, key, content, deadline) do
     now = now()
 
     with %Expiry{} = expiry <- Expiry.from_deadline(deadline, System.system_time(:millisecond), now),
@@ -419,6 +461,18 @@ defmodule Kadex.Server do
     else
       {:error, conflict} when conflict in [:exists, :deleted] -> {conflict, state}
       _expired_or_full -> {:refused, state}
+    end
+  end
+
+  # The writer can't count on the copy of a node that is stopping. The write
+  # still changes an entry the node holds, which the handoff then sends on.
+  defp write_entry(state, key, content, deadline) do
+    with true <- Store.get(state.store, key, now()) != :error,
+         {{:accepted, _deadline}, written} <- write_entry(%{state | stopping: nil}, key, content, deadline) do
+      {:refused, %{written | stopping: state.stopping}}
+    else
+      {conflict, _state} -> {conflict, state}
+      false -> {:refused, state}
     end
   end
 

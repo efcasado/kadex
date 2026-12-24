@@ -235,6 +235,8 @@ defmodule KadexSite.Network do
       stale_after: state.stale_after,
       refresh_interval: interval(state.refresh_ms),
       replication_interval: interval(state.repair_ms),
+      # Stopping a node here stands for losing it.
+      handoff_timeout: 0,
       request_timeout: request_timeout(latency),
       bootstrap: {GenServer, :call, [@name, {:bootstrap, key}]},
       bootstrap_interval: @bootstrap_interval

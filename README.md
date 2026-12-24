@@ -34,7 +34,7 @@ Nodes with the same name on connected Erlang nodes find each other, and join
 again after a restart or a network split. A node may still be alone just after
 it starts.
 
-A Phoenix app should also change a few defaults, or a deploy loses every value:
+A Phoenix app should also change a few defaults:
 see [Kadex in a Phoenix app](guides/phoenix.md).
 
 ```elixir

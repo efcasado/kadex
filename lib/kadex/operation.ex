@@ -79,6 +79,32 @@ defmodule Kadex.Operation do
     result(content, answers)
   end
 
+  # Writes an entry of a node that is about to stop to the closest other nodes.
+  def handoff(local, key, {content, _expiry} = entry, timeout) do
+    purpose = %{kind: kind(content), reason: :handoff}
+
+    Telemetry.lookup(local.id, purpose, key, fn ->
+      deadline = deadline(timeout)
+      {_outcome, search} = search(local, purpose, {:find_node, key}, deadline - local.request_timeout)
+      contacts = Lookup.result(search.lookup)
+      answers = hand_over(local, purpose, key, entry, contacts, local.replication_factor, deadline)
+      {result(content, answers), search.queries}
+    end)
+  end
+
+  # A node that refuses the entry or doesn't answer, perhaps because it is
+  # stopping too, makes way for the next closest. A conflict doesn't, since
+  # another copy wouldn't settle it.
+  defp hand_over(local, purpose, key, entry, contacts, count, deadline) do
+    {contacts, others} = Enum.split(contacts, count)
+    answers = write_all(local, purpose, key, entry, contacts, deadline)
+    missing = length(contacts) - Enum.count(answers, &(&1 not in [:refused, :failed]))
+
+    if missing == 0 or others == [] or :deleted in answers or now() >= deadline,
+      do: answers,
+      else: answers ++ hand_over(local, purpose, key, entry, others, missing, deadline)
+  end
+
   # A repair shows a holder that its value is no longer needed: a delete that
   # didn't reach it, or `replication_factor` closer nodes that all hold it.
   # The closest holders never drop theirs, so that many copies remain.
@@ -147,11 +173,14 @@ defmodule Kadex.Operation do
     {outcome, search}
   end
 
+  defp replicate(local, purpose, key, entry, lookup, deadline) do
+    replicas = replicas(local, key, Lookup.result(lookup))
+    {replicas, write_all(local, purpose, key, entry, replicas, deadline)}
+  end
+
   # Writes to every replica at once. A replica that doesn't answer in time
   # leaves no answer.
-  defp replicate(local, purpose, key, {content, expiry}, lookup, deadline) do
-    replicas = replicas(local, key, Lookup.result(lookup))
-
+  defp write_all(local, purpose, key, {content, expiry}, replicas, deadline) do
     pending =
       Enum.reduce(replicas, :gen_server.reqids_new(), fn replica, pending ->
         cond do
@@ -166,7 +195,7 @@ defmodule Kadex.Operation do
         end
       end)
 
-    {replicas, answers(pending, deadline)}
+    answers(pending, deadline)
   end
 
   # The lookup's contacts are nearest first. The writer competes for the last

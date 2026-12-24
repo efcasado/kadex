@@ -159,9 +159,9 @@ snapshot when you need the exact order.
 
 `Kadex.find_node/3`, `Kadex.get/3`, `Kadex.put/4` and `Kadex.delete/3` each
 emit an event when they start, once their arguments are valid, and one when
-they end. So does each lookup of a join, a refresh or a repair. Both events
-carry `:ref`, `:kind`, `:reason` and `:target` in their metadata. Match them
-by `:ref`.
+they end. So does each lookup of a join, a refresh, a repair or a handoff. Both
+events carry `:ref`, `:kind`, `:reason` and `:target` in their metadata. Match
+them by `:ref`.
 
 - `[:kadex, :lookup, :start]` includes `:system_time` in its measurements.
 - `[:kadex, :lookup, :stop]` includes `:duration` and `:queries` in its
@@ -172,11 +172,13 @@ by `:ref`.
 The `:kind` is `:find_node`, `:find_value`, `:put` or `:delete`.
 
 The `:reason` is `:join` for lookups made by `Kadex.join/3`, `:refresh` for
-idle bucket refreshes, `:replication` for replica repairs and `:caller` for
-direct calls. A refresh reports the contacts it found as `:result`. A repair
-is a `:put` or a `:delete` and reports the same results, counting the node's
-own copy when it is among the closest, or `{:error, :cancelled}` if the entry
-changed or expired during the lookup. For a caller the result is the reply.
+idle bucket refreshes, `:replication` for replica repairs, `:handoff` for a
+node that is stopping and `:caller` for direct calls. A refresh reports the
+contacts it found as `:result`. A repair is a `:put` or a `:delete` and reports
+the same results, counting the node's own copy when it is among the closest, or
+`{:error, :cancelled}` if the entry changed or expired during the lookup. A
+handoff does too, but never counts the node's own copy, and is never cancelled:
+it sends an entry that changed again. For a caller the result is the reply.
 
 A lookup has no stop event if its caller is killed. If the node stops or
 doesn't respond, `[:kadex, :lookup, :exception]` fires instead, as in

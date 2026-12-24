@@ -68,7 +68,9 @@ defmodule Kadex.ServerCase do
     end
   end
 
-  def start_node(opts \\ []) do
+  def start_node(opts \\ []), do: start_supervised!({Kadex, node_opts(opts)}, id: make_ref())
+
+  def node_opts(opts) do
     defaults = [
       transport: LocalProcess,
       id: @target,
@@ -76,10 +78,12 @@ defmodule Kadex.ServerCase do
       alpha: 1,
       request_timeout: 5_000,
       # So long that no bucket comes due by chance during a test.
-      refresh_interval: to_timeout(day: 40)
+      refresh_interval: to_timeout(day: 40),
+      # The peers don't answer once a test is over.
+      handoff_timeout: 0
     ]
 
-    start_supervised!({Kadex, Keyword.merge(defaults, opts)}, id: make_ref())
+    Keyword.merge(defaults, opts)
   end
 
   def start_peer do

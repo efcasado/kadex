@@ -170,6 +170,18 @@ defmodule Kadex.Options do
               second, if that is shorter.
               """
             ],
+            handoff_timeout: [
+              type: {:in, 0..@max_timeout},
+              type_doc: "`t:non_neg_integer/0`",
+              default: 15_000,
+              doc: """
+              How long, in milliseconds, a node that is told to stop may take to send its
+              entries to the `:replication_factor` closest other nodes, or `0` to stop at
+              once. A node with no entries, or that knows no other node, stops at once
+              too. `child_spec/1` gives the supervisor 5 seconds more than this. See
+              [How Kadex works](how-kadex-works.md#stopping-a-node).
+              """
+            ],
             name: [
               type: :any,
               doc: """

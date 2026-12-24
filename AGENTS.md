@@ -29,7 +29,7 @@ hierarchy separates pure protocol logic from side effects:
 | `Kadex` | Public API — lookups and writes run in the calling process |
 | `Kadex.Operation` | The lookup loop and replica writes behind the API and maintenance |
 | `Kadex.Server` | GenServer owning routing table, transport, and store; sends requests and answers peers |
-| `Kadex.Maintenance` | Bootstrap, refresh and repair rounds, run in tasks the node starts |
+| `Kadex.Maintenance` | Bootstrap, refresh and repair rounds and the handoff on stop, run in tasks the node starts |
 | `Kadex.Options` | The node's options: validation and generated docs |
 | `Kadex.Telemetry` | Builds and emits every telemetry event |
 | `Kadex.Lookup` | Pure state machine for iterative node lookups (α=3 concurrent) |
