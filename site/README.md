@@ -51,7 +51,7 @@ The page is vanilla JavaScript, SVG and CSS, with no framework.
 | `src/ring.js` | Draws the nodes, buckets and packets |
 | `src/events.js` | The message table |
 | `src/messages.js` | Matches replies to requests and decides which messages a filter shows |
-| `src/store.js` | The store form, and which nodes hold each key |
+| `src/store.js` | The store operations of the selected node, and which nodes hold each key |
 | `src/pages.js` | Enables cross-origin isolation on GitHub Pages |
 | `src/dom.js` | A helper that creates elements |
 | `src/style.css` | Imports the stylesheets in `src/styles/`. Design tokens are in `base.css` |
@@ -59,7 +59,8 @@ The page is vanilla JavaScript, SVG and CSS, with no framework.
 ### Commands and events
 
 The page calls the `kadex_network` process with a list, such as
-`["put", "city", "Madrid", 86400]`. It uses `reset`, `add_node`, `remove_node`,
+`["put", 1, "city", "Madrid", 86400]`, where `1` is the number of the node that
+runs the operation. It uses `reset`, `add_node`, `remove_node`,
 `inspect`, `put`, `get` and `delete`. The tests also use `snapshot`. TTLs are in
 seconds, and `Kadex.ID.from_key/1` turns the name into a key.
 

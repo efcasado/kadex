@@ -2,7 +2,12 @@ import { expect } from "@playwright/test";
 
 export async function boot(page) {
   await page.goto("./", { waitUntil: "commit" });
-  await expect(page.locator("#run")).toBeEnabled({ timeout: 90_000 });
+  await ready(page, 90_000);
+}
+
+// The network has started and no operation is running.
+export function ready(page, timeout = 20_000) {
+  return expect(page.locator("#reset")).toBeEnabled({ timeout });
 }
 
 export async function bootSettled(page) {
@@ -10,16 +15,30 @@ export async function bootSettled(page) {
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
 }
 
+// Opens an operation of the selected node. Without one, selects a node first.
 export async function choose(page, action) {
-  await page.locator("#choose-action").click();
-  await page.locator(`[data-action="${action}"]`).click();
+  if (await page.locator(".node.is-selected").count() === 0) {
+    await page.locator(".node:not(.is-ghost, .is-joining)").first().click();
+  }
+  const button = page.locator(`#node-actions [data-action="${action}"]`);
+  if (await button.getAttribute("aria-expanded") === "false") await button.click();
+  await expect(page.locator("#store-form")).toBeVisible();
 }
 
-export async function run(page, action, value) {
+export async function run(page, action, { key, value } = {}) {
   await choose(page, action);
+  if (key) await page.locator("#store-key").fill(key);
   if (value) await page.locator("#store-value").fill(value);
   await page.locator("#run").click();
-  await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
+  await ready(page);
+}
+
+// Opens a key from a node that holds it.
+export async function openKey(page, name) {
+  const holder = page.locator(".node:not(.is-ghost)", { hasText: name }).first();
+  if (await holder.getAttribute("aria-pressed") === "false") await holder.click();
+  await page.getByRole("button", { name: `Show key ${name}`, exact: true }).click();
+  await expect(page.locator("#focus-title")).toHaveText(name);
 }
 
 export async function nodeId(page, key) {

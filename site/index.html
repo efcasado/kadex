@@ -115,39 +115,6 @@
             <button class="button button-quiet" id="stop-node" type="button" title="Stop a random node" disabled><span aria-hidden="true">−</span> <span id="stop-label">Stop node</span></button>
             <button class="button button-quiet" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
           </div>
-          <form class="store-form" id="store-form" autocomplete="off">
-            <label class="field">
-              <span>Key</span>
-              <input id="store-key" name="key" maxlength="40" value="city" required spellcheck="false" autocapitalize="off" />
-            </label>
-            <label class="field" id="value-field">
-              <span>Value</span>
-              <input id="store-value" name="value" maxlength="250" value="Madrid" required spellcheck="false" />
-            </label>
-            <label class="field ttl" id="ttl-field">
-              <span>TTL</span>
-              <select id="store-ttl" name="ttl" disabled>
-                <option value="5">5s</option>
-                <option value="15">15s</option>
-                <option value="30">30s</option>
-                <option value="60">1m</option>
-                <option value="300">5m</option>
-                <option value="3600">1h</option>
-                <option value="86400" selected>24h</option>
-              </select>
-            </label>
-            <div class="split">
-              <button class="button button-primary" id="run" type="submit" disabled>Put</button>
-              <button id="choose-action" class="button button-primary" type="button" aria-label="Choose operation" aria-expanded="false" aria-controls="operations">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
-              </button>
-              <div id="operations" class="operations" role="group" aria-label="Operations" hidden>
-                <button type="button" data-action="put" aria-pressed="true">Put <span>Store a value</span></button>
-                <button type="button" data-action="get" aria-pressed="false">Get <span>Read a value</span></button>
-                <button type="button" data-action="delete" aria-pressed="false">Delete <span>Mark a key as deleted</span></button>
-              </div>
-            </div>
-          </form>
         </div>
 
         <p id="settings-note" role="status"></p>
@@ -161,14 +128,6 @@
                 <span>Booting the BEAM on WebAssembly…</span>
               </div>
             </div>
-            <div class="focus-line">
-              <strong id="focus-title"></strong>
-              <span id="focus-caption"></span>
-              <button type="button" id="copy-id" hidden>Copy ID</button>
-              <button type="button" id="show-ring" aria-label="Back to the ring" hidden>Back</button>
-            </div>
-            <ul class="sr-only" id="routing-summary" aria-label="Contacts of the selected node" hidden></ul>
-            <span class="sr-only" id="copy-status" role="status"></span>
             <ul class="legend" aria-label="Legend and message filter">
               <li class="kind-ping"><button type="button" data-kind="ping" aria-pressed="false" title="Show only ping messages"><i></i>ping</button></li>
               <li class="kind-find_node"><button type="button" data-kind="find_node" aria-pressed="false" title="Show only find_node messages"><i></i>find_node</button></li>
@@ -178,6 +137,50 @@
               <li class="kind-data"><b aria-hidden="true">#</b>keys</li>
               <li class="kind-route"><i></i>bucket</li>
             </ul>
+            <div class="focus-line" id="focus-line">
+              <button type="button" id="show-ring" hidden>Back</button>
+              <div class="focus-row">
+                <strong id="focus-title"></strong>
+                <button type="button" id="copy-id" title="Copy ID" hidden>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1"/></svg>
+                </button>
+                <div class="node-actions" id="node-actions" role="group" aria-label="Store operations" hidden>
+                  <button type="button" data-action="put" aria-expanded="false" aria-controls="store-form" title="Store a value" disabled>Put</button>
+                  <button type="button" data-action="get" aria-expanded="false" aria-controls="store-form" title="Read a value" disabled>Get</button>
+                  <button type="button" data-action="delete" aria-expanded="false" aria-controls="store-form" title="Mark a key as deleted" disabled>Delete</button>
+                  <form class="store-form" id="store-form" autocomplete="off" hidden>
+                    <label class="field">
+                      <span>Key</span>
+                      <input id="store-key" name="key" maxlength="40" value="city" required spellcheck="false" autocapitalize="off" />
+                    </label>
+                    <label class="field" id="value-field">
+                      <span>Value</span>
+                      <input id="store-value" name="value" maxlength="250" value="Madrid" required spellcheck="false" />
+                    </label>
+                    <label class="field ttl" id="ttl-field">
+                      <span>TTL</span>
+                      <select id="store-ttl" name="ttl">
+                        <option value="5">5s</option>
+                        <option value="15">15s</option>
+                        <option value="30">30s</option>
+                        <option value="60">1m</option>
+                        <option value="300">5m</option>
+                        <option value="3600">1h</option>
+                        <option value="86400" selected>24h</option>
+                      </select>
+                    </label>
+                    <button class="button button-primary" id="run" type="submit"></button>
+                  </form>
+                </div>
+              </div>
+              <div class="focus-row">
+                <span id="focus-caption"></span>
+                <span id="focus-hint"></span>
+                <ul id="focus-keys" aria-label="Keys on the selected node" hidden></ul>
+              </div>
+            </div>
+            <ul class="sr-only" id="routing-summary" aria-label="Contacts of the selected node" hidden></ul>
+            <span class="sr-only" id="copy-status" role="status"></span>
           </section>
 
           <section class="log-panel" aria-label="Recent messages">

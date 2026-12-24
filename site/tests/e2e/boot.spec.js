@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { ready, run } from "./helpers.js";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -11,8 +12,7 @@ test.beforeEach(async ({ page }) => {
 test("boots from plain static hosting and reuses the project worker", async ({ page, baseURL }) => {
   const initial = await page.goto("./", { waitUntil: "commit" });
   expect(initial.headers()["cross-origin-opener-policy"]).toBeUndefined();
-  const run = page.locator("#run");
-  await expect(run).toBeEnabled({ timeout: 60_000 });
+  await ready(page, 60_000);
   await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(5);
   await expect(page.locator(".brand")).toHaveAttribute("href", "/kadex/");
   expect(await page.evaluate(() => sessionStorage.visits)).toBe("2");
@@ -24,14 +24,12 @@ test("boots from plain static hosting and reuses the project worker", async ({ p
     ["get", "city = Madrid"],
     ["delete", "marked as deleted"],
   ]) {
-    await page.locator("#choose-action").click();
-    await page.locator(`[data-action="${action}"]`).click();
-    await run.click();
-    await expect(page.locator("#announcement")).toContainText(result, { timeout: 20_000 });
+    await run(page, action);
+    await expect(page.locator("#announcement")).toContainText(result);
   }
 
   await page.reload();
-  await expect(run).toBeEnabled({ timeout: 30_000 });
+  await ready(page, 30_000);
   expect(await page.evaluate(() => sessionStorage.visits)).toBe("3");
   expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
 });
@@ -40,7 +38,7 @@ test("shows a recovery message when service workers are unavailable", async ({ p
   await page.addInitScript(() => Object.defineProperty(navigator, "serviceWorker", { value: undefined }));
   await page.goto("./");
   await expect(page.locator("#boot-message")).toContainText("Allow service workers");
-  await expect(page.locator("#run")).toBeDisabled();
+  await expect(page.locator("#add-node")).toBeDisabled();
 });
 
 test("stops after one reload if isolation is still unavailable", async ({ page }) => {
@@ -49,6 +47,6 @@ test("stops after one reload if isolation is still unavailable", async ({ page }
   });
   await page.goto("./", { waitUntil: "commit" });
   await expect(page.locator("#boot-message")).toContainText("could not enable cross-origin isolation");
-  await expect(page.locator("#run")).toBeDisabled();
+  await expect(page.locator("#add-node")).toBeDisabled();
   expect(await page.evaluate(() => sessionStorage.visits)).toBe("2");
 });

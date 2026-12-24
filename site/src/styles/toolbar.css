@@ -1,9 +1,8 @@
 .stage-bar {
   scroll-margin-block: var(--space-md);
-  --control-height: 34px;
   position: relative;
   display: grid;
-  grid-template-columns: auto auto 1fr;
+  grid-template-columns: 1fr auto;
   gap: var(--space-md);
   padding: 10px 0 22px;
   border-bottom: 1px solid var(--line);
@@ -78,7 +77,7 @@
   cursor: pointer;
 }
 
-.metrics option, .field option {
+.metrics option {
   background: var(--surface);
 }
 
@@ -115,6 +114,7 @@
 }
 
 #toggle-settings {
+  justify-self: start;
   position: relative;
   z-index: 4;
 }
@@ -192,148 +192,4 @@
 
 .button-quiet:hover:not(:disabled) {
   background: rgb(255 255 255 / 7%);
-}
-
-/* Operations */
-
-.store-form {
-  display: flex;
-  gap: var(--space-md);
-  min-width: 0;
-}
-
-.field {
-  display: flex;
-  align-items: center;
-  gap: var(--space-lg);
-  flex: 1 1 0;
-  min-width: 0;
-  padding: 0 12px;
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-control);
-  color: var(--muted);
-  font-size: var(--text-small);
-}
-
-.field:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgb(139 124 246 / 12%);
-}
-
-.field input {
-  width: 100%;
-  min-width: 0;
-  height: calc(var(--control-height) - 2px);
-  padding: 0;
-  border: none;
-  background: none;
-  outline: none;
-  color: var(--text);
-  font: var(--text-control) var(--mono);
-}
-
-.field.ttl {
-  position: relative;
-  flex: none;
-  width: 104px;
-  cursor: pointer;
-}
-
-.field.ttl::after {
-  content: "";
-  position: absolute;
-  top: calc(50% - 5px);
-  right: 12px;
-  width: 5px;
-  height: 5px;
-  border: solid var(--muted);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-  pointer-events: none;
-}
-
-.field select {
-  appearance: none;
-  width: 100%;
-  min-width: 0;
-  height: calc(var(--control-height) - 2px);
-  padding: 0 14px 0 0;
-  border: none;
-  background: none;
-  outline: none;
-  color: var(--text);
-  font: var(--text-control) var(--mono);
-  cursor: pointer;
-}
-
-.split {
-  display: flex;
-  position: relative;
-}
-
-#run {
-  width: 68px;
-  border-radius: var(--radius-control) 0 0 var(--radius-control);
-}
-
-#choose-action {
-  width: 32px;
-  border-left: 1px solid rgb(255 255 255 / 28%);
-  border-radius: 0 var(--radius-control) var(--radius-control) 0;
-  padding: 0;
-}
-
-#choose-action svg {
-  width: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.split > button:focus-visible {
-  outline: 2px solid white;
-  outline-offset: -4px;
-}
-
-.operations {
-  position: absolute;
-  z-index: 3;
-  top: calc(100% + 8px);
-  right: 0;
-  width: 230px;
-  padding: 5px;
-  background: var(--surface-raised);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-popover);
-  box-shadow: var(--shadow-popover);
-}
-
-.operations button {
-  display: grid;
-  grid-template-columns: 58px auto;
-  width: 100%;
-  text-align: left;
-  align-items: center;
-  padding: 12px 10px;
-  border: none;
-  border-radius: 9px;
-  background: none;
-  cursor: pointer;
-  font-size: var(--text-control);
-  font-weight: 600;
-}
-
-.operations button span {
-  color: var(--muted);
-  font-size: var(--text-small);
-  font-weight: 400;
-}
-
-.operations button[aria-pressed=true],
-.operations button:hover {
-  background: rgb(139 124 246 / 10%);
-  color: var(--accent-bright);
 }

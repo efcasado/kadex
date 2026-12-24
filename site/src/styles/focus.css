@@ -1,0 +1,293 @@
+/* Below the ring and its legend: what is in the center and its operations, then its keys. */
+
+.focus-line {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  width: 100%;
+  height: 60px;
+  margin-top: var(--space-sm);
+  font-size: var(--text-control);
+}
+
+.focus-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-md);
+  max-width: 100%;
+  height: 28px;
+}
+
+/* Without anything in the center, the only line is in the middle. */
+.focus-row:has(> strong:empty) {
+  display: none;
+}
+
+.focus-row strong {
+  flex: none;
+  font-weight: 600;
+}
+
+.focus-row > span:empty {
+  display: none;
+}
+
+.focus-row > span {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.focus-row > #focus-hint {
+  color: var(--faint);
+  font-family: inherit;
+}
+
+#focus-hint::before {
+  content: "·";
+  margin-right: var(--space-md);
+}
+
+/* Only for keyboards and screen readers. Others press outside. */
+#show-ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 28px;
+  padding: 0 var(--space-sm);
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--accent-bright);
+  background: transparent;
+  font-weight: 600;
+}
+
+#show-ring:not(:focus-visible) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#copy-id {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 28px;
+  margin: 0 var(--space-xs) 0 -4px;
+  padding: 0 var(--space-sm);
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--faint);
+  background: transparent;
+  cursor: pointer;
+}
+
+#copy-id:hover {
+  color: var(--text);
+}
+
+.focus-row svg {
+  width: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Swipe or scroll to see more keys than fit. */
+#focus-keys {
+  display: flex;
+  gap: var(--space-xs);
+  min-width: 0;
+  margin: 0;
+  /* The padding fades, so the first and last badges don't. */
+  padding: 3px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  list-style: none;
+  mask-image: linear-gradient(to right, transparent, #000 12px calc(100% - 12px), transparent);
+}
+
+/* Behind the description of a bucket. */
+#focus-keys.is-covered {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.key-badge {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: #1a1020;
+  background: var(--result);
+  font: 600 var(--text-meta) var(--mono);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 160ms;
+}
+
+.key-badge:hover {
+  background: color-mix(in srgb, var(--result) 80%, #fff);
+}
+
+.key-badge:focus-visible {
+  outline-offset: 1px;
+}
+
+/* Like the dashed outline of a node that holds a deletion marker. */
+.key-badge.is-deleted {
+  border: 1px dashed var(--result);
+  color: var(--result);
+  background: transparent;
+}
+
+.node-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-sm);
+}
+
+.node-actions > button {
+  position: relative;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: rgb(255 255 255 / 3%);
+  font-size: var(--text-small);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 160ms, border-color 160ms, opacity 160ms;
+}
+
+.node-actions > button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 7%);
+}
+
+.node-actions > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.node-actions > button[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+}
+
+.node-actions > button[aria-expanded="true"]::after {
+  content: "";
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 4px);
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  border: solid var(--line-strong);
+  border-width: 1px 0 0 1px;
+  background: var(--surface-raised);
+}
+
+/* A popover under the operations, like the cluster settings. */
+.store-form {
+  position: absolute;
+  z-index: 5;
+  top: 36px;
+  left: 50%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  width: min(100%, 500px);
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-popover);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-popover);
+  transform: translateX(-50%);
+  scroll-margin-block: var(--space-md);
+}
+
+.store-form .button {
+  flex: none;
+  margin-left: auto;
+}
+
+.field {
+  position: relative;
+  display: flex;
+  flex: 1 1 110px;
+  flex-direction: column;
+  align-items: start;
+  justify-content: center;
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-label);
+  line-height: 11px;
+}
+
+.field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(139 124 246 / 12%);
+}
+
+.field span {
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.field input, .field select {
+  width: 100%;
+  min-width: 0;
+  height: 19px;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: var(--text-control) var(--mono);
+}
+
+.field select {
+  appearance: none;
+  cursor: pointer;
+}
+
+.field option {
+  background: var(--surface);
+}
+
+.field.ttl {
+  flex: 0 0 64px;
+  cursor: pointer;
+}
+
+.field.ttl::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  right: 9px;
+  width: 5px;
+  height: 5px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
