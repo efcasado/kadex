@@ -138,13 +138,15 @@ defmodule Kadex.TelemetryTest do
   end
 
   defp answer_late(node, peer_id) do
+    peer = self()
     assert_receive {:blocked, request_id}
     # Queue the pong after the request timeout, while the handler is still running.
     Process.sleep(75)
     :ok = LocalProcess.deliver(self(), node, {request_id, peer_id, :pong})
     send(node, :resume)
 
-    assert_receive {[:kadex, :request, :timeout], %{duration: duration}, %{request_id: ^request_id, type: :ping}}
+    assert_receive {[:kadex, :request, :timeout], %{duration: duration},
+                    %{request_id: ^request_id, type: :ping, endpoint: ^peer}}
 
     assert System.convert_time_unit(duration, :native, :millisecond) >= 70
   end
@@ -354,7 +356,8 @@ defmodule Kadex.TelemetryTest do
 
     assert Kadex.find_node(first, <<1::160>>, timeout: 1_000) == []
 
-    assert_received {[:kadex, :request, :timeout], %{duration: duration}, %{contact: ^second_contact, type: :find_node}}
+    assert_received {[:kadex, :request, :timeout], %{duration: duration},
+                     %{endpoint: ^second, contact: ^second_contact, type: :find_node}}
 
     assert duration > 0
 

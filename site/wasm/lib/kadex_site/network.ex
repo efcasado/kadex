@@ -294,11 +294,8 @@ defmodule KadexSite.Network do
   end
 
   defp knows_live_node?(state, node) do
-    buckets = node.pid |> Kadex.routing_table() |> RoutingTable.buckets()
-
-    Enum.any?(buckets, fn {_index, contacts, _replacements} ->
-      Enum.any?(contacts, fn %{endpoint: {key, _pid}} -> is_map_key(state.nodes, key) end)
-    end)
+    contacts = node.pid |> Kadex.routing_table() |> RoutingTable.contacts()
+    Enum.any?(contacts, fn %{endpoint: {key, _pid}} -> is_map_key(state.nodes, key) end)
   catch
     :exit, _reason -> false
   end

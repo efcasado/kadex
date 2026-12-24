@@ -44,7 +44,7 @@ defmodule Kadex.Telemetry do
     duration = System.monotonic_time() - request.sent_at
 
     execute([:request, :timeout], node_id, %{duration: duration}, fn ->
-      %{contact: request.contact, type: request.type, request_id: request_id}
+      %{endpoint: request.endpoint, contact: request.contact, type: request.type, request_id: request_id}
     end)
   end
 

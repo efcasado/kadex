@@ -68,6 +68,9 @@ defmodule Kadex.Store do
   Returns `{:ok, state}` or `{:error, reason}`. Invalid options raise; the
   error tuple is for failures at run time. The node calls `c:init/1` once and
   fails to start if it errors.
+
+  A backend that keeps entries across restarts loads them here, each with a new
+  expiry from `Kadex.Store.Expiry.from_unix/1`.
   """
   @callback init(opts :: keyword()) :: {:ok, backend_state()} | {:error, term()}
 

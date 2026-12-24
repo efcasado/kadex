@@ -132,11 +132,7 @@ defmodule Kadex.Transport.DistributedErlangIntegrationTest do
 
   defp kadex(%{peer: peer}, function, args), do: call(peer, Kadex, function, [@name | args])
 
-  defp contacts(node) do
-    for {_index, contacts, _waiting} <- Kadex.RoutingTable.buckets(kadex(node, :routing_table, [])),
-        contact <- contacts,
-        do: contact
-  end
+  defp contacts(node), do: node |> kadex(:routing_table, []) |> Kadex.RoutingTable.contacts()
 
   defp eventually(fun, tries \\ 200) do
     cond do

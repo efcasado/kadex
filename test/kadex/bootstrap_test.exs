@@ -6,6 +6,7 @@ defmodule Kadex.BootstrapTest do
   alias Kadex.ID
   alias Kadex.LossyTransport
   alias Kadex.Maintenance
+  alias Kadex.RoutingTable
   alias Kadex.Transport.LocalProcess
   alias Kadex.Transport.UDP
 
@@ -281,11 +282,7 @@ defmodule Kadex.BootstrapTest do
     end
   end
 
-  defp contacts(node) do
-    for {_index, contacts, _waiting} <- Kadex.RoutingTable.buckets(Kadex.routing_table(node)),
-        contact <- contacts,
-        do: contact
-  end
+  defp contacts(node), do: node |> Kadex.routing_table() |> RoutingTable.contacts()
 
   defp knows?(node, peer), do: Kadex.contact(peer) in contacts(node)
 
