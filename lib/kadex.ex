@@ -252,7 +252,8 @@ defmodule Kadex do
     * `{:error, :unreachable}` when the lookup asked peers and none of them
       answered, so it says nothing about the key.
 
-  Raises in the caller when the key or an option is invalid.
+  Match on `{:error, _reason}` unless you need to tell these apart. Raises in
+  the caller when the key or an option is invalid.
 
   ## Options
 
