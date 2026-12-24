@@ -1,7 +1,6 @@
 import { element } from "./dom.js";
 
-// More would cover the controls on a phone.
-const limit = () => (window.matchMedia("(max-width: 720px)").matches ? 1 : 3);
+const LIMIT = 3;
 
 // The outcome of what the user just did. Results leave on their own, and
 // failures stay until closed.
@@ -12,7 +11,8 @@ export function createToasts({ list, announcement }) {
   function close(toast) {
     const hadFocus = toast.contains(document.activeElement);
     toast.remove();
-    if (hadFocus) (list.querySelector("button") ?? origin)?.focus({ preventScroll: true });
+    // On a phone, the older ones can be hidden.
+    if (hadFocus) (list.lastElementChild?.querySelector("button") ?? origin)?.focus({ preventScroll: true });
   }
 
   function show(text, { failed = false } = {}) {
@@ -34,7 +34,7 @@ export function createToasts({ list, announcement }) {
         if (animationName === "toast-out") close(toast);
       });
     }
-    while (list.childElementCount >= limit()) {
+    while (list.childElementCount >= LIMIT) {
       // A result never pushes out a failure, so it can be one too many.
       const oldest = list.querySelector(".toast:not(.is-error)") ?? (failed ? list.firstElementChild : null);
       if (!oldest) break;

@@ -57,6 +57,16 @@
   .legend { gap: 0 4px; }
   .site-footer { text-wrap: balance; line-height: 1.6; }
   .toasts { right: 16px; bottom: 16px; width: calc(100vw - 32px); }
+  /* Failures stay until closed, so the stack must not cover the controls. */
+  .toast:not(:last-child) .toast-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toast:nth-last-child(n + 4):not(:focus-within) { visibility: hidden; }
+  /* An open form needs the space of the older ones. */
+  body:has(#store-form:not([hidden])) .toast:not(:last-child, :focus-within) { visibility: hidden; }
+}
+
+/* Too short for a stack below the controls. */
+@media (max-width: 720px) and (max-height: 620px) {
+  .toast:not(:last-child, :focus-within) { visibility: hidden; }
 }
 
 @media (max-width: 560px) {

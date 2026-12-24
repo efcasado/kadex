@@ -175,21 +175,23 @@ test("the header counts the nodes, and its stop button spares the one in the cen
   await expect(selected).toHaveCount(0);
 });
 
-test("the random stop waits for a joining node instead of stopping the one in the center", async ({ page }) => {
+test("the random stop doesn't wait for nodes to join, and spares the one in the center", async ({ page }) => {
   await boot(page, { latency: "1000" });
   const add = page.locator("#add-node");
   const stopRandom = page.locator("#stop-random-node");
   const node = page.locator('.node[data-key="1"]');
   await add.click();
   await node.click();
-  await expect(stopRandom).toBeEnabled();
   await add.click();
-  await expect(page.locator(".node.is-joining")).toHaveCount(1);
-  await expect(stopRandom).toBeDisabled();
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
-  await stopRandom.click();
-  await expect(page.locator(".node-total")).toHaveText("1 node");
+  await add.click();
+  await expect(page.locator(".node.is-joining")).toHaveCount(2);
+  for (const total of ["2 nodes", "1 node"]) {
+    await expect(stopRandom).toBeEnabled({ timeout: 500 });
+    await stopRandom.click();
+    await expect(page.locator(".node-total")).toHaveText(total);
+  }
   await expect(node).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".toast.is-error")).toHaveCount(0);
 
   // Without another node to go to, the keyboard focus goes to the add button.
   await page.locator("#stop-node").click();
