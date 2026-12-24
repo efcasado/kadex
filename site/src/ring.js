@@ -193,7 +193,7 @@ export function createRing(container, { onSelect }) {
   treeLayer.append(keyMarker);
   let liveIds = [];
   let activeRecord = null;
-  let filledBuckets = new Set();
+  let contactBits = [];
   let selected = null;
   let frame = null;
 
@@ -273,7 +273,7 @@ export function createRing(container, { onSelect }) {
     }, GHOST_MS);
   }
 
-  // With a node selected, color each branch by the bucket it falls in.
+  // With a node selected, color the branches to its contacts by bucket.
   // Otherwise mark the way to the active key and to the nodes that hold it.
   function drawTree() {
     const source = nodes.get(selected);
@@ -290,12 +290,13 @@ export function createRing(container, { onSelect }) {
       if (!branch) {
         branch = svg("path", { class: "branch" });
         treeLayer.insertBefore(branch, keyMarker);
+        branch.dataset.prefix = prefix;
         branches.set(prefix, branch);
       }
       const bucket = source ? branchBucket(prefix, sourceBits) : null;
       branch.setAttribute("d", branchPath(prefix, leaf, leaf === key ? KEY_RADIUS : NODE_RADIUS));
       branch.classList.toggle("is-path", Boolean(source) && bucket === null);
-      branch.classList.toggle("is-bucket", filledBuckets.has(bucket));
+      branch.classList.toggle("is-contact", bucket !== null && contactBits.some((bits) => bits.startsWith(prefix)));
       branch.classList.toggle("is-key", Boolean(key) && keyBits.startsWith(prefix));
       branch.classList.toggle("is-copy", holderBits.some((bits) => bits.startsWith(prefix)));
       if (bucket === null) {
@@ -390,7 +391,7 @@ export function createRing(container, { onSelect }) {
     const source = nodes.get(selected);
     const seen = new Set();
     bandLayer.replaceChildren();
-    filledBuckets = new Set();
+    contactBits = [];
 
     for (const entry of nodes.values()) {
       entry.group.classList.remove("is-contact");
@@ -399,14 +400,18 @@ export function createRing(container, { onSelect }) {
 
     if (id && source) {
       const deepest = Math.max(-1, ...buckets.map((bucket) => bucket.index));
-      filledBuckets = new Set(buckets.filter((bucket) => bucket.contacts.length > 0).map((bucket) => bucket.index));
+      const filled = new Set(buckets.filter((bucket) => bucket.contacts.length > 0).map((bucket) => bucket.index));
+
+      contactBits = buckets.flatMap((bucket) => bucket.contacts)
+        .filter((contact) => contact.online)
+        .map((contact) => toBits(contact.id));
 
       for (let index = 0; index <= Math.min(MAX_BANDS - 1, deepest + 1); index += 1) {
         const { start, size } = bucketRange(id, index);
         const gap = Math.min(0.0025, size / 6);
         const arc = svg("path", {
           d: arcPath(BAND_RADIUS, start + gap, start + size - gap),
-          class: `band ${filledBuckets.has(index) ? "is-filled" : ""}`,
+          class: `band ${filled.has(index) ? "is-filled" : ""}`,
           "data-index": index,
         });
         arc.style.setProperty("--bucket", `var(--bucket-${Math.min(index, 5)})`);

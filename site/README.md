@@ -130,9 +130,10 @@ expire. **Get** will then report a miss.
   ring is empty. Deleted keys stay in the inspector until their tombstones
   expire and do not count towards the badge.
   Bucket arcs halve in size towards the node. The node's path to the root
-  lights up, and each branch off that path takes the color of its bucket.
-  Highlighting a bucket or contact also draws a chord to it. Select the same node again, click the empty canvas or press
-  Escape to close the table.
+  lights up, and the branches to its contacts take the color of their bucket.
+  Gray branches lead to nodes it has no contact for.
+  Highlighting a bucket or contact also draws a chord to it. Select the same
+  node again, click the empty canvas or press Escape to close the table.
 - **Maintenance.** After joins finish, the only traffic comes from Kadex
   maintenance and your store operations. A quiet ring is normal. Nodes check
   for idle buckets every quarter of the refresh interval and refresh them

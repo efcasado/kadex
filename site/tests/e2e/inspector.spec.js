@@ -65,3 +65,35 @@ test("selecting a key in the inspector prepares a get operation", async ({ page 
   await expect(page.locator("#store-key")).toHaveValue("city");
   await expect(page.locator("#inspector")).toBeHidden();
 });
+
+test("only the branches to a node's contacts take a bucket color", async ({ page }) => {
+  await bootSettled(page);
+  // With two contacts per bucket, a node cannot know everyone.
+  await page.locator("#toggle-settings").click();
+  await page.locator("#cluster-k").selectOption("2");
+  await page.locator("#cluster-latency").selectOption("50");
+  await page.locator("#reset").click();
+  const live = page.locator(".node:not(.is-ghost)");
+  await expect(live).toHaveCount(5);
+  await expect(page.locator("#add-node")).toBeEnabled();
+  for (let count = 6; count <= 12; count += 1) {
+    await page.locator("#add-node").click();
+    await expect(live).toHaveCount(count);
+  }
+  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await page.locator('.node[data-key="1"]').click();
+  await expect(page.locator(".node.is-contact").first()).toBeVisible();
+
+  const branches = await page.evaluate(() => {
+    const toBits = (id) => BigInt(`0x${id}`).toString(2).padStart(160, "0");
+    const contacts = [...document.querySelectorAll(".node.is-contact:not(.is-ghost) title")]
+      .map((title) => toBits(title.textContent.match(/[0-9a-f]{40}/)[0]));
+    return [...document.querySelectorAll(".branch:not(.is-path)")].map((branch) => ({
+      colored: branch.classList.contains("is-contact"),
+      leadsToContact: contacts.some((bits) => bits.startsWith(branch.dataset.prefix)),
+    }));
+  });
+  for (const { colored, leadsToContact } of branches) expect(colored).toBe(leadsToContact);
+  expect(branches.some(({ colored }) => colored)).toBe(true);
+  expect(branches.some(({ colored }) => !colored)).toBe(true);
+});
