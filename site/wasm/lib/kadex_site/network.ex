@@ -235,15 +235,14 @@ defmodule KadexSite.Network do
       stale_after: state.stale_after,
       refresh_interval: interval(state.refresh_ms),
       replication_interval: interval(state.repair_ms),
-      # Stopping a node here stands for losing it.
-      handoff_timeout: 0,
       request_timeout: request_timeout(latency),
       bootstrap: {GenServer, :call, [@name, {:bootstrap, key}]},
       bootstrap_interval: @bootstrap_interval
     ]
 
     # The network stops nodes by PID, so it would never stop a restarted one.
-    child_spec = Supervisor.child_spec({Kadex, opts}, restart: :temporary)
+    # Stopping one stands for losing it, so it hands nothing over.
+    child_spec = Supervisor.child_spec({Kadex, opts}, restart: :temporary, shutdown: :brutal_kill)
 
     case DynamicSupervisor.start_child(@node_supervisor, child_spec) do
       {:ok, pid} ->

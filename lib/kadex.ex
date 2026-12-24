@@ -99,18 +99,19 @@ defmodule Kadex do
   node gets a new PID, and a `Kadex.Transport.UDP` node a new ephemeral port
   unless `:port` is set.
 
-  The supervisor gives the node 5 seconds more than its `:handoff_timeout` to
-  stop. That also holds when a supervisor stops it to restart it along with a
-  sibling, as `:one_for_all` does.
+  A node that is stopped first
+  [hands its entries over](how-kadex-works.md#stopping-a-node). The supervisor
+  gives it 15 seconds. To change that, or to turn the handoff off with
+  `:brutal_kill`, set `:shutdown`:
 
-  Raises `ArgumentError` if an option is invalid.
+      Supervisor.child_spec({Kadex, name: MyApp.DHT}, shutdown: 30_000)
   """
   @spec child_spec(keyword()) :: Supervisor.child_spec()
   def child_spec(opts) do
     %{
       id: Keyword.get(opts, :name, __MODULE__),
       start: {__MODULE__, :start_link, [opts]},
-      shutdown: min(Options.validate!(opts)[:handoff_timeout] + 5_000, @max_timeout)
+      shutdown: 15_000
     }
   end
 

@@ -43,9 +43,7 @@ defmodule Kadex.Server do
     :accept_deletes,
     :bootstrap,
     :bootstrap_interval,
-    :task_supervisor,
     :last_lookup,
-    :handoff_timeout,
     # Why the node is stopping, while it hands its entries over.
     :stopping,
     jobs: %{},
@@ -99,7 +97,8 @@ defmodule Kadex.Server do
 
   @impl true
   def init(opts) do
-    # For `terminate/2` to run when a supervisor stops the node.
+    # For `terminate/2` to run when a supervisor stops the node, and for the
+    # node to outlive a job that crashes.
     Process.flag(:trap_exit, true)
     transport = Keyword.fetch!(opts, :transport)
     id = opts[:id] || ID.new()
@@ -107,7 +106,6 @@ defmodule Kadex.Server do
     with {:ok, transport_state, endpoint} <- open_transport(transport, opts),
          {:ok, store} <- open_store(opts, id) do
       table_opts = [k: opts[:k], stale_after: opts[:stale_after], failure_window: opts[:request_timeout]]
-      {:ok, supervisor} = Task.Supervisor.start_link()
 
       # Takes the options that are also fields, then sets the other fields.
       state =
@@ -119,7 +117,6 @@ defmodule Kadex.Server do
           endpoint: endpoint,
           table: RoutingTable.new(id, table_opts),
           store: store,
-          task_supervisor: supervisor,
           bootstrap: Keyword.get_lazy(opts, :bootstrap, fn -> default_bootstrap(transport, endpoint) end),
           last_lookup: first_lookups(opts[:refresh_interval])
         )
@@ -260,22 +257,16 @@ defmodule Kadex.Server do
     {:noreply, run_job(state, :bootstrap, &Maintenance.bootstrap(&1, callback))}
   end
 
-  def handle_info(:handoff_timeout, state) when state.stopping != nil do
-    :logger.warning("Kadex stopped a handoff after #{state.handoff_timeout} ms")
-    {:stop, state.stopping, state}
-  end
-
-  # The node traps exits only to run `terminate/2`, so it still stops with a
-  # linked process, and without a handoff.
-  def handle_info({:EXIT, _pid, reason}, state) when reason != :normal, do: {:stop, reason, %{state | stopping: reason}}
-
   # A job logs its own crash.
-  def handle_info({:DOWN, monitor, :process, _pid, _reason}, state) when is_map_key(state.jobs, monitor) do
-    {name, jobs} = Map.pop!(state.jobs, monitor)
+  def handle_info({:EXIT, pid, _reason}, state) when is_map_key(state.jobs, pid) do
+    {name, jobs} = Map.pop!(state.jobs, pid)
     if name == :bootstrap, do: schedule(:bootstrap, bootstrap_delay(state))
     state = %{state | jobs: jobs}
     if name == :handoff, do: {:stop, state.stopping, state}, else: {:noreply, state}
   end
+
+  # The node still stops with any other linked process, and hands nothing over.
+  def handle_info({:EXIT, _pid, reason}, state) when reason != :normal, do: {:stop, reason, %{state | stopping: reason}}
 
   def handle_info(info, state) do
     case state.transport.handle_message(info, state.transport_state) do
@@ -293,27 +284,21 @@ defmodule Kadex.Server do
   # over. `terminate/2` runs outside the message loop, so it enters a new one.
   # `hibernate/3` first drops the old loop, which would log the exit as a crash.
   @impl true
-  def terminate(reason, %{stopping: nil} = state) do
-    if told_to_stop?(reason) and entries_to_hand_over?(state) and parent_alive?() do
-      schedule(:handoff_timeout, state.handoff_timeout)
+  def terminate(reason, %{stopping: nil} = state) when reason in [:normal, :shutdown] do
+    if parent_alive?() do
       state = %{run_job(state, :handoff, &Maintenance.handoff/1) | stopping: reason}
       :proc_lib.hibernate(:gen_server, :enter_loop, [__MODULE__, [], state])
     end
   end
 
-  def terminate(_reason, _state), do: :ok
+  # A normal exit doesn't stop the jobs linked to the node.
+  def terminate(_reason, state), do: Enum.each(state.jobs, fn {pid, _name} -> Process.exit(pid, :kill) end)
 
-  defp told_to_stop?({:shutdown, _reason}), do: true
-  defp told_to_stop?(reason), do: reason in [:normal, :shutdown]
-
-  defp entries_to_hand_over?(state),
-    do: state.handoff_timeout > 0 and state.store.size > 0 and RoutingTable.buckets(state.table) != []
-
-  # A node whose parent has exited stops at once, so that it doesn't keep its
-  # name from a new one.
+  # A node whose parent has exited, such as a test, stops at once, so that it
+  # doesn't keep its name from a new one.
   defp parent_alive? do
     {:parent, parent} = Process.info(self(), :parent)
-    is_pid(parent) and Process.alive?(parent)
+    Process.alive?(parent)
   end
 
   # A malformed message gets no reply.
@@ -464,17 +449,8 @@ defmodule Kadex.Server do
     end
   end
 
-  # The writer can't count on the copy of a node that is stopping. The write
-  # still changes an entry the node holds, which the handoff then sends on.
-  defp write_entry(state, key, content, deadline) do
-    with true <- Store.get(state.store, key, now()) != :error,
-         {{:accepted, _deadline}, written} <- write_entry(%{state | stopping: nil}, key, content, deadline) do
-      {:refused, %{written | stopping: state.stopping}}
-    else
-      {conflict, _state} -> {conflict, state}
-      false -> {:refused, state}
-    end
-  end
+  # A writer can't count on the copy of a node that is stopping.
+  defp write_entry(state, _key, _content, _deadline), do: {:refused, state}
 
   defp deliver_request(state, endpoint, request, body) do
     request_id = new_request_id(state.requests)
@@ -595,18 +571,14 @@ defmodule Kadex.Server do
   end
 
   # Runs maintenance in a task, since it calls the node, and one job of each
-  # kind at a time. The task supervisor is linked to the node, so a job never
-  # outlives it.
+  # kind at a time.
   defp run_job(state, name, fun) do
     if name in Map.values(state.jobs) do
       state
     else
       node = self()
-
-      {:ok, pid} =
-        Task.Supervisor.start_child(state.task_supervisor, fn -> fun.(node) end, shutdown: :brutal_kill)
-
-      put_in(state.jobs[Process.monitor(pid)], name)
+      {:ok, pid} = Task.start_link(fn -> fun.(node) end)
+      put_in(state.jobs[pid], name)
     end
   end
 

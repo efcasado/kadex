@@ -53,30 +53,17 @@ defmodule Kadex.Maintenance do
 
   # Sends every entry the node holds to the nodes closest to its key. Entries
   # keep their own deadlines.
-  def repair(pid), do: send_entries(pid, Server.keys(pid), &Operation.repair/4)
+  def repair(pid), do: send_entries(pid, &Operation.repair/4)
 
-  # The same for a node that is about to stop, which leaves itself out. Sends
-  # an entry that changed meanwhile again, or a delete would be undone.
-  def handoff(pid, sent \\ %{}) do
-    entries =
-      for key <- Server.keys(pid),
-          {:ok, entry} <- [Server.entry(pid, key)],
-          sent[key] != entry,
-          into: %{},
-          do: {key, entry}
+  # The same for a node that is about to stop, which leaves itself out.
+  def handoff(pid), do: send_entries(pid, &Operation.handoff/4)
 
-    if entries != %{} do
-      send_entries(pid, Map.keys(entries), &Operation.handoff/4)
-      handoff(pid, Map.merge(sent, entries))
-    end
-  end
-
-  # Reads each entry when its turn comes, since it may have changed by then.
-  defp send_entries(pid, keys, send_entry) do
+  defp send_entries(pid, send_entry) do
     local = Server.info(pid)
     timeout = min(lookup_timeout(local.request_timeout) + local.request_timeout, @max_timeout)
 
-    keys
+    pid
+    |> Server.keys()
     |> Task.async_stream(
       fn key ->
         with {:ok, entry} <- Server.entry(pid, key), do: send_entry.(local, key, entry, timeout)

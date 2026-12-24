@@ -39,9 +39,9 @@ and put a value again to keep it.
 
 Values live in memory, so a node that stops first
 [hands them over](how-kadex-works.md#stopping-a-node) to the closest other
-nodes. That takes up to `:handoff_timeout`, 15 seconds by default, and needs
-other nodes that have already joined. So start new nodes before stopping old
-ones, and give each time to connect and join. On Kubernetes:
+nodes. That takes up to 15 seconds, and needs other nodes that have already
+joined. So start new nodes before stopping old ones, and give each time to
+connect and join. On Kubernetes:
 
 ```yaml
 spec:

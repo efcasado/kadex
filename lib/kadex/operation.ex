@@ -98,9 +98,9 @@ defmodule Kadex.Operation do
   defp hand_over(local, purpose, key, entry, contacts, count, deadline) do
     {contacts, others} = Enum.split(contacts, count)
     answers = write_all(local, purpose, key, entry, contacts, deadline)
-    missing = length(contacts) - Enum.count(answers, &(&1 not in [:refused, :failed]))
+    missing = Enum.count(answers, &(&1 in [:refused, :failed]))
 
-    if missing == 0 or others == [] or :deleted in answers or now() >= deadline,
+    if missing == 0 or :deleted in answers or now() >= deadline,
       do: answers,
       else: answers ++ hand_over(local, purpose, key, entry, others, missing, deadline)
   end

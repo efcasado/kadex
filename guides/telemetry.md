@@ -177,8 +177,8 @@ node that is stopping and `:caller` for direct calls. A refresh reports the
 contacts it found as `:result`. A repair is a `:put` or a `:delete` and reports
 the same results, counting the node's own copy when it is among the closest, or
 `{:error, :cancelled}` if the entry changed or expired during the lookup. A
-handoff does too, but never counts the node's own copy, and is never cancelled:
-it sends an entry that changed again. For a caller the result is the reply.
+handoff does too, but never counts the node's own copy, and is never cancelled.
+For a caller the result is the reply.
 
 A lookup has no stop event if its caller is killed. If the node stops or
 doesn't respond, `[:kadex, :lookup, :exception]` fires instead, as in

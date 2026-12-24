@@ -285,7 +285,7 @@ defmodule Kadex.ClusterTest do
   for count <- [1, 2] do
     test "values and tombstones survive the replacement of every node, #{count} at a time, without repair" do
       {originals, newcomers} = Enum.split(for(n <- 1..12, do: :crypto.hash(:sha, <<n>>)), 6)
-      opts = [k: 20, replication_factor: 3, request_timeout: 100, stale_after: 2, handoff_timeout: 10_000]
+      opts = [k: 20, replication_factor: 3, request_timeout: 100, stale_after: 2]
       [deleted | keys] = for n <- 1..20, do: ID.from_key("key #{n}")
 
       with_cluster(originals ++ newcomers, opts, fn nodes ->
@@ -322,7 +322,7 @@ defmodule Kadex.ClusterTest do
   test "holders that stop together leave every copy on the nodes that stay" do
     ids = for n <- 1..8, do: :crypto.hash(:sha, <<n>>)
 
-    with_cluster(ids, [k: 20, replication_factor: 3, request_timeout: 200, handoff_timeout: 10_000], fn nodes ->
+    with_cluster(ids, [k: 20, replication_factor: 3, request_timeout: 200], fn nodes ->
       join(nodes, ids, 1)
 
       for n <- 1..20 do
@@ -655,12 +655,12 @@ defmodule Kadex.ClusterTest do
     try do
       nodes =
         Map.new(ids, fn id ->
-          spec = {Kadex, Keyword.merge([id: id, handoff_timeout: 0], node_opts.(id))}
+          spec = {Kadex, [id: id] ++ node_opts.(id)}
 
           {:ok, node} =
             DynamicSupervisor.start_child(
               supervisor,
-              Supervisor.child_spec(spec, restart: :temporary)
+              Supervisor.child_spec(spec, restart: :temporary, shutdown: :brutal_kill)
             )
 
           {id, node}

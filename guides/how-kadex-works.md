@@ -304,32 +304,33 @@ until it expires. Set a low `:replication_factor` with it.
 
 ### Stopping a node
 
-A node that its supervisor stops, as in a deploy, hands its entries over
-first. So does one stopped with `GenServer.stop/1`. It looks up each key it holds and sends the entry, with its own
-deadline, to the `:replication_factor` closest other nodes. A node that
-refuses or doesn't answer makes way for the next closest, as long as the
-lookup found more, which takes a replication factor lower than `k`. This works
-with repair on or off.
+A node that is stopped, as in a deploy, first hands its entries over. It looks
+up each key it holds and sends the entry, with its own deadline, to the
+`:replication_factor` closest other nodes. A node that refuses or doesn't
+answer makes way for the next closest, as long as the lookup found more, which
+takes a replication factor lower than `k`. This works with repair on or off.
 
 Meanwhile the node goes on answering its peers, but refuses every write, so
 that no writer counts on a copy that is about to go. Holders that stop together
-therefore hand over to the nodes that stay. A renewal or a delete of an entry
-the node holds still changes it, and the node sends it again if there is time.
-It stops once it has tried to send everything, or after `:handoff_timeout`, 15
-seconds by default, with a warning in the log. It doesn't retry an entry that
-no node took. A node that has no entries or knows no other node stops at once.
+therefore hand over to the nodes that stay.
 
-The handoff doesn't cover a crash, a node that is killed, or one whose parent
-process has exited. Only [repair](#repairing-replicas) replaces those copies.
-And if every node stops at the same time, there is nobody left to take the
-values. A node that missed a delete may also pass the old value on to others
-that missed it.
+A handoff is a best effort. The node tries each entry once, and its supervisor
+kills it after 15 seconds, a limit you can change in the
+[child specification](`Kadex.child_spec/1`). A node that crashes hands nothing
+over: only [repair](#repairing-replicas) replaces those copies. If every node
+stops at the same time, there is nobody left to take the values. And a node
+that missed a delete, or refused it because it was stopping, may pass the old
+value on.
 
 A node doesn't tell its peers that it leaves. They find out when it stops
 answering, so the next node to stop may first wait for requests to the ones
-that left: about `:stale_after` request timeouts, 5 seconds by default. Allow
-for that when you lower `:handoff_timeout`. In tests that stop nodes one after
-the other, set it to `0`.
+that left: about `:stale_after` request timeouts, 5 seconds by default. If all
+its peers have left, it waits again for every few entries, often until it is
+killed. Tests that stop nodes one after the other can turn the handoff off:
+
+```elixir
+start_supervised!({Kadex, name: MyApp.DHT}, shutdown: :brutal_kill)
+```
 
 ### Clocks
 

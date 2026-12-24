@@ -100,9 +100,7 @@ defmodule Kadex.ServerTest do
             [transport: LocalProcess, expire_after: 1_000],
             [transport: LocalProcess, expire_interval: 0],
             [transport: LocalProcess, expire_interval: 0xFFFF_FFFF],
-            [transport: LocalProcess, accept_deletes: :yes],
-            [transport: LocalProcess, handoff_timeout: -1],
-            [transport: LocalProcess, handoff_timeout: 0xFFFF_FFFF]
+            [transport: LocalProcess, accept_deletes: :yes]
           ] do
         assert_raise ArgumentError, fn -> Kadex.start_link(opts) end
       end

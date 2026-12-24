@@ -10,7 +10,6 @@ defmodule Kadex.OptionsTest do
              alpha: 3,
              bootstrap_interval: 30_000,
              expire_interval: 60_000,
-             handoff_timeout: 15_000,
              k: 20,
              max_value_size: 1_000,
              max_values: 10_000,
