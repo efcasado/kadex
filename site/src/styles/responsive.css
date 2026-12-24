@@ -58,6 +58,7 @@
   .log th.log-latency { width: 54px; }
   .legend { gap: 0 4px; }
   .site-footer { text-wrap: balance; line-height: 1.6; }
+  .toasts { right: 16px; bottom: 16px; width: calc(100vw - 32px); }
 }
 
 @media (max-width: 560px) {

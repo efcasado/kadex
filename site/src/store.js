@@ -35,7 +35,7 @@ export function heldKeys(records, node) {
 
 export function describeResult(action, name, result) {
   const nodes = result.count === 1 ? "1 node" : `${result.count} nodes`;
-  if (result.error) return `“${name}” failed. ${result.error}`;
+  if (result.error) return `Couldn’t ${action} “${name}”. ${result.error}`;
   if (result.conflict) {
     const reason = result.conflict === "exists"
       ? `“${name}” already has another value. Try a new key.`

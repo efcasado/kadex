@@ -90,7 +90,7 @@ test("settings open over the page without moving the ring or deselecting the nod
   await addNodes(page);
   await run(page, "put");
   await expect(page.locator(".node-count:visible")).toHaveCount(1);
-  await expect(page.locator("#log .log-note").first()).toContainText("“city” stored on 1 node.");
+  await expect(page.locator(".toast").last()).toContainText("“city” stored on 1 node.");
 });
 
 test("mobile settings font sizes match across fields", async ({ page }) => {

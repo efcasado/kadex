@@ -16,11 +16,10 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
   await expect(page.locator("#focus-caption")).toHaveText("Select a node to store or read a value");
 
   const node = page.locator('.node[data-key="1"]');
-  const result = page.locator("#log .log-note").first();
+  const result = page.locator(".toast").last();
   await node.click();
-  const title = await page.locator("#focus-title").textContent();
   await run(page, "put");
-  await expect(result).toContainText(`put via ${title} · “city” stored on 3 nodes.`);
+  await expect(result).toHaveText("“city” stored on 3 nodes.");
   await expect(page.locator(".node-count:visible")).toHaveCount(3);
   // The node stays, and none of its keys open by themselves.
   await expect(node).toHaveAttribute("aria-pressed", "true");
@@ -54,7 +53,7 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
 
 test("delete leaves tombstones and get reports not found", async ({ page }) => {
   await bootSettled(page);
-  const result = page.locator("#log .log-note").first();
+  const result = page.locator(".toast").last();
 
   await run(page, "put");
   await expect(page.locator(".node-count:visible")).toHaveCount(3);
@@ -65,7 +64,7 @@ test("delete leaves tombstones and get reports not found", async ({ page }) => {
   await expect.poll(() => totalCopies(page)).toBe(3);
 
   await run(page, "delete");
-  await expect(result).toHaveText(/delete via Node [0-9a-f]{4} · “city” marked as deleted on 3 nodes\.$/);
+  await expect(result).toHaveText("“city” marked as deleted on 3 nodes.");
   await expect.poll(() => totalCopies(page)).toBe(0);
   await run(page, "get");
   await expect(result).toContainText("not found");
@@ -88,20 +87,20 @@ test("a local read sends no messages", async ({ page }) => {
   await addNodes(page);
   await run(page, "put");
   await expect(page.locator(".node-count:visible")).toHaveCount(5);
-  const result = page.locator("#log .log-note").first();
+  const result = page.locator(".toast").last();
   const rows = page.locator("#log .log-row");
   // The writer keeps the fifth copy without sending a message.
   await expect(result).toContainText("stored on 5 nodes");
   await expect(rows.filter({ has: page.getByRole("button", { name: /^Highlight STORE / }) })).toHaveCount(4);
   const sent = await rows.count();
   await run(page, "get");
-  await expect(result).toHaveText(/get via Node [0-9a-f]{4} · city = Madrid$/);
+  await expect(result).toHaveText("city = Madrid");
   await expect(rows).toHaveCount(sent);
 });
 
 test("TTL expires values and unblocks keys", async ({ page }) => {
   await boot(page);
-  const result = page.locator("#log .log-note").first();
+  const result = page.locator(".toast").last();
   const ttl = page.locator("#store-ttl");
 
   await page.locator("#toggle-settings").click();
@@ -128,14 +127,14 @@ test("TTL expires values and unblocks keys", async ({ page }) => {
   await expect(result).toContainText("not found");
 });
 
-test("long values fit in the log without overflow", async ({ page }) => {
+test("long values fit in a toast without overflow", async ({ page }) => {
   await bootSettled(page);
-  const result = page.locator("#log .log-note").first();
+  const result = page.locator(".toast").last();
   const longValue = "a".repeat(250);
   await run(page, "put", { key: "long", value: longValue });
   await run(page, "get");
   await expect(result).toContainText(longValue);
-  expect(await result.locator("button").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  expect(await result.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
 });
 
 test("reset restores default settings and clears stored data", async ({ page }) => {

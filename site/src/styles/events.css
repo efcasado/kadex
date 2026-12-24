@@ -143,16 +143,6 @@
 /* A lost request keeps its color, so only the outcome turns red. */
 .log-row.is-lost .log-latency { color: var(--danger); }
 
-/* Notes divide the messages before and after them. */
-.log .log-note td {
-  background: rgb(255 255 255 / 3%);
-  color: var(--faint);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.log .log-note.is-error td { color: var(--danger); }
-
 .log-empty {
   display: none;
   margin: auto;

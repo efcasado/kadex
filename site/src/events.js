@@ -1,7 +1,6 @@
 import { element } from "./dom.js";
 import { messageClass } from "./messages.js";
 import { shortId } from "./ring.js";
-import { describeResult } from "./store.js";
 
 const LOG_SIZE = 200;
 // The page slows down with this many rows, so most of them wait in memory
@@ -27,8 +26,8 @@ export function messageContext(request, nameOf) {
   return name ? `${request.context} ${name}` : request.context;
 }
 
-export function createEventLog({ list, scroller, announcement, labelForKey, nameOf, linkToRing, clearHighlight }) {
-  // The message or node change behind each row that a filter can hide.
+export function createEventLog({ list, scroller, labelForKey, nameOf, linkToRing, clearHighlight }) {
+  // The message behind each row, for the filter.
   const rowEvents = new WeakMap();
   // Every row, oldest first.
   let history = [];
@@ -39,18 +38,12 @@ export function createEventLog({ list, scroller, announcement, labelForKey, name
     history = [];
     list.replaceChildren();
     scroller.scrollTop = 0;
-    announcement.textContent = "";
     startedAt = performance.now();
-  }
-
-  // Results and errors always show.
-  function isListed(row) {
-    return !rowEvents.has(row) || shows(rowEvents.get(row));
   }
 
   function filter(predicate) {
     shows = predicate;
-    const rows = history.filter(isListed).slice(-LOG_SIZE).reverse();
+    const rows = history.filter((row) => shows(rowEvents.get(row))).slice(-LOG_SIZE).reverse();
     for (const row of rows) row.classList.remove("is-new");
     list.replaceChildren(...rows);
     scroller.scrollTop = 0;
@@ -64,7 +57,7 @@ export function createEventLog({ list, scroller, announcement, labelForKey, name
   function publish(row) {
     history.push(row);
     if (history.length > HISTORY_SIZE) drop(history.shift());
-    if (!isListed(row)) return;
+    if (!shows(rowEvents.get(row))) return;
     row.classList.add("is-new");
     list.prepend(row);
     // Hold older rows still while someone reads them.
@@ -124,43 +117,11 @@ export function createEventLog({ list, scroller, announcement, labelForKey, name
     row.querySelector("button").setAttribute("aria-label", `Highlight ${row.title}`);
   }
 
-  // A row for something other than a message, like a node change or a result.
-  function note(text, { keys = [], failed = false, event } = {}) {
-    const row = element("tr", `log-note${failed ? " is-error" : ""}`);
-    const content = cell("", keys.length ? highlightButton(text, text) : text);
-    // Some layouts hide the time or detail column, so keep those cells separate.
-    content.colSpan = 4;
-    row.append(time(), content, cell("log-detail", ""), cell("log-latency", ""));
-    if (keys.length) linkToRing(row, { keys });
-    if (event) rowEvents.set(row, event);
-    publish(row);
-  }
-
-  function announce(text, options) {
-    note(text, options);
-    announcement.textContent = text;
-  }
-
-  function node(event) {
-    const { change, node: { key }, bootstrap } = event;
-    const text = `Node ${labelForKey(key)} ${change}${bootstrap ? ` through ${labelForKey(bootstrap)}` : ""}`;
-    (change === "stopped" ? announce : note)(text, { keys: [key], event });
-  }
-
-  function result(action, source, name, outcome) {
-    const failed = Boolean(outcome.error || outcome.conflict);
-    announce(`${action} via Node ${labelForKey(source)} · ${describeResult(action, name, outcome)}`, { keys: [source], failed });
-  }
-
-  function error(text) {
-    announce(text, { failed: true });
-  }
-
   function pair(requestId, on) {
     for (const row of list.querySelectorAll(`[data-request="${requestId}"]`)) {
       row.classList.toggle("is-paired", on);
     }
   }
 
-  return { message, timeout, node, result, error, pair, filter, reset };
+  return { message, timeout, pair, filter, reset };
 }

@@ -28,16 +28,6 @@ test("a request has its own color, and an unmatched reply a neutral one", () => 
   assert.equal(messageClass(withRequest({ kind: "ACCEPTED", request_id: "b" })), "kind-other is-reply");
 });
 
-test("a node's changes show without a filter or with that node in the center", () => {
-  const joined = { change: "joined", node: { key: 1 }, bootstrap: 2 };
-  assert.ok(isShown(joined, {}));
-  assert.ok(isShown(joined, { node: 1 }));
-  assert.ok(isShown(joined, { node: 1, kind: "ping" }));
-  assert.ok(!isShown(joined, { node: 2 }));
-  assert.ok(!isShown(joined, { key: "aa" }));
-  assert.ok(!isShown(joined, { kind: "ping" }));
-});
-
 test("a filter keeps the messages about one node or key, of one kind", () => {
   const request = { kind: "FIND_NODE", from: 1, to: 2, target_id: "aa" };
   const message = { ...request, request };

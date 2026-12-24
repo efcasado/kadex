@@ -39,8 +39,8 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
   }
   await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(1);
   await run(page, "get", { key: "unknown" });
-  const result = page.locator("#log .log-note").first();
-  await expect(result).toContainText("“unknown” failed. No other node answered.");
+  const result = page.locator(".toast").last();
+  await expect(result).toContainText("Couldn’t get “unknown”. No other node answered.");
   const timeout = page.locator("#log .is-lost").first();
   await expect(timeout).toHaveAttribute("title", /timed out after \d+ ms/);
   await expect(timeout.locator(".log-latency")).toHaveText("timeout");
@@ -148,10 +148,12 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await reset.click();
   await expect(page.locator("#settings-note")).toBeEmpty();
   await expect(page.locator(".node")).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(page.locator("#announcement")).toBeEmpty();
   await addNodes(page);
   await expect(page.locator(".node")).toHaveCount(5);
   await expect(page.locator("#log .log-row .log-latency").first()).toHaveText("50 ms");
   await expect(page.locator('#log [data-context="refresh"]').first()).toBeAttached({ timeout: 45_000 });
-  await expect(page.locator("#announcement")).toBeEmpty();
+  await expect(page.locator("#announcement")).toHaveText(/^Node [0-9a-f]{4} joined through [0-9a-f]{4}$/);
   await expect(page.locator(".node")).toHaveCount(5);
 });
