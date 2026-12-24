@@ -9,8 +9,8 @@ const NODE_RADIUS = 214;
 const OUTER_RING = 250;
 const RING_STEP = 37;
 const INNER_RING = 5;
-// Between a bucket's number and the nodes beside it.
-const LABEL_SPACE = 40;
+// Between a bucket's number and the nodes beside it, with room for a key count.
+const LABEL_SPACE = 48;
 const TRAIL_LENGTH = 54;
 const GHOST_MS = 25_000;
 const MOVE_MS = 650;
@@ -66,7 +66,8 @@ export function ringRadius(ring) {
 }
 
 // Put each ID on the ring of its bucket, evenly spaced and as near as that
-// allows to where it sits on the full ring. The top is free for the bucket's number.
+// allows to where it sits on the full ring. Rings turn to keep the top free for
+// the bucket's number, or to have it between two nodes if they are too close.
 export function centeredLayout(center, ids) {
   const members = new Map();
   for (const id of [...ids].sort()) {
