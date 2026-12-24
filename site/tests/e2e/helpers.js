@@ -23,13 +23,22 @@ export async function boot(page, settings = QUICK) {
   }
 }
 
-// The network has started and no operation is running.
+// The VM has started and no operation is running.
 export function ready(page, timeout = 20_000) {
   return expect(page.locator("#reset")).toBeEnabled({ timeout });
 }
 
+// The network starts empty, so most tests add some nodes first.
 export async function bootSettled(page, settings) {
   await boot(page, settings);
+  await addNodes(page);
+}
+
+export async function addNodes(page, count = 5) {
+  const live = page.locator(".node:not(.is-ghost)");
+  const before = await live.count();
+  for (let added = 0; added < count; added += 1) await page.locator("#add-node").click();
+  await expect(live).toHaveCount(before + count);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
 }
 

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { bootSettled, choose, mockClipboard, nodeId, openKey, pointOnBand, ready, run, settled, skipFade } from "./helpers.js";
+import { addNodes, boot, bootSettled, choose, mockClipboard, nodeId, openKey, pointOnBand, ready, run, settled, skipFade } from "./helpers.js";
 
 // The page ignores a click this soon after another one.
 const DOUBLE_CLICK_MS = 450;
@@ -82,20 +82,13 @@ test("a stopped contact stays in red while the selected node lists it", async ({
 });
 
 test("rings tell a node's contacts from waiting and unknown nodes", async ({ page }) => {
-  await bootSettled(page);
+  await boot(page);
   // With two contacts per bucket, a node cannot know everyone.
   await page.locator("#toggle-settings").click();
   await page.locator("#cluster-k").selectOption("2");
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();
-  const live = page.locator(".node:not(.is-ghost)");
-  await expect(live).toHaveCount(5);
-  await expect(page.locator("#add-node")).toBeEnabled();
-  for (let count = 6; count <= 12; count += 1) {
-    await page.locator("#add-node").click();
-    await expect(live).toHaveCount(count);
-  }
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await addNodes(page, 12);
   await page.locator('.node[data-key="1"]').click();
   await expect(page.locator(".node.is-contact").first()).toBeVisible();
   await expect(page.locator(".node.is-unknown")).not.toHaveCount(0);

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, choose, run } from "./helpers.js";
+import { addNodes, bootSettled, choose, run } from "./helpers.js";
 
 test("settings stay pending until reset applies them", async ({ page }) => {
   await bootSettled(page);
@@ -46,7 +46,7 @@ test("settings stay pending until reset applies them", async ({ page }) => {
 
 test("settings open over the page without moving the ring or deselecting the node", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await boot(page);
+  await bootSettled(page);
   const toggle = page.locator("#toggle-settings");
   const panel = page.locator("#cluster-settings");
   const ring = page.locator(".stage-canvas");
@@ -87,9 +87,7 @@ test("settings open over the page without moving the ring or deselecting the nod
   await expect(panel).toBeHidden();
   await expect(note).toBeEmpty();
   await expect(toggle).toBeFocused();
-  await page.locator("#add-node").click();
-  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(6);
-  await expect(page.locator(".node.is-joining")).toHaveCount(0);
+  await addNodes(page);
   await run(page, "put");
   await expect(page.locator(".node-count:visible")).toHaveCount(1);
   await expect(page.locator("#log .log-note").first()).toContainText("“city” stored on 1 node.");

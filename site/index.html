@@ -107,7 +107,7 @@
                 <option value="2000">2s</option>
               </select>
             </label>
-            <button class="button button-quiet" id="reset" type="button" aria-label="Reset" aria-describedby="settings-note" title="Reset the cluster and clear stored data" disabled>
+            <button class="button button-quiet" id="reset" type="button" aria-label="Reset" aria-describedby="settings-note" title="Remove all nodes and their data" disabled>
               Reset
             </button>
           </div>
@@ -181,6 +181,7 @@
             </div>
             <ul class="sr-only" id="routing-summary" aria-label="Contacts of the selected node" hidden></ul>
             <span class="sr-only" id="copy-status" role="status"></span>
+            <span class="sr-only" id="ring-status" role="status"></span>
           </section>
 
           <section class="log-panel" aria-label="Recent messages">
@@ -205,6 +206,7 @@
                 </thead>
                 <tbody id="log"></tbody>
               </table>
+              <p class="log-empty">No messages</p>
             </div>
           </section>
         </div>

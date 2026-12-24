@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { bootSettled, nodeId, run, skipFade } from "./helpers.js";
+import { addNodes, bootSettled, nodeId, run, skipFade } from "./helpers.js";
 
 test("add node joins the ring and receives copies", async ({ page }) => {
   await bootSettled(page);
@@ -90,10 +90,6 @@ test("stop node picks random nodes until the ring is empty", async ({ page }) =>
   // The hint to add a node takes the place of the key.
   await expect(page.locator("#ring")).not.toHaveClass(/is-centered/);
   await expect(page.locator(".center-caption")).toHaveText("Add a node to start");
-  await page.locator("#toggle-settings").click();
-  await page.locator("#reset").click();
-  await expect(live).toHaveCount(5);
-  await expect(stop).toBeEnabled();
 });
 
 test("joins overlap, respect the cap and cannot leak across reset", async ({ page }) => {
@@ -140,6 +136,9 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await reset.click();
   await expect(latency).toBeHidden();
   await expect(reset).toBeEnabled();
+  await expect(page.locator(".node")).toHaveCount(0);
+  await add.click();
+  await add.click();
   await expect(page.locator("#log .log-row .log-latency").first()).toHaveText("2000 ms");
   await expect(page.locator(".packet").first()).toBeVisible();
   await expect(page.locator("#log")).toContainText("pong");
@@ -148,8 +147,8 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await page.locator("#cluster-refresh").selectOption("15000");
   await reset.click();
   await expect(page.locator("#settings-note")).toBeEmpty();
-  await expect(live).toHaveCount(5);
-  await expect(joining).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.locator(".node")).toHaveCount(0);
+  await addNodes(page);
   await expect(page.locator(".node")).toHaveCount(5);
   await expect(page.locator("#log .log-row .log-latency").first()).toHaveText("50 ms");
   await expect(page.locator('#log [data-context="refresh"]').first()).toBeAttached({ timeout: 45_000 });

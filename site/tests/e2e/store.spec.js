@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, choose, openKey, ready, run, collectErrors, mockClipboard } from "./helpers.js";
+import { addNodes, boot, bootSettled, choose, openKey, ready, run, collectErrors, mockClipboard } from "./helpers.js";
 
 const totalCopies = (page) => page.locator(".node-count:visible").evaluateAll((badges) =>
   badges.reduce((sum, badge) => sum + Number(badge.querySelector("text").textContent), 0),
@@ -87,7 +87,7 @@ test("a local read sends no messages", async ({ page }) => {
   await page.locator("#cluster-replicas").selectOption("5");
   await page.locator("#reset").click();
   await ready(page);
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await addNodes(page);
   await run(page, "put");
   await expect(page.locator(".node-count:visible")).toHaveCount(5);
   const result = page.locator("#log .log-note").first();
@@ -102,7 +102,7 @@ test("a local read sends no messages", async ({ page }) => {
 });
 
 test("TTL expires values and unblocks keys", async ({ page }) => {
-  await bootSettled(page);
+  await boot(page);
   const result = page.locator("#log .log-note").first();
   const ttl = page.locator("#store-ttl");
 
@@ -114,7 +114,7 @@ test("TTL expires values and unblocks keys", async ({ page }) => {
   await page.locator("#reset").click();
   await ready(page);
   await expect(ttl).toHaveValue("86400");
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await addNodes(page);
 
   await choose(page, "put");
   await ttl.selectOption("5");
@@ -167,6 +167,8 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await page.locator("#reset").click();
   await ready(page);
   await expect(ttl).toHaveValue("86400");
+  await expect(page.locator(".node")).toHaveCount(0);
+  await addNodes(page);
   await choose(page, "delete");
   await expect(ttl).toHaveValue("86400");
   await choose(page, "put");
@@ -184,8 +186,6 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await expect(settings).toContainText("Active Refresh Off");
   await refresh.selectOption("off");
   await expect(settings).toBeEmpty();
-  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(5);
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator(".node-count:visible")).toHaveCount(0);
   await expect(page.locator(".node.has-copy, .node.has-tombstone")).toHaveCount(0);
 });
