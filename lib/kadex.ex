@@ -58,9 +58,12 @@ defmodule Kadex do
   changes to a node's routing table.
   """
 
+  import Kadex.Message, only: [is_deadline: 1]
+
   alias Kadex.Contact
   alias Kadex.ID
   alias Kadex.Operation
+  alias Kadex.Options
   alias Kadex.Server
   alias Kadex.Store.Expiry
   alias Kadex.Telemetry
@@ -69,15 +72,14 @@ defmodule Kadex do
   @default_timeout 10_000
   @default_ping_timeout 5_000
   @default_ttl to_timeout(day: 1)
-  @max_timeout 0xFFFF_FFFF - 1_000
-  @max_deadline 0xFFFFFFFFFFFFFFFF
+  @max_timeout Options.max_timeout()
 
   @doc """
   Starts a node linked to the caller.
 
   ## Options
 
-  #{Kadex.Options.docs()}
+  #{Options.docs()}
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   defdelegate start_link(opts), to: Server
@@ -305,7 +307,7 @@ defmodule Kadex do
     expiry =
       Expiry.start(ttl, System.system_time(:millisecond), System.monotonic_time(:millisecond))
 
-    if !(expiry.unix_ms <= @max_deadline) do
+    if !is_deadline(expiry.unix_ms) do
       raise ArgumentError, "expected :ttl to fit a 64-bit Unix deadline"
     end
 

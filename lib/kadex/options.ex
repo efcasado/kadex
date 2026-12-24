@@ -5,6 +5,7 @@ defmodule Kadex.Options do
 
   alias Kadex.ID
 
+  # A `receive` waits at most 2^32 - 1 ms. This stays a second below that.
   @max_timeout 0xFFFF_FFFF - 1_000
   @timeout {:in, 1..@max_timeout}
   @interval {:or, [@timeout, {:in, [:infinity]}]}
@@ -177,6 +178,8 @@ defmodule Kadex.Options do
               """
             ]
           )
+
+  def max_timeout, do: @max_timeout
 
   def docs, do: NimbleOptions.docs(@schema)
 

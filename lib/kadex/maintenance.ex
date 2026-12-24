@@ -5,13 +5,14 @@ defmodule Kadex.Maintenance do
   # starts, and returns when its round is over.
 
   alias Kadex.Operation
+  alias Kadex.Options
   alias Kadex.Server
 
   # A lookup that reaches a dead node waits for a request timeout, so
   # repairing one entry at a time would crawl just when nodes leave.
   @concurrent_repairs 10
   @min_timeout 10_000
-  @max_timeout 0xFFFF_FFFF - 1_000
+  @max_timeout Options.max_timeout()
   # Ends a run whose callback hangs. A join in a large network with many dead
   # nodes can take more than a minute.
   @bootstrap_limit 120_000

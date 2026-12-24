@@ -13,10 +13,11 @@ Tool versions are pinned in [mise.toml](mise.toml).
 mise setup   # first-time: install hex/rebar, fetch deps
 mise test    # run test suite with warnings as errors
 mise check   # format check + compile + credo + test — run before every commit
-mise docs    # generate ExDoc documentation
+mise docs    # generate ExDoc documentation, with warnings as errors
 ```
 
-Always run `mise check` before committing. All four checks must pass.
+Always run `mise check` before committing, and `mise docs` when you change
+documentation. CI runs both.
 
 ## Project architecture
 
@@ -32,7 +33,7 @@ hierarchy separates pure protocol logic from side effects:
 | `Kadex.Options` | The node's options: validation and generated docs |
 | `Kadex.Telemetry` | Builds and emits every telemetry event |
 | `Kadex.Lookup` | Pure state machine for iterative node lookups (α=3 concurrent) |
-| `Kadex.RoutingTable` | Flat array of 160 k-buckets (k=20 default) |
+| `Kadex.RoutingTable` | The node's contacts, in 160 k-buckets (k=20 default) |
 | `Kadex.ID` | 160-bit node/key identifiers, XOR distance metric |
 | `Kadex.Contact` | `{id, endpoint}` peer reference |
 | `Kadex.Transport` | Behaviour; `DistributedErlang` (default), `LocalProcess` (in-VM) and `UDP` (network) impls |
@@ -55,13 +56,15 @@ invariants for agents:
   now.
 - **Tests should be readable.** A test should help a new contributor
   understand the protocol, not just assert behavior.
-- **Conventional Commits** for commit messages and PR titles (`feat:`, `fix:`,
-  `docs:`, `test:`, `ci:`, `chore:`).
+- **Conventional Commits** for commit messages and PR titles, as in
+  [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests).
 
 ## Testing patterns
 
-- Tests live in `test/kadex/`, mirroring the `lib/kadex/` structure.
-- Shared test support modules are in `test/support/`.
+- Tests live in `test/kadex/`, mirroring the `lib/kadex/` structure. Most tests
+  of `Kadex.Server` are in `test/kadex/server/`, split by topic.
+- Shared test support modules are in `test/support/`. `Kadex.ServerCase` tests
+  one node whose peers are all played by the test.
 - Property-based tests use [StreamData](https://hex.pm/packages/stream_data).
 - Doctests in module documentation serve as executable usage examples.
 
@@ -73,7 +76,7 @@ invariants for agents:
   from the Kademlia paper — do not change without understanding why.
 - Values expire via TTL. Deletes write **tombstones** with their own independent
   TTL. A live tombstone blocks all puts for that key.
-- The routing table is a **flat array of 160 buckets**, not a splitting tree.
+- The routing table has **160 fixed buckets**, not a splitting tree.
   This is a deliberate simplification — see the guide.
 
 ## Interactive demo

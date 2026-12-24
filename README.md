@@ -69,31 +69,10 @@ up or build your own.
 - [Telemetry](guides/telemetry.md) shows how to time a lookup and lists every
   event.
 
-## Development
-
-Install [mise](https://mise.jdx.dev/). Tool versions are defined in [mise.toml](mise.toml).
-
-```sh
-mise install
-mise setup
-mise test
-```
-
-Run all checks with:
-
-```sh
-mise check
-```
-
-Generate the documentation with:
-
-```sh
-mise docs
-```
-
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, run
+the checks and open a pull request.
 
 ## License
 
