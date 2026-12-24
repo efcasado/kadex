@@ -30,15 +30,12 @@ defmodule Kadex.RoutingTable do
   alias Kadex.Contact
   alias Kadex.ID
 
-  @default_k 20
-  @default_stale_after 5
-
-  @enforce_keys [:local_id, :k]
+  @enforce_keys [:local_id, :k, :stale_after, :failure_window]
   defstruct [
     :local_id,
     :k,
-    stale_after: @default_stale_after,
-    failure_window: 0,
+    :stale_after,
+    :failure_window,
     buckets: %{},
     replacements: %{},
     last_seen: %{},
@@ -67,30 +64,7 @@ defmodule Kadex.RoutingTable do
           stale_after: pos_integer(),
           failure_window: non_neg_integer()
         ) :: t()
-  def new(local_id, opts \\ []) when is_list(opts) do
-    ID.validate!(local_id)
-
-    opts =
-      Keyword.validate!(opts,
-        k: @default_k,
-        stale_after: @default_stale_after,
-        failure_window: 0
-      )
-
-    if !(is_integer(opts[:k]) and opts[:k] > 0) do
-      raise ArgumentError, "expected a positive bucket size"
-    end
-
-    if !(is_integer(opts[:stale_after]) and opts[:stale_after] > 0) do
-      raise ArgumentError, "expected a positive :stale_after"
-    end
-
-    if !(is_integer(opts[:failure_window]) and opts[:failure_window] >= 0) do
-      raise ArgumentError, "expected a non-negative :failure_window"
-    end
-
-    struct!(__MODULE__, [local_id: local_id] ++ opts)
-  end
+  def new(local_id, opts), do: struct!(__MODULE__, [local_id: local_id] ++ opts)
 
   # Adds a contact or marks it as most recently seen. Upsert only peers heard
   # from directly, not contacts listed in their replies: a known identifier at

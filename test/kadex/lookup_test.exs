@@ -16,7 +16,9 @@ defmodule Kadex.LookupTest do
 
   defp contact(distance, port \\ 0), do: Contact.new(<<distance::160>>, port)
 
-  defp lookup(contacts, opts \\ []), do: Lookup.new(@local_id, @target, contacts, opts)
+  defp lookup(contacts, opts \\ []) do
+    Lookup.new(@local_id, @target, contacts, Keyword.merge([k: 20, alpha: 3], opts))
+  end
 
   defp ask(lookup) do
     {contacts, lookup} = Lookup.next_contacts(lookup)
@@ -46,26 +48,6 @@ defmodule Kadex.LookupTest do
 
       assert Lookup.done?(lookup)
       assert Lookup.result(lookup) == []
-    end
-
-    test "rejects invalid identifiers" do
-      assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
-        Lookup.new(<<0>>, @target, [])
-      end
-
-      assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
-        Lookup.new(@local_id, <<0>>, [])
-      end
-
-      assert_raise ArgumentError, "expected contacts with 20-byte identifiers", fn ->
-        lookup([%Contact{id: <<1>>, endpoint: 0}])
-      end
-    end
-
-    test "rejects invalid options" do
-      assert_raise ArgumentError, "expected a positive k", fn -> lookup([], k: 0) end
-      assert_raise ArgumentError, "expected a positive alpha", fn -> lookup([], alpha: 0) end
-      assert_raise ArgumentError, ~r/unknown keys \[:size\]/, fn -> lookup([], size: 3) end
     end
   end
 

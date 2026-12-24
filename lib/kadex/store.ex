@@ -45,8 +45,6 @@ defmodule Kadex.Store do
   alias Kadex.ID
   alias Kadex.Store.Expiry
 
-  @default_max_values 10_000
-
   @enforce_keys [:local_id, :backend, :backend_state, :max_values]
   defstruct [:local_id, :backend, :backend_state, :max_values, size: 0]
 
@@ -103,26 +101,14 @@ defmodule Kadex.Store do
   # holds count towards `:max_values`.
   @doc false
   @spec new(ID.t(), {module(), backend_state()}, max_values: pos_integer()) :: t()
-  def new(local_id, {backend, backend_state}, opts \\ []) do
-    ID.validate!(local_id)
-
-    if !valid_backend?(backend) do
-      raise ArgumentError, "expected a valid store backend module"
-    end
-
-    opts = Keyword.validate!(opts, max_values: @default_max_values)
-
-    if !(is_integer(opts[:max_values]) and opts[:max_values] > 0) do
-      raise ArgumentError, "expected a positive :max_values"
-    end
-
+  def new(local_id, {backend, backend_state}, max_values: max_values) do
     size = backend.fold(backend_state, 0, fn {_key, _entry}, acc -> acc + 1 end)
 
     %__MODULE__{
       local_id: local_id,
       backend: backend,
       backend_state: backend_state,
-      max_values: opts[:max_values],
+      max_values: max_values,
       size: size
     }
   end
@@ -259,13 +245,4 @@ defmodule Kadex.Store do
   end
 
   defp expired?(expiry, now), do: expiry.monotonic_ms <= now
-
-  defp valid_backend?(backend) do
-    is_atom(backend) and Code.ensure_loaded?(backend) and
-      function_exported?(backend, :init, 1) and
-      function_exported?(backend, :get, 2) and
-      function_exported?(backend, :put, 3) and
-      function_exported?(backend, :delete, 2) and
-      function_exported?(backend, :fold, 3)
-  end
 end

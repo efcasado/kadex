@@ -26,7 +26,7 @@ defmodule Kadex.SimulatedNetwork do
           contacts
           |> Map.values()
           |> Enum.sort_by(&:erlang.phash2({seed, id, &1.id}))
-          |> Enum.reduce(RoutingTable.new(id, k: k), &RoutingTable.upsert(&2, &1))
+          |> Enum.reduce(RoutingTable.new(id, k: k, stale_after: 5, failure_window: 0), &RoutingTable.upsert(&2, &1))
 
         {id, table}
       end)
