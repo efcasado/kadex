@@ -7,11 +7,10 @@ const LOG_SIZE = 200;
 // until a filter asks for them.
 const HISTORY_SIZE = 2000;
 
-function timestamp(elapsed) {
-  const minutes = Math.floor(elapsed / 60000);
-  const seconds = (elapsed % 60000) / 1000;
-  return `${String(minutes).padStart(2, "0")}:${seconds.toFixed(3).padStart(6, "0")}`;
-}
+// Local time on a 24-hour clock, such as 20:36:05.123.
+const clock = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3,
+});
 
 export function messageDetail({ kind, target_id, contact_count }) {
   if (target_id) return `target ${shortId(target_id, 6)}`;
@@ -32,13 +31,11 @@ export function createEventLog({ list, scroller, labelForKey, nameOf, linkToRing
   // Every row, oldest first.
   let history = [];
   let shows = () => true;
-  let startedAt = performance.now();
 
   function reset() {
     history = [];
     list.replaceChildren();
     scroller.scrollTop = 0;
-    startedAt = performance.now();
   }
 
   function filter(predicate) {
@@ -78,8 +75,12 @@ export function createEventLog({ list, scroller, labelForKey, nameOf, linkToRing
     return button;
   }
 
+  // Phones hide the milliseconds.
   function time() {
-    return cell("log-time", timestamp(Math.floor(performance.now() - startedAt)));
+    const [seconds, milliseconds] = clock.format(new Date()).split(".");
+    const td = cell("log-time", seconds);
+    td.append(element("span", "log-milliseconds", `.${milliseconds}`));
+    return td;
   }
 
   function message(event) {
@@ -101,7 +102,6 @@ export function createEventLog({ list, scroller, labelForKey, nameOf, linkToRing
       cell("log-target", labelForKey(to)),
       cell("log-context", context),
       cell("log-detail", detail),
-      cell("log-latency", `${latency} ms`),
     );
     linkToRing(row, { keys: [from, to] });
     publish(row);
@@ -112,7 +112,6 @@ export function createEventLog({ list, scroller, labelForKey, nameOf, linkToRing
     const row = history.findLast((row) => row.dataset.request === String(request_id) && !row.classList.contains("is-reply"));
     if (!row) return;
     row.classList.add("is-lost");
-    row.querySelector(".log-latency").textContent = "timeout";
     row.title += ` · timed out after ${duration} ms`;
     row.querySelector("button").setAttribute("aria-label", `Highlight ${row.title}`);
   }
