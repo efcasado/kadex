@@ -14,6 +14,7 @@ defmodule Kadex.Node do
   alias Kadex.Contact
   alias Kadex.ID
   alias Kadex.Maintenance
+  alias Kadex.Message
   alias Kadex.Options
   alias Kadex.RoutingTable
   alias Kadex.Store
@@ -25,8 +26,6 @@ defmodule Kadex.Node do
   @alone_interval 1_000
   # A routing table has at most 160 buckets of k contacts.
   @buckets 160
-
-  defguardp is_request(request_id, sender_id) when is_request_id(request_id) and is_id(sender_id)
 
   defstruct [
     :id,
@@ -73,11 +72,12 @@ defmodule Kadex.Node do
   # the target starts from.
   def start_lookup(node, target, timeout), do: GenServer.call(node, {:start_lookup, target}, timeout)
 
-  # Sends `message` to a contact, without its request ID and sender. The
-  # response is the contact's answer, or `:failed` if it can't be delivered or
-  # times out. The `purpose` is for telemetry.
-  def send_request(node, contact, message, purpose, label, pending),
-    do: :gen_server.send_request(node, {:request, contact, message, purpose}, label, pending)
+  # Sends a `Kadex.Message` body to a contact. The response is the body of the
+  # contact's reply, or `:failed` if the request can't be delivered or times
+  # out. The contacts in a `:nodes` reply come as `Kadex.Contact` structs. The
+  # `purpose` is for telemetry.
+  def send_request(node, contact, body, purpose, label, pending),
+    do: :gen_server.send_request(node, {:request, contact, body, purpose}, label, pending)
 
   # Writes to the node's own store. The response is like that of a peer. The
   # deadline is in Unix time, since the caller may run in another VM, with
@@ -87,11 +87,11 @@ defmodule Kadex.Node do
 
   def keys(node), do: GenServer.call(node, :keys, :infinity)
 
-  # The live entry under a key as `{content, expiry}`, or `nil`.
+  # The live entry under a key as `{:ok, entry}`, or `:error`.
   def entry(node, key, timeout \\ :infinity), do: GenServer.call(node, {:entry, key}, timeout)
 
   # Drops an entry unless it changed since it was read.
-  def drop(node, key, write), do: GenServer.call(node, {:drop, key, write}, :infinity)
+  def drop(node, key, entry), do: GenServer.call(node, {:drop, key, entry}, :infinity)
 
   # A random identifier in the farthest bucket due for a refresh, or `nil`.
   def refresh_target(node), do: GenServer.call(node, :refresh_target, :infinity)
@@ -101,7 +101,7 @@ defmodule Kadex.Node do
     transport = Keyword.fetch!(opts, :transport)
     id = opts[:id] || ID.new()
 
-    with {:ok, transport_state, endpoint} <- transport.open(Keyword.fetch!(opts, :transport_opts)),
+    with {:ok, transport_state, endpoint} <- open_transport(transport, opts),
          {:ok, store} <- open_store(opts, id) do
       table_opts = [k: opts[:k], stale_after: opts[:stale_after], failure_window: opts[:request_timeout]]
       {:ok, supervisor} = Task.Supervisor.start_link()
@@ -132,6 +132,16 @@ defmodule Kadex.Node do
     end
   end
 
+  defp open_transport(transport, opts) do
+    with {:ok, _transport_state, endpoint} = opened <- transport.open(Keyword.fetch!(opts, :transport_opts)) do
+      if !transport.valid_endpoint?(endpoint) do
+        raise ArgumentError, "#{inspect(transport)} opened with an endpoint it doesn't accept: #{inspect(endpoint)}"
+      end
+
+      opened
+    end
+  end
+
   defp open_store(opts, id) do
     {backend, store_opts} = Keyword.fetch!(opts, :store)
 
@@ -141,9 +151,7 @@ defmodule Kadex.Node do
   end
 
   @impl true
-  def handle_call(:contact, _from, state) do
-    {:reply, Contact.new(state.id, state.transport, state.endpoint), state}
-  end
+  def handle_call(:contact, _from, state), do: {:reply, %Contact{id: state.id, endpoint: state.endpoint}, state}
 
   def handle_call(:routing_table, _from, state), do: {:reply, state.table, state}
 
@@ -164,7 +172,7 @@ defmodule Kadex.Node do
 
   def handle_call({:ping, endpoint, reason}, from, state) do
     if state.transport.valid_endpoint?(endpoint),
-      do: request(state, endpoint, nil, {:ping}, %{kind: :ping, reason: reason}, from),
+      do: request(state, endpoint, nil, :ping, %{kind: :ping, reason: reason}, from),
       else: {:reply, :invalid_endpoint, state}
   end
 
@@ -192,17 +200,15 @@ defmodule Kadex.Node do
   end
 
   def handle_call(:keys, _from, state), do: {:reply, Store.keys(state.store), state}
-  def handle_call({:entry, key}, _from, state), do: {:reply, held_write(state, key), state}
+  def handle_call({:entry, key}, _from, state), do: {:reply, Store.entry(state.store, key, now()), state}
 
   def handle_call({:write, key, content, deadline}, _from, state) do
-    case write_entry(state, key, content, deadline) do
-      {{:accepted, _deadline}, state} -> {:reply, :accepted, state}
-      {refusal, state} -> {:reply, refusal, state}
-    end
+    {reply, state} = write_entry(state, key, content, deadline)
+    {:reply, reply, state}
   end
 
-  def handle_call({:drop, key, write}, _from, state) do
-    if held_write(state, key) == write,
+  def handle_call({:drop, key, entry}, _from, state) do
+    if Store.entry(state.store, key, now()) == {:ok, entry},
       do: {:reply, :ok, %{state | store: Store.drop(state.store, key)}},
       else: {:reply, :ok, state}
   end
@@ -271,35 +277,59 @@ defmodule Kadex.Node do
   end
 
   # A malformed message gets no reply.
-  defp handle_peer_message(state, endpoint, {:ping, request_id, sender_id}) when is_request(request_id, sender_id),
-    do: respond(state, endpoint, sender_id, {:pong, request_id, state.id})
+  defp handle_peer_message(state, endpoint, {request_id, sender_id, body})
+       when is_request_id(request_id) and is_id(sender_id) do
+    contact = %Contact{id: sender_id, endpoint: endpoint}
 
-  defp handle_peer_message(state, endpoint, {:find_node, request_id, sender_id, target})
-       when is_request(request_id, sender_id) and is_id(target),
-       do: respond(state, endpoint, sender_id, nodes_reply(state, request_id, target, sender_id))
+    case reply_to(state, sender_id, body) do
+      {reply, state} -> respond(state, contact, request_id, reply)
+      :error -> receive_reply(state, contact, request_id, body)
+    end
+  end
 
-  defp handle_peer_message(state, endpoint, {:find_value, request_id, sender_id, key})
-       when is_request(request_id, sender_id) and is_id(key),
-       do: respond(state, endpoint, sender_id, find_value_reply(state, request_id, key, sender_id))
+  defp handle_peer_message(state, _endpoint, _message), do: state
 
-  defp handle_peer_message(state, endpoint, {:store, request_id, sender_id, key, deadline, value})
-       when is_request(request_id, sender_id) and is_id(key) and is_deadline(deadline) and is_binary(value),
-       do: receive_write(state, endpoint, request_id, sender_id, key, {:value, value}, deadline)
+  # The reply to a peer's request, or `:error` for any other message.
+  defp reply_to(state, _sender_id, :ping), do: {:pong, state}
 
-  defp handle_peer_message(state, endpoint, {:delete, request_id, sender_id, key, deadline})
-       when is_request(request_id, sender_id) and is_id(key) and is_deadline(deadline),
-       do: receive_write(state, endpoint, request_id, sender_id, key, :tombstone, deadline)
+  defp reply_to(state, sender_id, {:find_node, target}) when is_id(target),
+    do: {nodes_reply(state, target, sender_id), state}
+
+  defp reply_to(state, sender_id, {:find_value, key}) when is_id(key) do
+    reply =
+      case Store.get(state.store, key, now()) do
+        {:ok, value} -> {:value, value}
+        :deleted -> :deleted
+        :error -> nodes_reply(state, key, sender_id)
+      end
+
+    {reply, state}
+  end
+
+  defp reply_to(state, sender_id, {:store, key, deadline, value})
+       when is_id(key) and is_deadline(deadline) and is_binary(value),
+       do: receive_write(state, sender_id, key, {:value, value}, deadline)
+
+  defp reply_to(state, sender_id, {:delete, key, deadline}) when is_id(key) and is_deadline(deadline),
+    do: receive_write(state, sender_id, key, :tombstone, deadline)
+
+  defp reply_to(_state, _sender_id, _body), do: :error
+
+  # Every request teaches the node about its sender.
+  defp respond(state, contact, request_id, reply) do
+    message = {request_id, state.id, reply}
+    result = state.transport.deliver(state.transport_state, contact.endpoint, message)
+    Telemetry.message_sent(state.id, contact.endpoint, message, result)
+
+    state |> heard_from(contact) |> recheck_stale(contact)
+  end
 
   # A reply counts only from the endpoint and the identifier that were asked,
   # and only if it answers that kind of request.
-  defp handle_peer_message(state, endpoint, reply)
-       when is_tuple(reply) and tuple_size(reply) >= 3 and is_id(elem(reply, 2)) do
-    request_id = elem(reply, 1)
-    contact = contact(state, elem(reply, 2), endpoint)
-
+  defp receive_reply(state, %{endpoint: endpoint} = contact, request_id, reply) do
     with %{^request_id => %{endpoint: ^endpoint} = request} <- state.requests,
-         true <- request.contact == nil or request.contact.id == contact.id,
-         true <- answers?(request.type, reply, state) do
+         true <- request.contact in [nil, contact],
+         true <- answers?(request.type, reply, state.k) do
       state
       |> forget_request(request_id)
       |> heard_from(contact)
@@ -310,29 +340,20 @@ defmodule Kadex.Node do
     end
   end
 
-  defp handle_peer_message(state, _endpoint, _message), do: state
-
-  defp answers?(:ping, {:pong, _, _}, _state), do: true
-
-  defp answers?(type, {:nodes, _, _, pairs}, %{k: k}) when type in [:find_node, :find_value] and length(pairs) <= k,
-    do: true
-
-  defp answers?(:find_value, {:value, _, _, value}, _state), do: is_binary(value)
-  defp answers?(:find_value, {:deleted, _, _}, _state), do: true
-
-  defp answers?(type, {:accepted, _, _, deadline}, _state) when type in [:store, :delete], do: is_deadline(deadline)
-
-  defp answers?(type, {outcome, _, _}, _state) when type in [:store, :delete],
-    do: outcome in [:exists, :deleted, :refused]
-
-  defp answers?(_type, _reply, _state), do: false
+  defp answers?(:ping, :pong, _k), do: true
+  defp answers?(type, {:nodes, pairs}, k) when type in [:find_node, :find_value] and length(pairs) <= k, do: true
+  defp answers?(:find_value, {:value, value}, _k), do: is_binary(value)
+  defp answers?(:find_value, :deleted, _k), do: true
+  defp answers?(type, {:accepted, deadline}, _k) when type in [:store, :delete], do: is_deadline(deadline)
+  defp answers?(type, reply, _k) when type in [:store, :delete], do: reply in [:exists, :deleted, :refused]
+  defp answers?(_type, _reply, _k), do: false
 
   defp answer(state, :probe, _contact, _reply), do: state
 
-  defp answer(state, {:caller, from}, _contact, {:nodes, _, _, pairs}) do
+  defp answer(state, {:caller, from}, _contact, {:nodes, pairs}) do
     contacts =
       for {id, endpoint} <- pairs, is_id(id), state.transport.valid_endpoint?(endpoint) do
-        contact(state, id, endpoint)
+        %Contact{id: id, endpoint: endpoint}
       end
 
     {stale, contacts} = Enum.split_with(contacts, &RoutingTable.stale?(state.table, &1))
@@ -340,15 +361,9 @@ defmodule Kadex.Node do
     probe_all(state, stale)
   end
 
+  # A pong tells the caller of a ping who answered.
   defp answer(state, {:caller, from}, contact, reply) do
-    answer =
-      case reply do
-        {:pong, _, _} -> {:pong, contact}
-        {:value, _, _, value} -> {:value, value}
-        _write_outcome -> elem(reply, 0)
-      end
-
-    GenServer.reply(from, answer)
+    GenServer.reply(from, if(reply == :pong, do: {:pong, contact}, else: reply))
     state
   end
 
@@ -373,41 +388,15 @@ defmodule Kadex.Node do
     %{state | requests: Map.delete(state.requests, request_id)}
   end
 
-  # Every request teaches the node about its sender.
-  defp respond(state, endpoint, sender_id, message) do
-    contact = contact(state, sender_id, endpoint)
-    result = state.transport.deliver(state.transport_state, endpoint, message)
-    Telemetry.message_sent(state.id, endpoint, message, result)
-
-    state |> heard_from(contact) |> recheck_stale(contact)
-  end
-
-  defp nodes_reply(state, request_id, target, sender_id) do
+  defp nodes_reply(state, target, sender_id) do
     contacts = closest_contacts(state, target, sender_id)
-    {:nodes, request_id, state.id, Enum.map(contacts, &{&1.id, &1.endpoint})}
+    {:nodes, Enum.map(contacts, &{&1.id, &1.endpoint})}
   end
 
-  defp find_value_reply(state, request_id, key, sender_id) do
-    case Store.get(state.store, key, now()) do
-      {:ok, value} -> {:value, request_id, state.id, value}
-      :deleted -> {:deleted, request_id, state.id}
-      :error -> nodes_reply(state, request_id, key, sender_id)
-    end
-  end
-
-  defp receive_write(state, endpoint, request_id, sender_id, key, content, deadline) do
-    {outcome, state} =
-      if allowed?(state, content) and accepts_key?(state, key, sender_id),
-        do: write_entry(state, key, content, deadline),
-        else: {:refused, state}
-
-    message =
-      case outcome do
-        {:accepted, held_deadline} -> {:accepted, request_id, state.id, held_deadline}
-        refusal -> {refusal, request_id, state.id}
-      end
-
-    respond(state, endpoint, sender_id, message)
+  defp receive_write(state, sender_id, key, content, deadline) do
+    if allowed?(state, content) and accepts_key?(state, key, sender_id),
+      do: write_entry(state, key, content, deadline),
+      else: {:refused, state}
   end
 
   defp allowed?(state, :tombstone), do: state.accept_deletes
@@ -421,8 +410,8 @@ defmodule Kadex.Node do
       RoutingTable.responsible?(state.table, key, writer_id)
   end
 
-  # Returns the deadline the store holds with `:accepted`, since it may be
-  # later than the one given.
+  # Returns the reply for the writer. An accepted write reports the deadline
+  # the store holds, since it may be later than the one given.
   defp write_entry(state, key, content, deadline) do
     now = now()
 
@@ -437,15 +426,14 @@ defmodule Kadex.Node do
 
   defp deliver_request(state, endpoint, request, body) do
     request_id = new_request_id(state.requests)
-    # Every request carries its ID and the node's identifier after its type.
-    message = body |> Tuple.insert_at(1, state.id) |> Tuple.insert_at(1, request_id)
+    message = {request_id, state.id, body}
     result = state.transport.deliver(state.transport_state, endpoint, message)
 
     # Arm the timer before a synchronous handler can delay the node. Probes
     # treat failed delivery as a lost ping, so they still need a timeout.
     outcome =
       if result == :ok or request.owner == :probe do
-        {:ok, request_id, track(state, request_id, message, request)}
+        {:ok, request_id, track(state, request_id, body, request)}
       else
         :error
       end
@@ -454,13 +442,13 @@ defmodule Kadex.Node do
     outcome
   end
 
-  defp track(state, request_id, message, request) do
+  defp track(state, request_id, body, request) do
     timer = Process.send_after(self(), {:request_timeout, request_id}, state.request_timeout)
 
     request =
       Map.merge(request, %{
         timer: timer,
-        type: elem(message, 0),
+        type: Message.type(body),
         sent_at: System.monotonic_time()
       })
 
@@ -485,8 +473,6 @@ defmodule Kadex.Node do
   end
 
   defp probe_all(state, stale), do: Enum.reduce(stale, state, &probe(&2, &1))
-
-  defp contact(state, id, endpoint), do: %Contact{id: id, transport: state.transport, endpoint: endpoint}
 
   # Upserts a peer heard from directly.
   defp heard_from(state, contact) do
@@ -584,14 +570,6 @@ defmodule Kadex.Node do
     end
   end
 
-  defp held_write(state, key) do
-    case Store.entry(state.store, key, now()) do
-      {:ok, {:value, value, expiry}} -> {{:value, value}, expiry}
-      {:ok, {:tombstone, expiry}} -> {:tombstone, expiry}
-      :error -> nil
-    end
-  end
-
   # In each bucket with a replacement waiting, probes the least recently seen
   # contact, unless one there is already being probed.
   defp probe_oldest(state) do
@@ -617,7 +595,7 @@ defmodule Kadex.Node do
     else
       purpose = %{kind: :ping, reason: :probe}
       request = %{owner: :probe, endpoint: contact.endpoint, contact: contact, purpose: purpose}
-      {:ok, request_id, state} = deliver_request(state, contact.endpoint, request, {:ping})
+      {:ok, request_id, state} = deliver_request(state, contact.endpoint, request, :ping)
       put_in(state.probes[contact.id], %{contact: contact, request_id: request_id, claimant: nil})
     end
   end

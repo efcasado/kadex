@@ -39,11 +39,11 @@ defmodule KadexSite.Events do
 
   def format(_node, _event, _measurements, _metadata), do: nil
 
-  defp details({:find_node, _, _, target}), do: %{target_id: hex(target)}
-  defp details({:find_value, _, _, key}), do: %{target_id: hex(key)}
-  defp details({:store, _, _, key, _, _}), do: %{target_id: hex(key)}
-  defp details({:delete, _, _, key, _}), do: %{target_id: hex(key)}
-  defp details({:nodes, _, _, contacts}), do: %{contact_count: length(contacts)}
+  defp details({_, _, {:find_node, target}}), do: %{target_id: hex(target)}
+  defp details({_, _, {:find_value, key}}), do: %{target_id: hex(key)}
+  defp details({_, _, {:store, key, _, _}}), do: %{target_id: hex(key)}
+  defp details({_, _, {:delete, key, _}}), do: %{target_id: hex(key)}
+  defp details({_, _, {:nodes, contacts}}), do: %{contact_count: length(contacts)}
   defp details(_message), do: %{}
 
   # Replies have no reason. The page finds the request they answer by its ID.

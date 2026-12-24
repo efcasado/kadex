@@ -10,13 +10,6 @@ defmodule Kadex.SimulatedNetwork do
   alias Kadex.ID
   alias Kadex.RoutingTable
 
-  # Endpoints are only validated here: the network calls nodes directly.
-  defmodule Transport do
-    @moduledoc false
-
-    def valid_endpoint?(port), do: is_integer(port)
-  end
-
   defstruct [:k, contacts: %{}, tables: %{}, dead: MapSet.new()]
 
   # `seed` picks the order each node meets the others in, which decides who
@@ -25,7 +18,7 @@ defmodule Kadex.SimulatedNetwork do
     contacts =
       ids
       |> Enum.with_index()
-      |> Map.new(fn {id, port} -> {id, Contact.new(id, Transport, port)} end)
+      |> Map.new(fn {id, port} -> {id, Contact.new(id, port)} end)
 
     tables =
       Map.new(ids, fn id ->

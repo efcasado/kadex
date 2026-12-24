@@ -192,7 +192,7 @@ defmodule Kadex.NodeClusterTest do
       assert Kadex.delete(nodes[hd(@originals)], @key, ttl: 2_000) == {:ok, 3}
 
       :sys.replace_state(nodes[former], fn state ->
-        {:ok, store} = Store.put(state.store, @key, "Madrid", expiry, now())
+        {:ok, store, _expiry} = Store.write(state.store, @key, {:value, "Madrid"}, expiry, now())
         %{state | store: store}
       end)
 
@@ -317,7 +317,7 @@ defmodule Kadex.NodeClusterTest do
   end
 
   defp value_deadline(node) do
-    with {:ok, {:value, _value, expiry}} <-
+    with {:ok, {{:value, _value}, expiry}} <-
            Store.entry(:sys.get_state(node).store, @key, System.monotonic_time(:millisecond)),
          do: expiry.unix_ms
   end
@@ -668,7 +668,7 @@ defmodule Kadex.NodeClusterTest do
   defp corrupt(nodes, id, key, value) do
     :sys.replace_state(nodes[id], fn state ->
       store = state.store
-      entry = {:value, value, Expiry.start(60_000, System.system_time(:millisecond), now())}
+      entry = {{:value, value}, Expiry.start(60_000, System.system_time(:millisecond), now())}
       backend_state = store.backend.put(store.backend_state, key, entry)
       %{state | store: %{store | backend_state: backend_state}}
     end)

@@ -2,23 +2,22 @@ defmodule Kadex.Message do
   @moduledoc """
   The messages Kadex nodes exchange.
 
-  Every message carries a request ID and its sender's identifier, and every
-  reply echoes the request ID of the request it answers:
+  Every message is a `{request_id, sender_id, body}` tuple. A reply has the
+  request ID of the request it answers:
 
-  | Request                                            | Reply                                                                 |
-  | -------------------------------------------------- | --------------------------------------------------------------------- |
-  | `{:ping, request_id, sender_id}`                   | `{:pong, request_id, sender_id}`                                      |
-  | `{:find_node, request_id, sender_id, target}`      | `{:nodes, request_id, sender_id, [{id, endpoint}]}`                   |
-  | `{:find_value, request_id, sender_id, key}`        | `{:value, request_id, sender_id, value}`, `{:deleted, request_id, sender_id}` or `{:nodes, ...}` |
-  | `{:store, request_id, sender_id, key, deadline, value}` | `{:accepted, request_id, sender_id, deadline}`, `{:exists, ...}`, `{:deleted, ...}` or `{:refused, ...}` |
-  | `{:delete, request_id, sender_id, key, deadline}`       | `{:accepted, request_id, sender_id, deadline}` or `{:refused, ...}`               |
+  | Request body                      | Reply body                                                  |
+  | --------------------------------- | ----------------------------------------------------------- |
+  | `:ping`                           | `:pong`                                                     |
+  | `{:find_node, target}`            | `{:nodes, [{id, endpoint}]}`                                |
+  | `{:find_value, key}`              | `{:value, value}`, `:deleted` or `{:nodes, ...}`            |
+  | `{:store, key, deadline, value}`  | `{:accepted, deadline}`, `:exists`, `:deleted` or `:refused` |
+  | `{:delete, key, deadline}`        | `{:accepted, deadline}` or `:refused`                       |
 
   Request IDs are 8 random bytes. A node takes a reply only when its request
   ID is pending, so a peer must guess 64 bits to forge one.
 
   Contacts travel as `{id, endpoint}` pairs, never as `Kadex.Contact`
-  structs, so a peer never chooses which transport module a node calls. A
-  `:nodes` reply lists at most `k` pairs.
+  structs. A `:nodes` reply lists at most `k` pairs.
 
   The writer computes a positive 64-bit Unix deadline in milliseconds
   before lookup. A holder refuses an elapsed deadline, keeps any other as
@@ -44,39 +43,38 @@ defmodule Kadex.Message do
   alias Kadex.ID
   alias Kadex.Transport
 
+  @type t :: {request_id(), sender_id :: ID.t(), body()}
+
   @type request_id :: <<_::64>>
-
-  @type ping :: {:ping, request_id(), ID.t()}
-  @type pong :: {:pong, request_id(), ID.t()}
-  @type find_node :: {:find_node, request_id(), ID.t(), ID.t()}
-  @type nodes :: {:nodes, request_id(), ID.t(), [{ID.t(), Transport.endpoint()}]}
-  @type find_value :: {:find_value, request_id(), ID.t(), ID.t()}
-  @type value :: {:value, request_id(), ID.t(), binary()}
   @type deadline :: 1..0xFFFFFFFFFFFFFFFF
-  @type store :: {:store, request_id(), ID.t(), ID.t(), deadline(), binary()}
-  @type delete :: {:delete, request_id(), ID.t(), ID.t(), deadline()}
-  @type accepted :: {:accepted, request_id(), ID.t(), deadline()}
-  @type exists :: {:exists, request_id(), ID.t()}
-  @type deleted :: {:deleted, request_id(), ID.t()}
-  @type refused :: {:refused, request_id(), ID.t()}
 
-  @type t ::
-          ping()
-          | pong()
-          | find_node()
-          | nodes()
-          | find_value()
-          | value()
-          | store()
-          | delete()
-          | accepted()
-          | exists()
-          | deleted()
-          | refused()
+  @type body :: request() | reply()
+
+  @type request ::
+          :ping
+          | {:find_node, target :: ID.t()}
+          | {:find_value, key :: ID.t()}
+          | {:store, key :: ID.t(), deadline(), value :: binary()}
+          | {:delete, key :: ID.t(), deadline()}
+
+  @type reply ::
+          :pong
+          | {:nodes, [{ID.t(), Transport.endpoint()}]}
+          | {:value, binary()}
+          | {:accepted, deadline()}
+          | :exists
+          | :deleted
+          | :refused
 
   @doc false
   defguard is_request_id(term) when is_binary(term) and byte_size(term) == 8
 
   @doc false
   defguard is_deadline(term) when is_integer(term) and term in 1..0xFFFFFFFFFFFFFFFF
+
+  # The tag of a body, or `nil` for a term that has none.
+  @doc false
+  def type(body) when is_atom(body), do: body
+  def type(body) when is_tuple(body) and tuple_size(body) > 0 and is_atom(elem(body, 0)), do: elem(body, 0)
+  def type(_body), do: nil
 end

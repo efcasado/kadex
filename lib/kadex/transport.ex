@@ -44,10 +44,10 @@ defmodule Kadex.Transport do
   @doc """
   Opens the transport for the calling process.
 
-  Returns the transport's state and the endpoint to give to peers. They may
-  not reach that endpoint as it is, for example behind a NAT. Invalid
-  options raise; `{:error, reason}` is for failures at run time, such as a
-  port already in use.
+  Returns the transport's state and the endpoint to give to peers, which
+  `c:valid_endpoint?/1` must accept. They may not reach that endpoint as it
+  is, for example behind a NAT. Invalid options raise; `{:error, reason}` is
+  for failures at run time, such as a port already in use.
   """
   @callback open(opts :: keyword()) :: {:ok, state(), endpoint()} | {:error, term()}
 

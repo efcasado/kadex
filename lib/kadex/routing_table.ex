@@ -114,7 +114,7 @@ defmodule Kadex.RoutingTable do
   to a cache that already holds `k` drops the cache's least recently seen
   contact.
 
-  A known identifier at another endpoint or transport is ignored, so a peer
+  A known identifier at another endpoint is ignored, so a peer
   that claims another node's identifier cannot redirect it. The first
   endpoint stored for an identifier therefore wins: upsert only peers heard
   from directly, not contacts listed in their replies. To accept a known
@@ -128,7 +128,7 @@ defmodule Kadex.RoutingTable do
   ## Examples
 
       table = Kadex.RoutingTable.new(<<0::160>>)
-      contact = Kadex.Contact.new(<<0::159, 1::1>>, Kadex.Transport.LocalProcess, self())
+      contact = Kadex.Contact.new(<<0::159, 1::1>>, self())
       Kadex.RoutingTable.upsert(table, contact)
   """
   @spec upsert(t(), Contact.t()) :: t()
@@ -167,7 +167,7 @@ defmodule Kadex.RoutingTable do
   @doc """
   Counts a request that `contact` failed at time `now`.
 
-  Only a contact held at that exact endpoint and transport is affected. A
+  Only a contact held at that exact endpoint is affected. A
   bucket contact's failures are counted once per `failure_window`: a failure
   less than `failure_window` milliseconds before or after the last counted
   one is not counted. A contact that turns stale while a replacement waits
@@ -188,8 +188,7 @@ defmodule Kadex.RoutingTable do
 
   @doc """
   Records that `contact` replied to a request, which resets its failures.
-  Only a bucket contact held at that exact endpoint and transport is
-  affected.
+  Only a bucket contact held at that exact endpoint is affected.
 
   ## Examples
 
@@ -204,7 +203,7 @@ defmodule Kadex.RoutingTable do
 
   @doc """
   Returns `true` when `contact` is a bucket contact held at that exact
-  endpoint and transport, and has failed `stale_after` requests in a row.
+  endpoint, and has failed `stale_after` requests in a row.
 
   ## Examples
 
@@ -215,8 +214,7 @@ defmodule Kadex.RoutingTable do
 
   @doc """
   Returns the failed requests in a row counted against `contact`, or `0`
-  when the table does not hold it in a bucket at that exact endpoint and
-  transport.
+  when the table does not hold it in a bucket at that exact endpoint.
 
   ## Examples
 

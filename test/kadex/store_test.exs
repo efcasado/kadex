@@ -24,6 +24,14 @@ defmodule Kadex.StoreTest do
     end)
   end
 
+  # Writes without the expiry held, which most tests don't look at.
+  defp put(store, key, value, expiry, now), do: write(store, key, {:value, value}, expiry, now)
+  defp delete(store, key, expiry, now), do: write(store, key, :tombstone, expiry, now)
+
+  defp write(store, key, content, expiry, now) do
+    with {:ok, store, _expiry} <- Store.write(store, key, content, expiry, now), do: {:ok, store}
+  end
+
   describe "deadline admission" do
     test "a matching write keeps the later expiry and returns it" do
       key = <<1::160>>
@@ -47,7 +55,7 @@ defmodule Kadex.StoreTest do
 
     test "expired writes cannot displace live entries" do
       store = new_store(@local_id, max_values: 1)
-      {:ok, store} = Store.put(store, <<2::160>>, "live", expiry(100), 0)
+      {:ok, store} = put(store, <<2::160>>, "live", expiry(100), 0)
 
       for content <- [{:value, "expired"}, :tombstone], key <- [<<1::160>>, <<2::160>>] do
         assert {:error, :expired} = Store.write(store, key, content, expiry(50), 50)
@@ -73,23 +81,23 @@ defmodule Kadex.StoreTest do
       assert Expiry.elapsed?(original, 1_100, -450)
 
       key = <<1::160>>
-      {:ok, store} = Store.put(new_store(), key, "value", original, -500)
+      {:ok, store} = put(new_store(), key, "value", original, -500)
       backward = Expiry.from_deadline(1_100, 900, -490)
-      assert {:ok, ^store} = Store.put(store, key, "value", backward, -490)
+      assert {:ok, ^store} = put(store, key, "value", backward, -490)
 
       forward = Expiry.from_deadline(1_200, 1_190, -480)
-      {:ok, store} = Store.put(store, key, "value", forward, -480)
-      assert {:value, "value", %Expiry{unix_ms: 1_200, monotonic_ms: -400}} = entries(store)[key]
+      {:ok, store} = put(store, key, "value", forward, -480)
+      assert {{:value, "value"}, %Expiry{unix_ms: 1_200, monotonic_ms: -400}} = entries(store)[key]
       assert Store.get(store, key, -401) == {:ok, "value"}
       assert Store.get(store, key, -400) == :error
     end
   end
 
   test "entry/3 returns live entries with their expiry, and keys/1 every key" do
-    {:ok, store} = Store.put(new_store(), <<1::160>>, "value", expiry(100), 0)
-    {:ok, store} = Store.delete(store, <<2::160>>, expiry(50), 0)
+    {:ok, store} = put(new_store(), <<1::160>>, "value", expiry(100), 0)
+    {:ok, store} = delete(store, <<2::160>>, expiry(50), 0)
 
-    assert Store.entry(store, <<1::160>>, 99) == {:ok, {:value, "value", expiry(100)}}
+    assert Store.entry(store, <<1::160>>, 99) == {:ok, {{:value, "value"}, expiry(100)}}
     assert Store.entry(store, <<2::160>>, 49) == {:ok, {:tombstone, expiry(50)}}
     assert Store.entry(store, <<2::160>>, 50) == :error
     assert Store.entry(store, <<3::160>>, 0) == :error
@@ -97,13 +105,13 @@ defmodule Kadex.StoreTest do
   end
 
   test "drop/2 removes an entry without leaving a tombstone" do
-    {:ok, store} = Store.put(new_store(), <<1::160>>, "value", expiry(100), 0)
+    {:ok, store} = put(new_store(), <<1::160>>, "value", expiry(100), 0)
 
     assert Store.drop(store, <<2::160>>) == store
     assert Store.drop(store, <<1::160>>) == new_store()
 
     assert {:ok, _store} =
-             Store.put(Store.drop(store, <<1::160>>), <<1::160>>, "other", expiry(100), 0)
+             put(Store.drop(store, <<1::160>>), <<1::160>>, "other", expiry(100), 0)
   end
 
   describe "new/3" do
@@ -123,7 +131,7 @@ defmodule Kadex.StoreTest do
     test "counts the entries the backend already holds" do
       key = <<1::160>>
       {:ok, state} = MapBackend.init([])
-      state = MapBackend.put(state, key, {:value, "value", expiry(1_000)})
+      state = MapBackend.put(state, key, {{:value, "value"}, expiry(1_000)})
 
       store = Store.new(@local_id, {MapBackend, state})
 
@@ -158,13 +166,13 @@ defmodule Kadex.StoreTest do
     end
   end
 
-  describe "put/5 and get/3" do
+  describe "write/5 and get/3" do
     setup do
       %{store: new_store(), key: <<1::160>>, now: 1_000, invalid: :not_a_binary}
     end
 
     test "stores a value and returns it while it lives", %{store: store, key: key, now: now} do
-      assert {:ok, store} = Store.put(store, key, "value", expiry(now + 100), now)
+      assert {:ok, store} = put(store, key, "value", expiry(now + 100), now)
       assert Store.get(store, key, now) == {:ok, "value"}
       assert Store.get(store, key, now + 99) == {:ok, "value"}
       assert store.size == 1
@@ -175,7 +183,7 @@ defmodule Kadex.StoreTest do
     end
 
     test "counts an entry expiring at now as missing", %{store: store, key: key, now: now} do
-      assert {:ok, store} = Store.put(store, key, "value", expiry(now + 100), now)
+      assert {:ok, store} = put(store, key, "value", expiry(now + 100), now)
       assert Store.get(store, key, now + 100) == :error
       assert Store.get(store, key, now + 101) == :error
     end
@@ -185,37 +193,37 @@ defmodule Kadex.StoreTest do
       key: key,
       now: now
     } do
-      assert {:ok, store} = Store.put(store, key, "value", expiry(now + 100), now)
-      assert {:ok, store} = Store.put(store, key, "value", expiry(now + 200), now)
+      assert {:ok, store} = put(store, key, "value", expiry(now + 100), now)
+      assert {:ok, store} = put(store, key, "value", expiry(now + 200), now)
       assert Store.get(store, key, now + 199) == {:ok, "value"}
       assert Store.get(store, key, now + 200) == :error
 
-      assert {:ok, store} = Store.put(store, key, "value", expiry(now + 50), now)
+      assert {:ok, store} = put(store, key, "value", expiry(now + 50), now)
       assert Store.get(store, key, now + 199) == {:ok, "value"}
       assert store.size == 1
     end
 
     test "refuses a different value until the first expires", %{store: store, key: key, now: now} do
-      assert {:ok, store} = Store.put(store, key, "first", expiry(now + 100), now)
-      assert {:error, :exists} = Store.put(store, key, "second", expiry(now + 200), now)
+      assert {:ok, store} = put(store, key, "first", expiry(now + 100), now)
+      assert {:error, :exists} = put(store, key, "second", expiry(now + 200), now)
       assert Store.get(store, key, now) == {:ok, "first"}
       assert Store.get(store, key, now + 99) == {:ok, "first"}
 
-      assert {:ok, store} = Store.put(store, key, "second", expiry(now + 200), now + 100)
+      assert {:ok, store} = put(store, key, "second", expiry(now + 200), now + 100)
       assert Store.get(store, key, now + 100) == {:ok, "second"}
     end
 
     test "refuses a put under a live tombstone", %{store: store, key: key, now: now} do
-      assert {:ok, store} = Store.delete(store, key, expiry(now + 100), now)
-      assert {:error, :deleted} = Store.put(store, key, "value", expiry(now + 200), now)
+      assert {:ok, store} = delete(store, key, expiry(now + 100), now)
+      assert {:error, :deleted} = put(store, key, "value", expiry(now + 200), now)
       assert Store.get(store, key, now) == :deleted
       assert Store.get(store, key, now + 99) == :deleted
       assert Store.get(store, key, now + 100) == :error
     end
 
     test "accepts a put once the tombstone expires", %{store: store, key: key, now: now} do
-      assert {:ok, store} = Store.delete(store, key, expiry(now + 100), now)
-      assert {:ok, store} = Store.put(store, key, "value", expiry(now + 200), now + 100)
+      assert {:ok, store} = delete(store, key, expiry(now + 100), now)
+      assert {:ok, store} = put(store, key, "value", expiry(now + 200), now + 100)
       assert Store.get(store, key, now + 100) == {:ok, "value"}
     end
 
@@ -228,7 +236,7 @@ defmodule Kadex.StoreTest do
       value = :binary.part(large, 0, 100)
       assert :binary.referenced_byte_size(value) == 1_000
 
-      assert {:ok, store} = Store.put(store, key, value, expiry(now + 100), now)
+      assert {:ok, store} = put(store, key, value, expiry(now + 100), now)
       assert {:ok, stored} = Store.get(store, key, now)
       assert stored == value
       assert :binary.referenced_byte_size(stored) == 100
@@ -236,9 +244,9 @@ defmodule Kadex.StoreTest do
 
     test "rejects an invalid key", %{store: store, now: now} do
       for fun <- [
-            fn -> Store.put(store, <<0>>, "value", expiry(now + 100), now) end,
+            fn -> put(store, <<0>>, "value", expiry(now + 100), now) end,
             fn -> Store.get(store, <<0>>, now) end,
-            fn -> Store.delete(store, <<0>>, expiry(now + 100), now) end
+            fn -> delete(store, <<0>>, expiry(now + 100), now) end
           ] do
         assert_raise ArgumentError, "expected a 20-byte identifier", fun
       end
@@ -246,7 +254,7 @@ defmodule Kadex.StoreTest do
 
     test "rejects a value that is not a binary", context do
       assert_raise ArgumentError, "expected a binary value", fn ->
-        Store.put(
+        put(
           context.store,
           context.key,
           context.invalid,
@@ -257,7 +265,7 @@ defmodule Kadex.StoreTest do
     end
   end
 
-  describe "delete/4" do
+  describe "writing tombstones" do
     setup do
       %{store: new_store(), key: <<1::160>>, now: 1_000}
     end
@@ -267,7 +275,7 @@ defmodule Kadex.StoreTest do
       key: key,
       now: now
     } do
-      assert {:ok, store} = Store.delete(store, key, expiry(now + 100), now)
+      assert {:ok, store} = delete(store, key, expiry(now + 100), now)
       assert Store.get(store, key, now) == :deleted
       assert Store.get(store, key, now + 99) == :deleted
       assert Store.get(store, key, now + 100) == :error
@@ -279,13 +287,13 @@ defmodule Kadex.StoreTest do
       key: key,
       now: now
     } do
-      assert {:ok, store} = Store.put(store, key, "value", expiry(now + 200), now)
-      assert {:ok, store} = Store.delete(store, key, expiry(now + 100), now)
+      assert {:ok, store} = put(store, key, "value", expiry(now + 200), now)
+      assert {:ok, store} = delete(store, key, expiry(now + 100), now)
       assert Store.get(store, key, now + 99) == :deleted
       assert Store.get(store, key, now + 100) == :error
 
-      assert {:ok, store} = Store.put(store, key, "value", expiry(now + 250), now + 100)
-      assert {:ok, store} = Store.delete(store, key, expiry(now + 300), now + 100)
+      assert {:ok, store} = put(store, key, "value", expiry(now + 250), now + 100)
+      assert {:ok, store} = delete(store, key, expiry(now + 300), now + 100)
       assert Store.get(store, key, now + 299) == :deleted
       assert Store.get(store, key, now + 300) == :error
     end
@@ -295,12 +303,12 @@ defmodule Kadex.StoreTest do
       key: key,
       now: now
     } do
-      assert {:ok, store} = Store.delete(store, key, expiry(now + 100), now)
-      assert {:ok, store} = Store.delete(store, key, expiry(now + 200), now)
+      assert {:ok, store} = delete(store, key, expiry(now + 100), now)
+      assert {:ok, store} = delete(store, key, expiry(now + 200), now)
       assert Store.get(store, key, now + 199) == :deleted
       assert Store.get(store, key, now + 200) == :error
 
-      assert {:ok, store} = Store.delete(store, key, expiry(now + 150), now)
+      assert {:ok, store} = delete(store, key, expiry(now + 150), now)
       assert Store.get(store, key, now + 199) == :deleted
       assert store.size == 1
     end
@@ -315,11 +323,11 @@ defmodule Kadex.StoreTest do
       store: store,
       now: now
     } do
-      assert {:ok, store} = Store.put(store, <<10::160>>, "near", expiry(now + 100), now)
-      assert {:ok, store} = Store.put(store, <<100::160>>, "far", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<10::160>>, "near", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<100::160>>, "far", expiry(now + 100), now)
       assert store.size == 2
 
-      assert {:ok, store} = Store.put(store, <<50::160>>, "new", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<50::160>>, "new", expiry(now + 100), now)
 
       assert store.size == 2
       assert Store.get(store, <<10::160>>, now) == {:ok, "near"}
@@ -328,20 +336,20 @@ defmodule Kadex.StoreTest do
     end
 
     test "refuses a new key farther than every live value", %{store: store, now: now} do
-      assert {:ok, store} = Store.put(store, <<10::160>>, "near", expiry(now + 100), now)
-      assert {:ok, store} = Store.put(store, <<20::160>>, "nearer", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<10::160>>, "near", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<20::160>>, "nearer", expiry(now + 100), now)
 
-      assert {:error, :full} = Store.put(store, <<100::160>>, "far", expiry(now + 100), now)
+      assert {:error, :full} = put(store, <<100::160>>, "far", expiry(now + 100), now)
       assert store.size == 2
       assert Store.get(store, <<100::160>>, now) == :error
     end
 
     test "drops expired entries before evicting a live one", %{store: store, now: now} do
-      assert {:ok, store} = Store.put(store, <<5::160>>, "expired", expiry(now + 100), now)
-      assert {:ok, store} = Store.put(store, <<10::160>>, "live", expiry(now + 200), now)
+      assert {:ok, store} = put(store, <<5::160>>, "expired", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<10::160>>, "live", expiry(now + 200), now)
       assert store.size == 2
 
-      assert {:ok, store} = Store.put(store, <<50::160>>, "new", expiry(now + 200), now + 100)
+      assert {:ok, store} = put(store, <<50::160>>, "new", expiry(now + 200), now + 100)
 
       assert store.size == 2
       assert Store.get(store, <<5::160>>, now + 100) == :error
@@ -350,10 +358,10 @@ defmodule Kadex.StoreTest do
     end
 
     test "never evicts a live tombstone", %{store: store, now: now} do
-      assert {:ok, store} = Store.delete(store, <<100::160>>, expiry(now + 100), now)
-      assert {:ok, store} = Store.put(store, <<10::160>>, "value", expiry(now + 100), now)
+      assert {:ok, store} = delete(store, <<100::160>>, expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<10::160>>, "value", expiry(now + 100), now)
 
-      assert {:error, :full} = Store.put(store, <<50::160>>, "new", expiry(now + 100), now)
+      assert {:error, :full} = put(store, <<50::160>>, "new", expiry(now + 100), now)
 
       assert Store.get(store, <<100::160>>, now) == :deleted
       assert Store.get(store, <<10::160>>, now) == {:ok, "value"}
@@ -363,10 +371,10 @@ defmodule Kadex.StoreTest do
       store: store,
       now: now
     } do
-      assert {:ok, store} = Store.delete(store, <<100::160>>, expiry(now + 100), now)
-      assert {:ok, store} = Store.put(store, <<10::160>>, "value", expiry(now + 100), now)
+      assert {:ok, store} = delete(store, <<100::160>>, expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<10::160>>, "value", expiry(now + 100), now)
 
-      assert {:ok, store} = Store.put(store, <<5::160>>, "new", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<5::160>>, "new", expiry(now + 100), now)
 
       assert Store.get(store, <<100::160>>, now) == :deleted
       assert Store.get(store, <<10::160>>, now) == :error
@@ -374,11 +382,11 @@ defmodule Kadex.StoreTest do
     end
 
     test "refuses a new key when every live entry is a tombstone", %{store: store, now: now} do
-      assert {:ok, store} = Store.delete(store, <<10::160>>, expiry(now + 100), now)
-      assert {:ok, store} = Store.delete(store, <<20::160>>, expiry(now + 100), now)
+      assert {:ok, store} = delete(store, <<10::160>>, expiry(now + 100), now)
+      assert {:ok, store} = delete(store, <<20::160>>, expiry(now + 100), now)
 
-      assert {:error, :full} = Store.put(store, <<5::160>>, "new", expiry(now + 100), now)
-      assert {:error, :full} = Store.delete(store, <<5::160>>, expiry(now + 100), now)
+      assert {:error, :full} = put(store, <<5::160>>, "new", expiry(now + 100), now)
+      assert {:error, :full} = delete(store, <<5::160>>, expiry(now + 100), now)
       assert store.size == 2
     end
 
@@ -386,22 +394,22 @@ defmodule Kadex.StoreTest do
       store: store,
       now: now
     } do
-      assert {:ok, store} = Store.put(store, <<10::160>>, "value", expiry(now + 100), now)
-      assert {:ok, store} = Store.put(store, <<20::160>>, "other", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<10::160>>, "value", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<20::160>>, "other", expiry(now + 100), now)
 
-      assert {:ok, store} = Store.put(store, <<10::160>>, "value", expiry(now + 200), now)
+      assert {:ok, store} = put(store, <<10::160>>, "value", expiry(now + 200), now)
       assert Store.get(store, <<10::160>>, now + 199) == {:ok, "value"}
 
-      assert {:ok, store} = Store.delete(store, <<10::160>>, expiry(now + 300), now)
+      assert {:ok, store} = delete(store, <<10::160>>, expiry(now + 300), now)
       assert Store.get(store, <<10::160>>, now) == :deleted
       assert store.size == 2
     end
 
     test "a delete for a new key makes room like a put", %{store: store, now: now} do
-      assert {:ok, store} = Store.put(store, <<10::160>>, "near", expiry(now + 100), now)
-      assert {:ok, store} = Store.put(store, <<100::160>>, "far", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<10::160>>, "near", expiry(now + 100), now)
+      assert {:ok, store} = put(store, <<100::160>>, "far", expiry(now + 100), now)
 
-      assert {:ok, store} = Store.delete(store, <<50::160>>, expiry(now + 100), now)
+      assert {:ok, store} = delete(store, <<50::160>>, expiry(now + 100), now)
 
       assert Store.get(store, <<10::160>>, now) == {:ok, "near"}
       assert Store.get(store, <<100::160>>, now) == :error
@@ -415,10 +423,10 @@ defmodule Kadex.StoreTest do
       store = new_store()
       now = 1_000
 
-      {:ok, store} = Store.put(store, <<1::160>>, "live", expiry(now + 200), now)
-      {:ok, store} = Store.put(store, <<2::160>>, "expired", expiry(now + 100), now)
-      {:ok, store} = Store.delete(store, <<3::160>>, expiry(now + 200), now)
-      {:ok, store} = Store.delete(store, <<4::160>>, expiry(now + 100), now)
+      {:ok, store} = put(store, <<1::160>>, "live", expiry(now + 200), now)
+      {:ok, store} = put(store, <<2::160>>, "expired", expiry(now + 100), now)
+      {:ok, store} = delete(store, <<3::160>>, expiry(now + 200), now)
+      {:ok, store} = delete(store, <<4::160>>, expiry(now + 100), now)
       assert store.size == 4
 
       store = Store.expire(store, now + 100)
@@ -426,7 +434,7 @@ defmodule Kadex.StoreTest do
       assert store.size == 2
 
       assert entries(store) == %{
-               <<1::160>> => {:value, "live", expiry(now + 200)},
+               <<1::160>> => {{:value, "live"}, expiry(now + 200)},
                <<3::160>> => {:tombstone, expiry(now + 200)}
              }
     end
@@ -467,13 +475,13 @@ defmodule Kadex.StoreTest do
         put_expiry = now + put_ttl
         delete_expiry = now + delete_ttl
 
-        {:ok, store} = Store.put(new_store(local_id), key, value, expiry(put_expiry), now)
-        {:ok, put_then_delete} = Store.delete(store, key, expiry(delete_expiry), now)
+        {:ok, store} = put(new_store(local_id), key, value, expiry(put_expiry), now)
+        {:ok, put_then_delete} = delete(store, key, expiry(delete_expiry), now)
 
         {:ok, delete_then_put} =
-          Store.delete(new_store(local_id), key, expiry(delete_expiry), now)
+          delete(new_store(local_id), key, expiry(delete_expiry), now)
 
-        {:error, :deleted} = Store.put(delete_then_put, key, value, expiry(put_expiry), now)
+        {:error, :deleted} = put(delete_then_put, key, value, expiry(put_expiry), now)
 
         assert Store.get(put_then_delete, key, now) == :deleted
         assert entries(put_then_delete) == entries(delete_then_put)
@@ -488,22 +496,21 @@ defmodule Kadex.StoreTest do
 
   defp model_entries(model) do
     Map.new(model.entries, fn
-      {key, {:value, value, time}} -> {key, {:value, value, expiry(time)}}
-      {key, {:tombstone, time}} -> {key, {:tombstone, expiry(time)}}
+      {key, {content, time}} -> {key, {content, expiry(time)}}
     end)
   end
 
   defp elapsed(command), do: command |> Tuple.to_list() |> List.last()
 
   defp run_store({:put, key, value, ttl, _elapsed}, store, now) do
-    case Store.put(store, key, value, expiry(now + ttl), now) do
+    case put(store, key, value, expiry(now + ttl), now) do
       {:ok, store} -> {:ok, store}
       {:error, reason} -> {{:error, reason}, store}
     end
   end
 
   defp run_store({:delete, key, ttl, _elapsed}, store, now) do
-    case Store.delete(store, key, expiry(now + ttl), now) do
+    case delete(store, key, expiry(now + ttl), now) do
       {:ok, store} -> {:ok, store}
       {:error, reason} -> {{:error, reason}, store}
     end
@@ -528,21 +535,21 @@ defmodule Kadex.StoreTest do
     case Map.fetch(model.entries, key) do
       {:ok, entry} ->
         if model_expired?(entry, model.now) do
-          {:ok, model_put_entry(model, key, {:value, value, expires_at})}
+          {:ok, model_put_entry(model, key, {{:value, value}, expires_at})}
         else
           model_put_live(model, key, value, entry, expires_at)
         end
 
       :error ->
-        model_insert(model, key, {:value, value, expires_at})
+        model_insert(model, key, {{:value, value}, expires_at})
     end
   end
 
   defp model_put_live(model, _key, _value, {:tombstone, _current_expiry}, _expires_at), do: {{:error, :deleted}, model}
 
-  defp model_put_live(model, key, value, {:value, stored, current_expiry}, expires_at) do
+  defp model_put_live(model, key, value, {{:value, stored}, current_expiry}, expires_at) do
     if stored == value do
-      entry = {:value, stored, max(current_expiry, expires_at)}
+      entry = {{:value, stored}, max(current_expiry, expires_at)}
       {:ok, model_put_entry(model, key, entry)}
     else
       {{:error, :exists}, model}
@@ -608,7 +615,7 @@ defmodule Kadex.StoreTest do
   defp model_farthest_value(model) do
     model.entries
     |> Enum.filter(fn {_key, entry} ->
-      match?({:value, _, _}, entry) and not model_expired?(entry, model.now)
+      match?({{:value, _}, _}, entry) and not model_expired?(entry, model.now)
     end)
     |> Enum.max_by(fn {key, _entry} -> ID.distance(model.local_id, key) end, fn -> nil end)
     |> case do
@@ -619,7 +626,7 @@ defmodule Kadex.StoreTest do
 
   defp model_get(model, key) do
     case Map.fetch(model.entries, key) do
-      {:ok, {:value, value, expires_at}} ->
+      {:ok, {{:value, value}, expires_at}} ->
         if expires_at <= model.now, do: :error, else: {:ok, value}
 
       {:ok, {:tombstone, expires_at}} ->
@@ -635,6 +642,5 @@ defmodule Kadex.StoreTest do
     %{model | entries: entries}
   end
 
-  defp model_expired?({:value, _value, expires_at}, now), do: expires_at <= now
-  defp model_expired?({:tombstone, expires_at}, now), do: expires_at <= now
+  defp model_expired?({_content, expires_at}, now), do: expires_at <= now
 end
