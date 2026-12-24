@@ -66,7 +66,9 @@ runs the operation. It uses `reset`, `add_node`, `remove_node`,
 seconds, and `Kadex.ID.from_key/1` turns the name into a key.
 
 Each command returns a map with `ok: true` and its result, or `ok: false` and an
-`error`. A missing key or a conflicting write is a result, not an error.
+`error`. A missing key or a conflicting write is a result, not an error. Only
+`reset` blocks the page. Store operations run in their own tasks, so other
+commands can follow before they end.
 
 What happens in the cluster reaches the page as events:
 
