@@ -103,7 +103,7 @@ test("the table and the ring only show messages about the node or key in the cen
   for (const change of await changes.allTextContents()) expect(change).toContain(`Node ${label}`);
   expect(await changes.count()).toBeLessThan(allChanges);
   await expect(result).toHaveCount(1);
-  // Messages follow the node while it moves to the center.
+  // Until the node reaches the center, its messages start or end elsewhere.
   await settled(page);
   // Record the ends of every message drawn for the next few seconds.
   await page.evaluate(() => {
