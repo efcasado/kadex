@@ -1,35 +1,17 @@
 defmodule Kadex.Lookup do
-  @moduledoc """
-  Finds the `k` contacts closest to a target identifier, as Kademlia's
-  iterative node lookup does.
+  @moduledoc false
 
-  A lookup is a pure state machine: it decides whom to ask and when the
-  answer is complete, but sends nothing and keeps no timers. Its caller sends
-  `FIND_NODE` to each contact `next_contacts/1` returns, feeds every reply to
-  `put_reply/3` and every timeout to `put_failure/2`, and repeats until
-  `done?/1`:
-
-      seeds = Kadex.RoutingTable.closest_to(table, target)
-      lookup = Kadex.Lookup.new(local_id, target, seeds, k: table.k)
-      {contacts, lookup} = Kadex.Lookup.next_contacts(lookup)
-      # Send FIND_NODE to each contact. When one replies:
-      lookup = Kadex.Lookup.put_reply(lookup, contact, returned_contacts)
-      # When one times out instead:
-      lookup = Kadex.Lookup.put_failure(lookup, contact)
-      # Ask again until Kadex.Lookup.done?(lookup), then:
-      Kadex.Lookup.result(lookup)
-
-  The caller must resolve every contact `next_contacts/1` returns, and pass a
-  reply on only when it matches its request and comes from the queried
-  contact's identifier.
-
-  Every contact in a lookup is `:new`, `:waiting`, `:responded` or `:failed`.
-  At most `alpha` contacts are waiting at a time, and the lookup is done once
-  the `k` closest contacts that have not failed have all responded. Each
-  contact is queried once, and again only if it failed and a later reply
-  lists it at another endpoint. A reply from a contact that already failed is
-  ignored.
-  """
+  # Kademlia's iterative lookup, as a pure state machine: it decides whom to
+  # ask and when the answer is complete, but sends nothing and keeps no timers.
+  # The caller asks every contact `next_contacts/1` returns, reports each one
+  # with `put_reply/3` or `put_failure/2`, and repeats until `done?/1`. It
+  # passes on only replies that match their request and come from the contact
+  # asked.
+  #
+  # Every contact is `:new`, `:waiting`, `:responded` or `:failed`. The lookup
+  # is done once the `k` closest contacts that have not failed have all
+  # responded. Each contact is asked once, and again only if it failed and a
+  # later reply lists it at another endpoint.
 
   alias Kadex.Contact
   alias Kadex.ID
@@ -50,22 +32,8 @@ defmodule Kadex.Lookup do
           contacts: %{optional(ID.t()) => {Contact.t(), status()}}
         }
 
-  @doc """
-  Starts a lookup for `target` from the given contacts.
-
-  Only the `k` contacts closest to the target are kept, and a contact for the
-  local identifier is dropped.
-
-  ## Options
-
-    * `:k` - the number of closest contacts to find. Defaults to 20.
-    * `:alpha` - the number of queries in flight at a time. Defaults to 3.
-
-  ## Examples
-
-      Kadex.Lookup.new(local_id, target, contacts)
-      Kadex.Lookup.new(local_id, target, contacts, k: 8, alpha: 1)
-  """
+  # Keeps only the `k` given contacts closest to the target, without the local
+  # identifier.
   @spec new(ID.t(), ID.t(), [Contact.t()], k: pos_integer(), alpha: pos_integer()) :: t()
   def new(local_id, target, contacts, opts \\ []) when is_list(contacts) and is_list(opts) do
     ID.validate!(local_id)
@@ -90,15 +58,9 @@ defmodule Kadex.Lookup do
     merge(%__MODULE__{local_id: local_id, target: target, k: k, alpha: alpha}, contacts)
   end
 
-  @doc """
-  Returns the contacts to query now, nearest to the target first, and marks
-  them as waiting.
-
-  Only contacts among the `k` closest are asked. Every waiting contact takes
-  one of the `alpha` slots, including one that closer contacts have since
-  pushed out of the `k` closest. The list is empty while all slots are
-  taken, when nothing is left to ask, and once the lookup is done.
-  """
+  # Returns the contacts to ask now, nearest first, and marks them as waiting.
+  # Only contacts among the `k` closest are asked, but every waiting contact takes
+  # one of the `alpha` slots, even once closer contacts have pushed it out.
   @spec next_contacts(t()) :: {[Contact.t()], t()}
   def next_contacts(%__MODULE__{} = lookup) do
     waiting = Enum.count(lookup.contacts, &match?({_id, {_contact, :waiting}}, &1))
@@ -107,19 +69,14 @@ defmodule Kadex.Lookup do
     {contacts, Enum.reduce(contacts, lookup, &put_status(&2, &1, :waiting))}
   end
 
-  @doc """
-  Takes a contact's reply: marks the contact as responded and adds the
-  contacts it returned.
-
-  The reply is ignored once the lookup is done, and unless the lookup holds
-  `contact`, endpoint included, as waiting. Returned entries that
-  are not contacts with valid identifiers are skipped, the first entry for
-  each identifier wins, the local identifier is dropped, and only the `k`
-  closest to the target are kept.
-  Only identifiers are checked, so the caller validates the endpoints. A known
-  contact keeps its status and endpoint, except that a failed contact listed
-  at a different endpoint becomes new at that endpoint.
-  """
+  # Marks the contact as responded and adds the contacts it returned. A reply is
+  # ignored once the lookup is done, or if the contact isn't waiting at that
+  # endpoint. A known contact keeps its status and endpoint, except that a failed
+  # one listed at another endpoint is asked again there.
+  #
+  # Returned entries without a valid identifier are skipped, the first entry for
+  # each identifier wins, and only the `k` closest to the target are kept,
+  # without the local identifier. The caller validates their endpoints.
   @spec put_reply(t(), Contact.t(), [term()]) :: t()
   def put_reply(%__MODULE__{} = lookup, %Contact{} = contact, contacts) when is_list(contacts) do
     if waiting?(lookup, contact) and not done?(lookup) do
@@ -131,31 +88,20 @@ defmodule Kadex.Lookup do
     end
   end
 
-  @doc """
-  Marks a waiting contact as failed. Any other contact is ignored.
-  """
   @spec put_failure(t(), Contact.t()) :: t()
   def put_failure(%__MODULE__{} = lookup, %Contact{} = contact) do
     if waiting?(lookup, contact), do: put_status(lookup, contact, :failed), else: lookup
   end
 
-  @doc """
-  Returns `true` once the `k` closest contacts that have not failed have all
-  responded.
-
-  A lookup that is done stays done.
-  """
+  # Whether the `k` closest contacts that have not failed have all responded. A
+  # lookup that is done stays done.
   @spec done?(t()) :: boolean()
   def done?(%__MODULE__{} = lookup) do
     Enum.all?(closest(lookup), &(elem(&1, 1) == :responded))
   end
 
-  @doc """
-  Returns the `k` closest contacts that have responded, nearest to the target
-  first.
-
-  Before `done?/1` it is the best result so far.
-  """
+  # The `k` closest contacts that responded, nearest first. Before `done?/1`, it
+  # is the best result so far.
   @spec result(t()) :: [Contact.t()]
   def result(%__MODULE__{} = lookup), do: lookup |> sorted() |> with_status(:responded) |> Enum.take(lookup.k)
 

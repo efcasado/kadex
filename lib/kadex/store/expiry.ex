@@ -3,9 +3,13 @@ defmodule Kadex.Store.Expiry do
   The two times a node keeps for an entry, both in milliseconds.
 
   `unix_ms` is the effective UTC deadline a peer may receive. Only
-  `monotonic_ms` determines when the local copy expires. The caller supplies
-  both clock readings at admission, so later wall-clock changes cannot
-  change the lifetime of an existing copy.
+  `monotonic_ms` determines when the local copy expires. The node sets both
+  when it accepts an entry, so later wall-clock changes cannot change the
+  lifetime of an existing copy.
+
+  `monotonic_ms` only means something in the VM that set it. A backend that
+  keeps entries across restarts must compute it again from `unix_ms` in
+  `c:Kadex.Store.init/1`.
   """
 
   @enforce_keys [:unix_ms, :monotonic_ms]
@@ -13,13 +17,16 @@ defmodule Kadex.Store.Expiry do
 
   @type t :: %__MODULE__{unix_ms: integer(), monotonic_ms: integer()}
 
-  @doc "Starts the lifetime of an application write before lookup."
+  # Starts the lifetime of an application write, before its lookup.
+  @doc false
   @spec start(pos_integer(), integer(), integer()) :: t()
   def start(ttl, unix_ms, monotonic_ms) when is_integer(ttl) and ttl > 0 do
     %__MODULE__{unix_ms: unix_ms + ttl, monotonic_ms: monotonic_ms + ttl}
   end
 
-  @doc "Converts a peer's UTC deadline to a local expiry, rejecting elapsed deadlines."
+  # Converts a peer's UTC deadline to a local expiry, or returns `:expired` for
+  # a deadline that has passed.
+  @doc false
   @spec from_deadline(integer(), integer(), integer()) :: t() | :expired
   def from_deadline(deadline, unix_ms, monotonic_ms) do
     if deadline <= unix_ms do
@@ -29,7 +36,8 @@ defmodule Kadex.Store.Expiry do
     end
   end
 
-  @doc "A pending write stops when either its TTL elapses or its UTC deadline passes."
+  # A pending write stops when its TTL elapses or its UTC deadline passes.
+  @doc false
   @spec elapsed?(t(), integer(), integer()) :: boolean()
   def elapsed?(expiry, unix_ms, monotonic_ms) do
     expiry.unix_ms <= unix_ms or expiry.monotonic_ms <= monotonic_ms

@@ -1,6 +1,9 @@
 defmodule Kadex.RoutingTable do
   @moduledoc """
-  Stores the contacts a node knows about in Kademlia k-buckets.
+  The contacts a node knows about, in Kademlia k-buckets.
+
+  `Kadex.routing_table/1` returns a snapshot of a node's table, and the
+  functions here read it. Only the node changes its table.
 
   The table has 160 buckets, one per bit of the identifier space. A contact
   belongs to the bucket given by `Kadex.ID.bucket_index/2` between its
@@ -9,21 +12,20 @@ defmodule Kadex.RoutingTable do
 
   When a bucket is full, new contacts wait in a per-bucket replacement cache
   of at most `k` contacts, also ordered from least to most recently seen. A
-  full cache drops its least recently seen contact to make room. `delete/2`
-  removes a contact and promotes the most recently seen replacement
-  into the freed slot, inserted by when it was last seen.
+  full cache drops its least recently seen contact to make room. When a
+  contact leaves its bucket, the most recently seen replacement takes the
+  slot, placed by when it was last seen.
 
-  The table also tracks how each bucket contact answers the local node.
-  `record_failure/3` counts a request the contact failed, and
-  `record_reply/2` resets the count when it replies. A contact is
-  stale once it has failed `stale_after` requests in a row. A bucket with a
-  waiting replacement holds no stale contact: a contact that turns stale
-  gives its slot to the most recently seen replacement, and a contact that
-  starts waiting for a bucket with a stale contact takes the least recently
-  seen one's slot. A stale contact stays only while nothing waits for its
-  bucket. Times are monotonic milliseconds chosen by the caller; the table
-  reads no clock.
+  The table also counts the requests in a row that each bucket contact failed
+  to answer. A contact is stale once it has failed `:stale_after` of them, an
+  option of `Kadex.start_link/1`. A stale contact stays only while nothing
+  waits for its bucket: a contact that turns stale gives its slot to the most
+  recently seen replacement, and a newcomer takes the least recently seen
+  stale contact's slot.
   """
+
+  # The table reads no clock: times are monotonic milliseconds chosen by the
+  # caller.
 
   alias Kadex.Contact
   alias Kadex.ID
@@ -56,24 +58,10 @@ defmodule Kadex.RoutingTable do
           clock: non_neg_integer()
         }
 
-  @doc """
-  Creates an empty routing table for the local identifier.
-
-  ## Options
-
-    * `:k` - the maximum number of contacts per bucket. Defaults to 20, the
-      value recommended by the Kademlia paper.
-    * `:stale_after` - the failures in a row that make a contact stale.
-      Defaults to 5.
-    * `:failure_window` - milliseconds after a counted failure during which
-      further failures of the same contact are not counted, so requests
-      that fail together count once. Defaults to 0.
-
-  ## Examples
-
-      table = Kadex.RoutingTable.new(<<0::160>>)
-      table = Kadex.RoutingTable.new(<<0::160>>, k: 8, stale_after: 3)
-  """
+  # A contact's failure is not counted less than `failure_window` milliseconds
+  # before or after the last counted one, so requests that fail together count
+  # once.
+  @doc false
   @spec new(ID.t(),
           k: pos_integer(),
           stale_after: pos_integer(),
@@ -104,33 +92,15 @@ defmodule Kadex.RoutingTable do
     struct!(__MODULE__, [local_id: local_id] ++ opts)
   end
 
-  @doc """
-  Adds a contact or marks it as most recently seen.
-
-  Contacts are matched by identifier: re-adding a known contact moves it to
-  the tail of its bucket, or of the replacement cache when it is waiting
-  there. A contact for the local identifier itself is ignored, and a contact
-  for a full bucket waits in that bucket's replacement cache. A contact new
-  to a cache that already holds `k` drops the cache's least recently seen
-  contact.
-
-  A known identifier at another endpoint is ignored, so a peer
-  that claims another node's identifier cannot redirect it. The first
-  endpoint stored for an identifier therefore wins: upsert only peers heard
-  from directly, not contacts listed in their replies. To accept a known
-  node's new endpoint, `delete/2` its contact first.
-
-  A contact that starts waiting for a bucket that holds a stale contact
-  takes its place: the least recently seen stale contact is deleted, and
-  the newcomer is promoted into its slot. So an upsert can delete a contact
-  other than the one it was given.
-
-  ## Examples
-
-      table = Kadex.RoutingTable.new(<<0::160>>)
-      contact = Kadex.Contact.new(<<0::159, 1::1>>, self())
-      Kadex.RoutingTable.upsert(table, contact)
-  """
+  # Adds a contact or marks it as most recently seen. Upsert only peers heard
+  # from directly, not contacts listed in their replies: a known identifier at
+  # another endpoint is ignored, so a peer that claims another node's identifier
+  # can't redirect it. To accept a known node's new endpoint, delete its contact
+  # first.
+  #
+  # This can delete another contact: one that starts waiting for a bucket with a
+  # stale contact takes the least recently seen stale contact's slot.
+  @doc false
   @spec upsert(t(), Contact.t()) :: t()
   def upsert(%__MODULE__{} = table, %Contact{} = contact) do
     case ID.bucket_index(table.local_id, contact.id) do
@@ -144,18 +114,9 @@ defmodule Kadex.RoutingTable do
     end
   end
 
-  @doc """
-  Removes the contact with the given identifier from the table.
-
-  When the contact belonged to a bucket, the most recently seen contact in
-  that bucket's replacement cache is promoted into the freed slot. It is
-  inserted in last-seen order, ahead of any contact seen after it. Unknown
-  identifiers leave the table unchanged.
-
-  ## Examples
-
-      Kadex.RoutingTable.delete(table, contact.id)
-  """
+  # Removes a contact. The most recently seen replacement for its bucket takes
+  # the slot, in last-seen order.
+  @doc false
   @spec delete(t(), ID.t()) :: t()
   def delete(%__MODULE__{} = table, id) do
     case ID.bucket_index(table.local_id, ID.validate!(id)) do
@@ -164,19 +125,10 @@ defmodule Kadex.RoutingTable do
     end
   end
 
-  @doc """
-  Counts a request that `contact` failed at time `now`.
-
-  Only a contact held at that exact endpoint is affected. A
-  bucket contact's failures are counted once per `failure_window`: a failure
-  less than `failure_window` milliseconds before or after the last counted
-  one is not counted. A contact that turns stale while a replacement waits
-  gives it its slot, and a replacement that fails is dropped.
-
-  ## Examples
-
-      table = Kadex.RoutingTable.record_failure(table, contact, now)
-  """
+  # Counts a request that `contact` failed. Only a contact held at that exact
+  # endpoint is affected. One that turns stale while a replacement waits gives it
+  # its slot, and a replacement that fails is dropped.
+  @doc false
   @spec record_failure(t(), Contact.t(), integer()) :: t()
   def record_failure(%__MODULE__{} = table, %Contact{} = contact, now) when is_integer(now) do
     cond do
@@ -186,14 +138,8 @@ defmodule Kadex.RoutingTable do
     end
   end
 
-  @doc """
-  Records that `contact` replied to a request, which resets its failures.
-  Only a bucket contact held at that exact endpoint is affected.
-
-  ## Examples
-
-      table = Kadex.RoutingTable.record_reply(table, contact)
-  """
+  # Resets the failures of a bucket contact held at that exact endpoint.
+  @doc false
   @spec record_reply(t(), Contact.t()) :: t()
   def record_reply(%__MODULE__{} = table, %Contact{} = contact) do
     if contact in bucket(table, contact.id),
@@ -252,16 +198,9 @@ defmodule Kadex.RoutingTable do
     |> Enum.take(count)
   end
 
-  @doc """
-  Returns `true` when fewer than `k` bucket contacts are closer to `key`
-  than the local identifier, not counting `except_id` or contacts that are
-  stale. Replacement caches are not part of the routing table and are
-  excluded.
-
-  ## Examples
-
-      Kadex.RoutingTable.responsible?(table, key, except_id)
-  """
+  # Whether fewer than `k` bucket contacts are closer to `key` than the local
+  # identifier, not counting `except_id` or stale contacts.
+  @doc false
   @spec responsible?(t(), ID.t(), ID.t()) :: boolean()
   def responsible?(%__MODULE__{} = table, key, except_id) do
     local_distance = ID.distance(ID.validate!(key), table.local_id)

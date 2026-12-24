@@ -3,11 +3,11 @@ defmodule Kadex.Operation do
 
   # The lookups and writes behind `Kadex` and `Kadex.Maintenance`. They run in
   # the calling process, which asks the node to send each request and waits
-  # for the answers. `local` is what `Kadex.Node.info/1` says about the node.
+  # for the answers. `local` is what `Kadex.Server.info/1` says about the node.
 
   alias Kadex.ID
   alias Kadex.Lookup
-  alias Kadex.Node
+  alias Kadex.Server
   alias Kadex.Store.Expiry
   alias Kadex.Telemetry
 
@@ -31,7 +31,7 @@ defmodule Kadex.Operation do
   end
 
   defp held_value(local, key, timeout, accept?) do
-    case Node.entry(local.pid, key, timeout) do
+    case Server.entry(local.pid, key, timeout) do
       {:ok, {:tombstone, _expiry}} -> {{:error, :not_found}, 0}
       {:ok, {{:value, value}, _expiry}} -> if accept?.(value), do: {{:ok, value}, 0}, else: :error
       :error -> :error
@@ -67,7 +67,7 @@ defmodule Kadex.Operation do
       deadline = deadline(timeout)
       {_outcome, search} = search(local, purpose, {:find_node, key}, deadline - local.request_timeout)
 
-      if Node.entry(local.pid, key) == {:ok, entry},
+      if Server.entry(local.pid, key) == {:ok, entry},
         do: {renew(local, purpose, key, entry, search.lookup, deadline), search.queries},
         else: {{:error, :cancelled}, search.queries}
     end)
@@ -75,7 +75,7 @@ defmodule Kadex.Operation do
 
   defp renew(local, purpose, key, {content, _expiry} = entry, lookup, deadline) do
     {replicas, answers} = replicate(local, purpose, key, entry, lookup, deadline)
-    if replaced?(local, content, replicas, answers), do: Node.drop(local.pid, key, entry)
+    if replaced?(local, content, replicas, answers), do: Server.drop(local.pid, key, entry)
     result(content, answers)
   end
 
@@ -94,7 +94,7 @@ defmodule Kadex.Operation do
   # done, at the first value or tombstone, when it has sent `10 * k` queries
   # and none is left to wait for, or at the deadline.
   defp search(local, purpose, {_type, target} = query, deadline, accept? \\ fn _value -> true end) do
-    seeds = Node.start_lookup(local.pid, target, deadline - now())
+    seeds = Server.start_lookup(local.pid, target, deadline - now())
 
     ask(%{
       pid: local.pid,
@@ -159,7 +159,7 @@ defmodule Kadex.Operation do
             pending
 
           replica == :local ->
-            Node.send_write(local.pid, key, content, expiry.unix_ms, replica, pending)
+            Server.send_write(local.pid, key, content, expiry.unix_ms, replica, pending)
 
           true ->
             request(local.pid, purpose, replica, body(key, content, expiry), pending)
@@ -209,7 +209,8 @@ defmodule Kadex.Operation do
 
   defp accepted(answers), do: Enum.count(answers, &match?({:accepted, _deadline}, &1))
 
-  defp request(pid, purpose, contact, body, pending), do: Node.send_request(pid, contact, body, purpose, contact, pending)
+  defp request(pid, purpose, contact, body, pending),
+    do: Server.send_request(pid, contact, body, purpose, contact, pending)
 
   # The next answer with its label, or `nil` when none is left to wait for or
   # the deadline has passed.

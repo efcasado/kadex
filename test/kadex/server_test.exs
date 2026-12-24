@@ -1,4 +1,4 @@
-defmodule Kadex.NodeTest do
+defmodule Kadex.ServerTest do
   use ExUnit.Case, async: true
 
   alias Kadex.Contact

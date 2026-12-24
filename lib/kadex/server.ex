@@ -1,4 +1,4 @@
-defmodule Kadex.Node do
+defmodule Kadex.Server do
   @moduledoc false
 
   # The process behind the `Kadex` API. It owns the routing table, the store

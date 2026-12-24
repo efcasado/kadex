@@ -127,10 +127,10 @@ datagram per message.
 
 ## Finding nodes
 
-To find the `k` nodes closest to a target, `Kadex.find_node/3` seeds a
-`Kadex.Lookup` with the closest contacts the node knows and asks them. Each
-answer points to contacts closer to the target, which it asks in turn, until
-no one can point any closer (§2.3).
+To find the `k` nodes closest to a target, `Kadex.find_node/3` starts with
+the closest contacts the node knows and asks them. Each answer points to
+contacts closer to the target, which it asks in turn, until no one can point
+any closer (§2.3).
 
 ```mermaid
 flowchart TD
@@ -149,7 +149,7 @@ have all replied. That is the paper's stopping rule. Kadex adds two
 safety nets: a lookup sends at most `10 * k` queries, and at its deadline it
 answers with the best it has found.
 
-`Kadex.Lookup` itself sends nothing and keeps no timers. It is a pure state
+The lookup itself sends nothing and keeps no timers. It is a pure state
 machine: given replies and timeouts, it decides whom to ask next and when
 the answer is complete. The rest is a loop in the calling process, which has
 the node send the queries and feeds the replies and timeouts back in. The
@@ -173,12 +173,12 @@ If you already have a 20-byte identifier, pass it directly to `Kadex.put/4`,
 `Kadex.get/3` and `Kadex.delete/3`. Calling `Kadex.ID.from_key/1` on it
 would hash it again.
 
-A node keeps a small store of values under keys, a `Kadex.Store`, split the
-way transports are: the store holds the rules, pure and taking an explicit
-`now`, and a backend holds the entries. An entry is a value or a tombstone
-with two timestamps. The UTC deadline in Unix milliseconds travels between
-nodes. The monotonic expiry determines when this node stops serving the
-entry, even if the next sweep has yet to remove it.
+A node keeps a small store of values under keys, split the way transports
+are: Kadex has the rules, and a `Kadex.Store` backend holds the entries. An
+entry is a value or a tombstone with two timestamps. The UTC deadline in
+Unix milliseconds travels between nodes. The monotonic expiry determines
+when this node stops serving the entry, even if the next sweep has yet to
+remove it.
 
 By default, `Kadex.put/4` targets `k` copies. Set `:replication_factor` on
 `Kadex.start_link/1` to any integer from 1 to `k` to choose fewer copies
@@ -483,10 +483,11 @@ identifier over only once its old endpoint has stopped answering.
 
 ## Where to go from here
 
-The pure modules are the easiest way into the code: `Kadex.ID`,
-`Kadex.RoutingTable`, `Kadex.Lookup` and `Kadex.Store`, each tested on its
-own, with property tests. The node process in
-[`lib/kadex/node.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/node.ex)
+The pure modules are the easiest way into the code: identifiers, the routing
+table, the [lookup](https://github.com/efcasado/kadex/blob/main/lib/kadex/lookup.ex)
+and the [store's rules](https://github.com/efcasado/kadex/blob/main/lib/kadex/store.ex),
+each tested on its own, with property tests. The node process in
+[`lib/kadex/server.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/server.ex)
 ties them to a transport and timers. Lookups and writes, in
 [`lib/kadex/operation.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/operation.ex),
 run on top of it in the process that calls `Kadex`, the public API. The
