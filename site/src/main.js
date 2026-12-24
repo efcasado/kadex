@@ -56,7 +56,8 @@ const state = {
   busy: true,
   ready: false,
   failed: false,
-  adding: false,
+  // Counts the resets, to tell the results of an earlier network.
+  network: 0,
   inspectionSequence: 0,
   inspectionFrame: null,
   copied: false,
@@ -95,7 +96,7 @@ function updateControls() {
   const hasSelection = state.selected !== null;
   const unavailable = state.busy || state.failed || !state.ready;
   const full = state.snapshot.count >= state.snapshot.max_nodes;
-  elements.addNode.disabled = unavailable || state.adding || full;
+  elements.addNode.disabled = unavailable || full;
   elements.addNode.title = full && state.ready ? "Stop a node to add another" : "";
   elements.reset.disabled = unavailable;
   for (const [, , select] of settings) select.disabled = unavailable;
@@ -105,6 +106,12 @@ function updateControls() {
   elements.stopNode.title = hasSelection ? "Stop the selected node" : "Stop a random node";
   const node = nodeByKey(state.selected);
   store.setSource(node ? labelForKey(node.key) : null, unavailable || !node || node.joining);
+  // A button loses the focus when it is disabled. After the last add, another
+  // press must not stop a node.
+  const { addNode, stopNode, toggleSettings } = elements;
+  const active = document.activeElement;
+  if (active === addNode && addNode.disabled) toggleSettings.focus({ preventScroll: true });
+  else if (active === stopNode && stopNode.disabled) addNode.focus({ preventScroll: true });
 }
 
 function setRange(select, max) {
@@ -463,33 +470,18 @@ async function selectNode(key) {
   await refreshInspection({ quiet: false });
 }
 
-// Disabling the triggering control can move focus to the document. Leave
-// focus alone if the user has already moved on while the VM was busy, or has
-// opened a popover, which it would close.
-function restoreFocus(...controls) {
-  if (settingsOpen() || store.isOpen) return;
-  const active = document.activeElement;
-  if (active === document.body || active.matches(":disabled") || active.closest("[hidden]")) {
-    controls.find((control) => !control.closest("[hidden]"))?.focus();
-  }
-}
-
-async function runAction(action, ...returnFocus) {
-  if (state.busy || state.failed) return;
-  setBusy(true);
-
+// The outcome of a change to the network arrives as an event.
+async function changeNetwork(request) {
   try {
-    await action();
+    await callNetwork(request);
   } catch (error) {
     toasts.error(error.message);
-  } finally {
-    setBusy(false);
-    restoreFocus(...returnFocus);
   }
 }
 
 // The network starts empty, with the settings on the page.
 async function startNetwork() {
+  state.network += 1;
   const values = settings.map(([, , select]) => select.value === "off" ? "off" : Number(select.value));
   const { snapshot } = await callNetwork(["reset", ...values]);
   clearSelection();
@@ -504,45 +496,42 @@ async function startNetwork() {
   updateSettings();
 }
 
-async function addNode() {
-  // Only wait for the VM to accept the node. Its join finishes via events.
-  const focused = document.activeElement;
-  state.adding = true;
-  updateControls();
-  try {
-    await callNetwork(["add_node"]);
-  } catch (error) {
-    toasts.error(error.message);
-  } finally {
-    state.adding = false;
-    updateControls();
-    restoreFocus(focused === elements.addNode && elements.addNode.disabled ? elements.stopNode : focused);
-  }
+function addNode() {
+  return changeNetwork(["add_node"]);
 }
 
-function stopNode() {
-  const nodes = state.snapshot.nodes;
-  const ready = nodes.filter((node) => !node.joining);
-  const key = state.selected ?? ready[Math.floor(Math.random() * ready.length)].key;
-  const next = nodes.length > 1 ? elements.stopNode : elements.addNode;
-  return runAction(() => callNetwork(["remove_node", key]), next);
+// Nodes on their way out, so that a second click stops another one.
+const stopping = new Set();
+
+async function stopNode() {
+  const ready = state.snapshot.nodes.filter((node) => !node.joining && !stopping.has(node.key));
+  const key = state.selected ?? ready[Math.floor(Math.random() * ready.length)]?.key;
+  if (key === undefined || stopping.has(key)) return;
+  stopping.add(key);
+  await changeNetwork(["remove_node", key]);
+  stopping.delete(key);
 }
 
-function resetNetwork() {
+async function resetNetwork() {
   // Move the focus before its button disappears with the settings.
   setSettingsOpen(false);
   elements.toggleSettings.focus({ preventScroll: true });
-  return runAction(startNetwork);
+  setBusy(true);
+  try {
+    await startNetwork();
+  } catch (error) {
+    toasts.error(error.message);
+  } finally {
+    setBusy(false);
+  }
 }
 
-function runStore(action, name, args, button) {
-  const source = state.selected;
-  // The button is gone if the node leaves the center in the meantime.
-  const node = byId("ring").querySelector(".node.is-selected");
-  return runAction(async () => {
-    const result = await callNetwork([action, source, name, ...args]).catch(({ message }) => ({ error: message }));
-    toasts.show(describeResult(action, name, result), { failed: Boolean(result.error || result.conflict) });
-  }, button, node);
+async function runStore(action, name, args) {
+  const { selected, network } = state;
+  const result = await callNetwork([action, selected, name, ...args]).catch(({ message }) => ({ error: message }));
+  // A reset also ends the operations of the network it replaces.
+  if (network !== state.network) return;
+  toasts.show(describeResult(action, name, result), { failed: Boolean(result.error || result.conflict) });
 }
 
 async function boot() {
@@ -665,6 +654,10 @@ elements.focusKeys.addEventListener("wheel", (event) => {
 }, { passive: false });
 elements.copyId.addEventListener("click", copyNodeId);
 elements.showRing.addEventListener("click", dismissSelection);
+// Holding Enter runs an action once.
+document.addEventListener("keydown", (event) => {
+  if (event.repeat && event.key === "Enter") event.preventDefault();
+});
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   if (settingsOpen()) {

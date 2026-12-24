@@ -23,7 +23,7 @@ export async function boot(page, settings = QUICK) {
   }
 }
 
-// The VM has started and no operation is running.
+// The VM has started and no reset is running.
 export function ready(page, timeout = 20_000) {
   return expect(page.locator("#reset")).toBeEnabled({ timeout });
 }
@@ -56,8 +56,20 @@ export async function run(page, action, { key, value } = {}) {
   await choose(page, action);
   if (key) await page.locator("#store-key").fill(key);
   if (value) await page.locator("#store-value").fill(value);
+  const name = await page.locator("#store-key").inputValue();
+  // An earlier toast can have the same text, so wait for a new one.
+  const result = await page.evaluateHandle((name) => ({
+    shown: new Promise((resolve) => {
+      new MutationObserver((changes, observer) => {
+        const added = changes.flatMap(({ addedNodes }) => [...addedNodes]);
+        if (!added.some(({ textContent }) => textContent.includes(name))) return;
+        observer.disconnect();
+        resolve();
+      }).observe(document.getElementById("toasts"), { childList: true });
+    }),
+  }), name.trim());
   await page.locator("#run").click();
-  await ready(page);
+  await result.evaluate(({ shown }) => shown);
 }
 
 // Opens a key from a node that holds it.

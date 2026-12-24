@@ -130,7 +130,8 @@ export function createStore({ run }) {
     const { action } = button.dataset;
     const args = { put: [value.value, Number(ttl.value)], get: [], delete: [Number(ttl.value)] };
     close();
-    run(action, key.value, args[action], button);
+    button.focus({ preventScroll: true });
+    run(action, key.value, args[action]);
   });
 
   // The node that starts the operations, or null without one.
@@ -146,8 +147,9 @@ export function createStore({ run }) {
   }
 
   function start(event, { show }) {
-    if (show && active && !active.holders.size) records.delete(active.id);
     const record = records.get(event.id) ?? { name: event.name, id: event.id, holders: new Map() };
+    // Without copies, a key counts as new again.
+    if (!record.holders.size) records.delete(event.id);
     records.set(event.id, record);
     if (show) active = record;
   }
@@ -155,19 +157,12 @@ export function createStore({ run }) {
   function entry({ id, kind, key: node }) {
     const record = records.get(id);
     if (!record) return;
-    if (kind === "removed") {
-      record.holders.delete(node);
-      if (!record.holders.size && active !== record) records.delete(id);
-    } else {
-      record.holders.set(node, kind);
-    }
+    if (kind === "removed") record.holders.delete(node);
+    else record.holders.set(node, kind);
   }
 
   function remove(node) {
-    for (const record of records.values()) {
-      record.holders.delete(node);
-      if (!record.holders.size && active !== record) records.delete(record.id);
-    }
+    for (const { holders } of records.values()) holders.delete(node);
   }
 
   function reset() {

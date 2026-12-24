@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { addNodes, boot, bootSettled, choose, mockClipboard, nodeId, openKey, pointOnBand, ready, run, settled, skipFade } from "./helpers.js";
+import { addNodes, boot, bootSettled, choose, mockClipboard, nodeId, openKey, pointOnBand, run, settled, skipFade } from "./helpers.js";
 
 // The page ignores a click this soon after another one.
 const DOUBLE_CLICK_MS = 450;
@@ -236,9 +236,8 @@ test("keyboard focus outlives an expired key, a bucket's description and an oper
   await choose(page, "get");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
-  await expect(page.locator("#reset")).toBeDisabled();
   await expect(page.locator("#ring")).not.toHaveClass(/is-centered/);
-  await ready(page);
+  await expect(page.locator("#announcement")).toHaveText("“brief” was not found.");
   await expect(page.locator(`.node[data-key="${key}"]`)).toBeFocused();
 });
 
