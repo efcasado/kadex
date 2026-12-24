@@ -24,8 +24,6 @@ defmodule Kadex.Server do
   # A node that knows nobody tries again sooner, for example when it started
   # before its cluster connected.
   @alone_interval 1_000
-  # A routing table has at most 160 buckets of k contacts.
-  @buckets 160
 
   defstruct [
     :id,
@@ -182,7 +180,7 @@ defmodule Kadex.Server do
   # A lookup pings the stale contacts it would have asked, so it doesn't wait
   # for a dead one, and one that recovered is back for the next lookup.
   def handle_call({:start_lookup, target}, _from, state) do
-    seeds = closest_contacts(state, target)
+    seeds = RoutingTable.closest_fresh(state.table, target)
     state = probe_all(state, RoutingTable.closest_to(state.table, target) -- seeds)
 
     state =
@@ -389,7 +387,7 @@ defmodule Kadex.Server do
   end
 
   defp nodes_reply(state, target, sender_id) do
-    contacts = closest_contacts(state, target, sender_id)
+    contacts = RoutingTable.closest_fresh(state.table, target, sender_id)
     {:nodes, Enum.map(contacts, &{&1.id, &1.endpoint})}
   end
 
@@ -460,18 +458,6 @@ defmodule Kadex.Server do
     if Map.has_key?(requests, request_id), do: new_request_id(requests), else: request_id
   end
 
-  # The `k` closest contacts to the target, other than `except_id`. Stale ones
-  # count only when no fresh one is left.
-  defp closest_contacts(state, target, except_id \\ nil) do
-    {stale, fresh} =
-      state.table
-      |> RoutingTable.closest_to(target, @buckets * state.k)
-      |> Enum.reject(&(&1.id == except_id))
-      |> Enum.split_with(&RoutingTable.stale?(state.table, &1))
-
-    Enum.take(if(fresh == [], do: stale, else: fresh), state.k)
-  end
-
   defp probe_all(state, stale), do: Enum.reduce(stale, state, &probe(&2, &1))
 
   # Upserts a peer heard from directly.
@@ -527,7 +513,7 @@ defmodule Kadex.Server do
 
   defp first_lookups(interval) do
     start = now()
-    Map.new(0..(@buckets - 1), &{&1, start - :rand.uniform(interval) + 1})
+    Map.new(0..159, &{&1, start - :rand.uniform(interval) + 1})
   end
 
   defp schedule(message, delay), do: Process.send_after(self(), message, delay)

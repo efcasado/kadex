@@ -192,10 +192,19 @@ defmodule Kadex.RoutingTable do
       raise ArgumentError, "expected a non-negative count"
     end
 
-    table
-    |> contacts()
-    |> Enum.sort_by(&ID.distance(target_id, &1.id))
-    |> Enum.take(count)
+    table |> contacts() |> closest(target_id, count)
+  end
+
+  # The `k` bucket contacts closest to the target, other than `except_id`. Stale
+  # ones count only when no fresh one is left.
+  @doc false
+  @spec closest_fresh(t(), ID.t(), ID.t() | nil) :: [Contact.t()]
+  def closest_fresh(%__MODULE__{} = table, target_id, except_id \\ nil) do
+    ID.validate!(target_id)
+    contacts = table |> contacts() |> Enum.reject(&(&1.id == except_id))
+    fresh = Enum.reject(contacts, &stale_id?(table, &1.id))
+
+    closest(if(fresh == [], do: contacts, else: fresh), target_id, table.k)
   end
 
   # Whether fewer than `k` bucket contacts are closer to `key` than the local
@@ -259,6 +268,12 @@ defmodule Kadex.RoutingTable do
   end
 
   defp contacts(table), do: table.buckets |> Map.values() |> Enum.concat()
+
+  defp closest(contacts, target_id, count) do
+    contacts
+    |> Enum.sort_by(&ID.distance(target_id, &1.id))
+    |> Enum.take(count)
+  end
 
   defp upsert_at(table, index, contact) do
     table = record_seen(table, contact.id)

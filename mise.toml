@@ -31,5 +31,5 @@ depends = ["deps"]
 
 [tasks.docs]
 description = "Generate documentation"
-run = "mix docs"
+run = "mix docs --warnings-as-errors"
 depends = ["deps"]

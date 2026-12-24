@@ -410,6 +410,29 @@ defmodule Kadex.RoutingTableTest do
     end
   end
 
+  describe "closest_fresh/3" do
+    setup do
+      contacts = for n <- 1..4, do: contact(id(n))
+      table = Enum.reduce(contacts, RoutingTable.new(@local_id, k: 2, stale_after: 1), &RoutingTable.upsert(&2, &1))
+      %{table: table, contacts: contacts}
+    end
+
+    test "returns the k closest contacts, without the excluded one", %{table: table, contacts: [one, two, three, _]} do
+      assert RoutingTable.closest_fresh(table, @local_id) == [one, two]
+      assert RoutingTable.closest_fresh(table, @local_id, one.id) == [two, three]
+    end
+
+    test "leaves out stale contacts while a fresh one is left", %{table: table, contacts: [one, two, three, four]} do
+      table = Enum.reduce([one, two, three], table, &RoutingTable.record_failure(&2, &1, 0))
+      assert RoutingTable.closest_fresh(table, @local_id) == [four]
+      assert RoutingTable.closest_fresh(table, @local_id, four.id) == [one, two]
+    end
+
+    test "rejects an invalid target", %{table: table} do
+      assert_raise ArgumentError, "expected a 20-byte identifier", fn -> RoutingTable.closest_fresh(table, <<0>>) end
+    end
+  end
+
   describe "closest_to/3" do
     test "returns no contacts for an empty table" do
       assert RoutingTable.closest_to(RoutingTable.new(@local_id), @local_id) == []
