@@ -45,7 +45,7 @@ defmodule Kadex do
   A node answers `PING`, `FIND_NODE` and `FIND_VALUE`, takes `STORE` and
   `DELETE` writes from peers into a small store whose entries expire, upserts
   the peers it hears from directly, and sends the queries of each
-  `Kadex.Lookup`, which runs in the calling process. It counts each contact's
+  lookup, which runs in the calling process. It counts each contact's
   failed requests, gives the slot of a contact that stops answering to a
   newcomer waiting in the bucket's replacement cache, and refreshes the
   buckets no lookup has touched for `:refresh_interval`.
@@ -60,8 +60,8 @@ defmodule Kadex do
 
   alias Kadex.Contact
   alias Kadex.ID
-  alias Kadex.Node
   alias Kadex.Operation
+  alias Kadex.Server
   alias Kadex.Store.Expiry
   alias Kadex.Telemetry
   alias Kadex.Transport
@@ -80,7 +80,7 @@ defmodule Kadex do
   #{Kadex.Options.docs()}
   """
   @spec start_link(keyword()) :: GenServer.on_start()
-  defdelegate start_link(opts), to: Node
+  defdelegate start_link(opts), to: Server
 
   @doc """
   Returns a specification to start a node under a supervisor, with the
@@ -295,7 +295,7 @@ defmodule Kadex do
     validate_timeout!(timeout)
     if !(is_integer(ttl) and ttl > 0), do: raise(ArgumentError, "expected a positive :ttl")
 
-    local = Node.info(node, timeout)
+    local = Server.info(node, timeout)
     validate_size!(content, local.max_value_size)
 
     if !(timeout > 2 * local.request_timeout) do
@@ -334,7 +334,7 @@ defmodule Kadex do
     [timeout: timeout] = Keyword.validate!(opts, timeout: @default_ping_timeout)
     validate_timeout!(timeout)
     deadline = System.monotonic_time(:millisecond) + timeout
-    local = Node.info(node, timeout)
+    local = Server.info(node, timeout)
 
     Telemetry.ping(local.id, endpoint, fn ->
       ping(local, endpoint, :caller, max(deadline - System.monotonic_time(:millisecond), 0))
@@ -342,7 +342,7 @@ defmodule Kadex do
   end
 
   defp ping(local, endpoint, reason, timeout) do
-    case Node.ping(local.pid, endpoint, reason, timeout) do
+    case Server.ping(local.pid, endpoint, reason, timeout) do
       {:pong, contact} -> {:ok, contact}
       :failed -> {:error, :timeout}
       :invalid_endpoint -> raise ArgumentError, "invalid transport endpoint"
@@ -353,7 +353,7 @@ defmodule Kadex do
   Returns the node's own contact, for other nodes to reach it.
   """
   @spec contact(GenServer.server()) :: Contact.t()
-  defdelegate contact(node), to: Node
+  defdelegate contact(node), to: Server
 
   @doc """
   Returns a snapshot of the node's routing table. Use
@@ -362,12 +362,12 @@ defmodule Kadex do
   in membership and failure counts.
   """
   @spec routing_table(GenServer.server()) :: Kadex.RoutingTable.t()
-  defdelegate routing_table(node), to: Node
+  defdelegate routing_table(node), to: Server
 
   # A lookup's deadline must leave time for at least one request.
   defp lookup_info!(node, timeout) do
     validate_timeout!(timeout)
-    local = Node.info(node, timeout)
+    local = Server.info(node, timeout)
 
     if !(timeout > local.request_timeout) do
       raise ArgumentError, "expected a timeout longer than the request timeout"

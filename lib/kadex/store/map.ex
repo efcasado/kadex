@@ -2,8 +2,8 @@ defmodule Kadex.Store.Map do
   @moduledoc """
   A `Kadex.Store` backend that keeps entries in a plain map.
 
-  The state is the map itself, and every callback returns a new one, so a
-  store struct is a snapshot of its entries. It takes no options.
+  The state is the map itself, so a node that stops or restarts loses its
+  entries. The backend takes no options.
   """
 
   @behaviour Kadex.Store

@@ -27,7 +27,7 @@ hierarchy separates pure protocol logic from side effects:
 |---|---|
 | `Kadex` | Public API — lookups and writes run in the calling process |
 | `Kadex.Operation` | The lookup loop and replica writes behind the API and maintenance |
-| `Kadex.Node` | GenServer owning routing table, transport, and store; sends requests and answers peers |
+| `Kadex.Server` | GenServer owning routing table, transport, and store; sends requests and answers peers |
 | `Kadex.Maintenance` | Bootstrap, refresh and repair rounds, run in tasks the node starts |
 | `Kadex.Options` | The node's options: validation and generated docs |
 | `Kadex.Telemetry` | Builds and emits every telemetry event |
@@ -36,11 +36,11 @@ hierarchy separates pure protocol logic from side effects:
 | `Kadex.ID` | 160-bit node/key identifiers, XOR distance metric |
 | `Kadex.Contact` | `{id, endpoint}` peer reference |
 | `Kadex.Transport` | Behaviour; `DistributedErlang` (default), `LocalProcess` (in-VM) and `UDP` (network) impls |
-| `Kadex.Store` | Behaviour; `Map` backend with `Expiry` for TTL management |
+| `Kadex.Store` | Behaviour for storage backends (`Map` by default), and the rules for entries |
 | `Kadex.Message` | The messages nodes exchange: `{request_id, sender_id, body}` |
 
 Pure modules (`ID`, `RoutingTable`, `Lookup`, `Store`) are the easiest entry
-point — each is tested in isolation with property tests. `Kadex.Node` ties
+point — each is tested in isolation with property tests. `Kadex.Server` ties
 them to transports and timers.
 
 ## Code style
@@ -49,7 +49,7 @@ Follow the design guidelines in [CONTRIBUTING.md](CONTRIBUTING.md). Key
 invariants for agents:
 
 - **Protocol logic is pure.** Sockets, timers, and side effects stay at the
-  edges (in `Kadex.Node`, `Kadex.Operation` or transport implementations).
+  edges (in `Kadex.Server`, `Kadex.Operation` or transport implementations).
 - **No new runtime dependencies** without explicit discussion of the tradeoff.
 - **No abstractions for hypothetical future protocols.** Build what is needed
   now.

@@ -112,7 +112,12 @@ defmodule Kadex.Options do
             max_values: [
               type: :pos_integer,
               default: 10_000,
-              doc: "The most entries the node holds, tombstones included."
+              doc: """
+              The most entries the node holds, tombstones included. A full node makes room for
+              a new key by dropping expired entries, and then by evicting the live value
+              farthest from its own identifier, if that is farther than the new key. Otherwise
+              it refuses the write. It never evicts a live tombstone.
+              """
             ],
             expire_interval: [
               type: @timeout,

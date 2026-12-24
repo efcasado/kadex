@@ -67,8 +67,7 @@ defmodule Kadex.MixProject do
         "Building blocks": [
           Kadex.ID,
           Kadex.Contact,
-          Kadex.RoutingTable,
-          Kadex.Lookup
+          Kadex.RoutingTable
         ],
         Transports: [
           Kadex.Transport,

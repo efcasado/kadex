@@ -4,8 +4,8 @@ defmodule Kadex.Maintenance do
   # What a node does on its own timers. Each function runs in a task the node
   # starts, and returns when its round is over.
 
-  alias Kadex.Node
   alias Kadex.Operation
+  alias Kadex.Server
 
   # A lookup that reaches a dead node waits for a request timeout, so
   # repairing one entry at a time would crawl just when nodes leave.
@@ -22,7 +22,7 @@ defmodule Kadex.Maintenance do
     {:ok, watchdog} = :timer.apply_after(limit, __MODULE__, :stop_bootstrap, [self(), limit])
 
     try do
-      timeout = lookup_timeout(Node.info(pid).request_timeout)
+      timeout = lookup_timeout(Server.info(pid).request_timeout)
       Enum.each(call(callback), &Kadex.join(pid, &1, timeout: timeout))
     after
       :timer.cancel(watchdog)
@@ -43,8 +43,8 @@ defmodule Kadex.Maintenance do
   # Looks up a random identifier in every bucket that no lookup has used for
   # a refresh interval, one at a time, farthest first.
   def refresh(pid) do
-    if target = Node.refresh_target(pid) do
-      local = Node.info(pid)
+    if target = Server.refresh_target(pid) do
+      local = Server.info(pid)
       Operation.find_node(local, target, lookup_timeout(local.request_timeout), :refresh)
       refresh(pid)
     end
@@ -53,11 +53,11 @@ defmodule Kadex.Maintenance do
   # Sends every entry the node holds to the nodes closest to its key. Entries
   # keep their own deadlines.
   def repair(pid) do
-    local = Node.info(pid)
+    local = Server.info(pid)
     timeout = min(lookup_timeout(local.request_timeout) + local.request_timeout, @max_timeout)
 
     pid
-    |> Node.keys()
+    |> Server.keys()
     |> Task.async_stream(&repair(local, &1, timeout),
       max_concurrency: @concurrent_repairs,
       timeout: :infinity
@@ -66,7 +66,7 @@ defmodule Kadex.Maintenance do
   end
 
   defp repair(local, key, timeout) do
-    with {:ok, entry} <- Node.entry(local.pid, key), do: Operation.repair(local, key, entry, timeout)
+    with {:ok, entry} <- Server.entry(local.pid, key), do: Operation.repair(local, key, entry, timeout)
   end
 
   # Ten seconds, or two request timeouts if that is longer.
