@@ -17,7 +17,7 @@ defmodule Kadex.Maintenance do
   # nodes can take more than a minute.
   @bootstrap_limit 120_000
 
-  # Joins through each endpoint the callback returns. A watchdog kills the
+  # Joins through each peer the callback returns. A watchdog kills the
   # calling process at the limit, since the callback may trap exits.
   def bootstrap(pid, callback, limit \\ @bootstrap_limit) do
     {:ok, watchdog} = :timer.apply_after(limit, __MODULE__, :stop_bootstrap, [self(), limit])

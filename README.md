@@ -54,7 +54,7 @@ Pass options next to `:name`. These are the main ones:
 | Option | Default | Description |
 | --- | --- | --- |
 | `:transport` | `Kadex.Transport.DistributedErlang` | How nodes [exchange messages](guides/transports.md). UDP is also included |
-| `:bootstrap` | the transport's own, if any | Function that returns the endpoints to join through. Only the default transport has its own |
+| `:bootstrap` | the transport's own, if any | Function that returns the endpoints or contacts to join through. Only the default transport has its own |
 | `:k` | `20` | Contacts per routing table bucket and per lookup. A higher `:k` survives more failures, at the cost of more traffic |
 | `:replication_factor` | `:k` | Copies of each value, up to `:k` |
 | `:replication_interval` | `:infinity` | How often nodes replace lost copies. Off by default |
@@ -78,12 +78,12 @@ end
 
 # Start a cluster of 50 nodes.
 [seed | peers] = for _ <- 1..50, do: start_node.()
-endpoint = Kadex.contact(seed).endpoint
-Enum.each(peers, &Kadex.join(&1, endpoint))
+contact = Kadex.contact(seed)
+Enum.each(peers, &Kadex.join(&1, contact))
 
 # Bootstrap a new node through an existing one.
 node = start_node.()
-Kadex.join(node, endpoint)
+Kadex.join(node, contact)
 #=> :ok
 
 # Store a value on the 20 nodes closest to its key.

@@ -139,10 +139,10 @@ defmodule Kadex.Options do
               type: {:or, [{:fun, 0}, :mfa, nil]},
               doc: """
               A function without arguments, or a `{module, function, args}` tuple, that
-              returns a list of endpoints. The node calls it when it starts and then
-              every `:bootstrap_interval`, and joins through each endpoint in turn.
-              Return few endpoints, since each one costs a full join, and pick them at
-              random, so that a split network heals. See
+              returns a list of endpoints or contacts. The node calls it when it starts
+              and then every `:bootstrap_interval`, and joins through each one in turn.
+              Return few, since each one costs a full join, and pick them at random, so
+              that a split network heals. See
               [How Kadex works](how-kadex-works.md#joining-and-staying-current).
 
               Defaults to the transport's own function when it has one, as

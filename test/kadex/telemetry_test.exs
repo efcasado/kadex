@@ -252,7 +252,7 @@ defmodule Kadex.TelemetryTest do
     endpoint = contact.endpoint
     second = start_node(id)
 
-    assert {:ok, ^contact} = Kadex.ping(second, endpoint)
+    assert {:ok, ^contact} = Kadex.ping(second, contact)
     assert_received {[:kadex, :ping, :start], _, %{node_id: ^id, ref: ref, endpoint: ^endpoint}}
     assert_received {[:kadex, :ping, :stop], %{duration: _}, %{ref: ^ref, result: {:ok, ^contact}}}
 

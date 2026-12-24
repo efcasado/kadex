@@ -51,13 +51,13 @@ defmodule Kadex.BootstrapTest do
     end)
   end
 
-  test "joins every endpoint, past its own and dead ones", %{peers: peers} do
+  test "joins every endpoint or contact, past its own and dead ones", %{peers: peers} do
     dead = start_node()
     GenServer.stop(dead)
     [first, second] = [start_node(), start_node()]
     node = start_node(bootstrap: fn -> list(peers) end)
 
-    register(peers, [node, dead, first, second])
+    register(peers, [node, dead, first, Kadex.contact(second)])
     eventually(fn -> knows?(node, first) and knows?(node, second) end)
   end
 
