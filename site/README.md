@@ -101,9 +101,9 @@ library's events are documented in the [telemetry guide](../guides/telemetry.md)
 - **The cluster starts empty.** Every node comes from the **+** in the header, so
   each join can be followed on its own. **Reset** empties the cluster again.
 - **Nodes join on their own.** Each node's `:bootstrap` option asks
-  `KadexSite.Network` for a node to join through. All but the first count as
-  joined once that run ends and they know a live node. Until then they start no
-  store operations.
+  `KadexSite.Network` for a node to join through, a random one that has joined.
+  All but the first count as joined once that run ends and they know a live node.
+  Until then they start no store operations.
 - **Stopping a node simulates a crash.** Nodes are killed, so they hand nothing
   over, and they are never restarted.
 - **Node IDs are deterministic.** They spread nodes around the ring and keep the
