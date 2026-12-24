@@ -5,7 +5,10 @@
 
 <img src="assets/logo/kadex-icon.svg" alt="Kadex logo" width="96">
 
-Kadex is a Kademlia distributed hash table library for Elixir.
+Kadex is a distributed hash table for Elixir, based on the
+[Kademlia paper](https://pdos.csail.mit.edu/~petar/papers/maymounkov-kademlia-lncs.pdf).
+It spreads expiring values across a network of nodes, with no central server.
+See [how it works](guides/how-kadex-works.md).
 
 ## Installation
 
@@ -21,59 +24,86 @@ end
 
 ## Usage
 
-Run a node under your application's supervisor:
+### In your application
 
 ```elixir
 children = [
-  {DNSCluster, query: "myapp.internal"},
   {Kadex, name: MyApp.DHT}
 ]
+
+Supervisor.start_link(children, strategy: :one_for_one)
 ```
 
-Nodes with the same name on connected Erlang nodes find each other, and join
-again after a restart or a network split. A node may still be alone just after
-it starts.
+Nodes with the same name find each other once your Erlang nodes are connected.
 
-A Phoenix app should also change a few defaults, or a deploy loses every value:
-see [Kadex in a Phoenix app](guides/phoenix.md).
+### Storing values
+
+| Function | Description |
+| --- | --- |
+| `Kadex.put/4` | Stores a binary on the nodes closest to its key. It expires after `:ttl`, 24 hours by default |
+| `Kadex.get/3` | Finds a value from any node |
+| `Kadex.delete/3` | Deletes a value, best effort, and blocks its key until the delete's own `:ttl` passes |
+
+`Kadex.ID.from_key/1` turns any binary into a key. Values can't be changed
+while they live, but putting the same value again extends its life.
+
+### Configuration
+
+Pass options next to `:name`. These are the main ones:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `:transport` | `Kadex.Transport.DistributedErlang` | How nodes [exchange messages](guides/transports.md). UDP is also included |
+| `:bootstrap` | the transport's own, if any | Function that returns the endpoints to join through. Only the default transport has its own |
+| `:k` | `20` | Contacts per routing table bucket and per lookup. A higher `:k` survives more failures, at the cost of more traffic |
+| `:replication_factor` | `:k` | Copies of each value, up to `:k` |
+| `:replication_interval` | `:infinity` | How often nodes replace lost copies. Off by default |
+| `:max_value_size` | `1_000` | Largest value, in bytes |
+| `:max_values` | `10_000` | Most entries a node holds, deletes included. A full node may evict values |
+| `:store` | `Kadex.Store.Map` | Where a node keeps its values. In memory by default |
+
+With the defaults, a rolling deploy loses every value. For small clusters and
+deploys, start from [these settings](guides/phoenix.md). `Kadex.start_link/1`
+documents every option.
+
+### Local cluster
+
+Run a whole network in one IEx session:
 
 ```elixir
-# Find the contacts closest to a target identifier, nearest first:
-contacts = Kadex.find_node(MyApp.DHT, target_id)
+start_node = fn ->
+  {:ok, node} = Kadex.start_link(transport: Kadex.Transport.LocalProcess)
+  node
+end
 
-# Values live on the nodes closest to their key, and expire unless the
-# publisher puts them again:
-key = Kadex.ID.from_key("users/42/avatar")
-{:ok, _count} = Kadex.put(MyApp.DHT, key, avatar_url, ttl: :timer.hours(1))
-{:ok, ^avatar_url} = Kadex.get(MyApp.DHT, key)
-{:ok, _count} = Kadex.delete(MyApp.DHT, key)
+# Start a cluster of 50 nodes.
+[seed | peers] = for _ <- 1..50, do: start_node.()
+endpoint = Kadex.contact(seed).endpoint
+Enum.each(peers, &Kadex.join(&1, endpoint))
+
+# Bootstrap a new node through an existing one.
+node = start_node.()
+Kadex.join(node, endpoint)
+#=> :ok
+
+# Store a value on the 20 nodes closest to its key.
+key = Kadex.ID.from_key("users/42/name")
+Kadex.put(node, key, "Ada", ttl: :timer.hours(1))
+#=> {:ok, 20}
+
+# Read and delete it from any other node.
+Kadex.get(seed, key)
+#=> {:ok, "Ada"}
+Kadex.delete(seed, key)
+#=> {:ok, 20}
+Kadex.get(node, key)
+#=> {:error, :not_found}
 ```
-
-By default, writes target `k` copies. Set `replication_factor: 3` on each
-node to target three copies while keeping the default lookup width of 20.
-[A value's life](guides/how-kadex-works.md#values) explains how puts, gets
-and deletes travel, and what a delete can and cannot reach.
-
-Kadex can also connect machines over UDP, or run a whole network in one VM for
-tests. [Transports](guides/transports.md) helps you choose a transport, set it
-up or build your own.
-
-## Guides
-
-- [How Kadex works](guides/how-kadex-works.md) follows a node through its
-  life and explains where Kadex departs from the Kademlia paper.
-- [Kadex in a Phoenix app](guides/phoenix.md) sets Kadex up in a cluster and
-  recommends settings for rolling deploys.
-- [Transports](guides/transports.md) compares the transports, sets each one up
-  and shows how to build your own.
-- [Telemetry](guides/telemetry.md) shows how to time a lookup and lists every
-  event.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, run
-the checks and open a pull request.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Distributed under the MIT License. See [LICENSE](https://github.com/efcasado/kadex/blob/main/LICENSE) for details.
+[MIT](https://github.com/efcasado/kadex/blob/main/LICENSE)
