@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { bootSettled, mockClipboard, nodeId, pointOnBand } from "./helpers.js";
+import { bootSettled, mockClipboard, nodeId, pointOnBand, settled } from "./helpers.js";
 
 test("selecting a node shows its buckets and copies the full ID", async ({ page }) => {
   await mockClipboard(page);
@@ -9,17 +9,21 @@ test("selecting a node shows its buckets and copies the full ID", async ({ page 
   const id = await nodeId(page, 1);
   await node.click();
   await expect(node).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".center-title")).toHaveText(`Node ${id.slice(0, 4)}`);
-  await expect(page.locator(".center-caption")).toHaveText("No keys");
+  await expect(page.locator("#focus-title")).toHaveText(`Node ${id.slice(0, 4)}`);
+  await expect(page.locator("#focus-caption")).toHaveText("No keys");
   await expect(page.locator("#stop-node")).toContainText(`Stop ${id.slice(0, 4)}`);
   await expect(page.locator(".band.is-filled").first()).toBeVisible();
+  await settled(page);
+  await expect(node).toHaveAttribute("transform", "translate(320 320)");
+  // The pointer is still where the node was, which selects no bucket.
+  await expect(page.locator(".band.is-hot")).toHaveCount(0);
   const contacts = page.getByRole("list", { name: "Contacts of the selected node" });
   await expect(contacts.getByRole("listitem").first()).toHaveText(/^Bucket 0: [0-9a-f]{4}/);
 
-  const copy = page.getByRole("button", { name: `Copy the full ID of node ${id.slice(0, 4)}` });
+  const copy = page.getByRole("button", { name: `Copy ID of node ${id.slice(0, 4)}` });
   await copy.click();
   await expect(page.locator("#copy-status")).toHaveText("Node ID copied");
-  await expect(page.locator(".center-caption")).toHaveText("ID copied");
+  await expect(page.locator("#focus-caption")).toHaveText("ID copied");
   expect(await page.evaluate(() => window.copiedId)).toBe(id);
   await copy.click();
   await expect(page.locator("#announcement")).toContainText(id);
@@ -44,10 +48,10 @@ test("nodes and buckets work from the keyboard", async ({ page }) => {
   const bucket = page.getByRole("button", { name: /^Bucket 0: / });
   await bucket.focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator(".center-title")).toHaveText("Bucket 0");
-  await expect(page.locator(".branch.is-hot")).not.toHaveCount(0);
+  await expect(page.locator("#focus-title")).toHaveText("Bucket 0");
+  await expect(page.locator(".node.is-hot")).not.toHaveCount(0);
   await expect(bucket).toBeFocused();
-  await expect(page.locator(".center-title")).toHaveText(/^Node /, { timeout: 4000 });
+  await expect(page.locator("#focus-title")).toHaveText(/^Node /, { timeout: 4000 });
 
   await page.keyboard.press("Escape");
   await expect(node).toHaveAttribute("aria-pressed", "false");
@@ -63,7 +67,6 @@ test("a stopped contact stays in red while the selected node lists it", async ({
 
   const node = page.locator('.node[data-key="1"]');
   await node.click();
-  await expect(page.locator(".branch.is-lost")).not.toHaveCount(0);
   await expect(page.locator("#routing-summary")).toContainText("stopped");
   // Stopped nodes otherwise fade after 25 seconds.
   await page.waitForTimeout(26_000);
@@ -74,7 +77,7 @@ test("a stopped contact stays in red while the selected node lists it", async ({
   await expect(stopped).toBeVisible();
 });
 
-test("only the branches to a node's contacts take a bucket color", async ({ page }) => {
+test("rings tell a node's contacts from waiting and unknown nodes", async ({ page }) => {
   await bootSettled(page);
   // With two contacts per bucket, a node cannot know everyone.
   await page.locator("#toggle-settings").click();
@@ -91,25 +94,43 @@ test("only the branches to a node's contacts take a bucket color", async ({ page
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await page.locator('.node[data-key="1"]').click();
   await expect(page.locator(".node.is-contact").first()).toBeVisible();
+  await expect(page.locator(".node.is-unknown")).not.toHaveCount(0);
+  await expect(page.locator(".node.is-waiting")).not.toHaveCount(0, { timeout: 30_000 });
 
-  const branches = await page.evaluate(() => {
-    const toBits = (id) => BigInt(`0x${id}`).toString(2).padStart(160, "0");
-    const contacts = [...document.querySelectorAll(".node.is-contact:not(.is-ghost) title")]
-      .map((title) => toBits(title.textContent.match(/[0-9a-f]{40}/)[0]));
-    return [...document.querySelectorAll(".branch:not(.is-path)")].map((branch) => ({
-      colored: branch.classList.contains("is-contact"),
-      leadsToContact: contacts.some((bits) => bits.startsWith(branch.dataset.prefix)),
-    }));
-  });
-  for (const { colored, leadsToContact } of branches) expect(colored).toBe(leadsToContact);
-  expect(branches.some(({ colored }) => colored)).toBe(true);
-  expect(branches.some(({ colored }) => !colored)).toBe(true);
-
-  await expect(page.locator(".branch.is-waiting")).not.toHaveCount(0, { timeout: 30_000 });
   const { x, y } = await pointOnBand(page, 0);
   await page.mouse.move(x, y);
-  await expect(page.locator(".center-title")).toHaveText("Bucket 0");
-  await expect(page.locator(".center-caption")).toContainText("2 of 2");
+  await expect(page.locator("#focus-title")).toHaveText("Bucket 0");
+  await expect(page.locator("#focus-caption")).toContainText("2 of 2");
   await page.mouse.move(5, 5);
-  await expect(page.locator(".center-title")).toHaveText(/^Node /);
+  await expect(page.locator("#focus-title")).toHaveText(/^Node /);
+});
+
+test("an operation centers its key, with the copies on the inner rings", async ({ page }) => {
+  await bootSettled(page);
+  await page.locator('.node[data-key="1"]').click();
+  await page.locator("#run").click();
+  await expect(page.locator("#announcement")).toContainText("stored", { timeout: 15_000 });
+  await expect(page.locator("#focus-title")).toHaveText("city");
+  await expect(page.locator("#focus-caption")).toHaveText("3 copies");
+  await expect(page.locator(".key-marker")).toBeVisible();
+  await settled(page);
+  const distances = await page.locator(".node").evaluateAll((nodes) => nodes.map((node) => {
+    const [x, y] = node.getAttribute("transform").match(/-?[\d.]+/g).map(Number);
+    return { copy: node.classList.contains("has-copy"), distance: Math.hypot(x - 320, y - 320) };
+  }));
+  const furthest = Math.max(...distances.filter(({ copy }) => copy).map(({ distance }) => distance));
+  for (const { copy, distance } of distances) if (!copy) expect(distance).toBeGreaterThan(furthest);
+
+  await page.getByRole("button", { name: "Back to the ring" }).click();
+  await expect(page.locator(".key-marker")).toHaveCount(0);
+  await expect(page.locator("#ring")).not.toHaveClass(/is-centered/);
+  await expect(page.locator(".center-caption")).toHaveText("city · 3 copies");
+});
+
+test("nodes jump to their places when motion is reduced", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await bootSettled(page);
+  const node = page.locator('.node[data-key="1"]');
+  await node.click();
+  expect(await node.getAttribute("transform")).toBe("translate(320 320)");
 });

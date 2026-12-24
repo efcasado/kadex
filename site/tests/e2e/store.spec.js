@@ -17,18 +17,16 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
   await expect(page.locator(".node.has-copy")).toHaveCount(3);
   const holderIds = () => page.locator(".node.has-copy").evaluateAll((nodes) => nodes.map((node) => node.dataset.key));
   const cityHolders = await holderIds();
-  await expect(page.locator(".center-title")).toHaveText("5 nodes");
-  await expect(page.locator(".center-caption")).toHaveText("city · 3 copies");
+  await expect(page.locator("#focus-title")).toHaveText("city");
+  await expect(page.locator("#focus-caption")).toHaveText("3 copies");
   await expect(page.locator(".node-count:visible")).toHaveCount(3);
   await expect(page.locator(".node.is-selected")).toHaveCount(0);
 
   const holder = page.locator(`.node[data-key="${cityHolders[0]}"]`);
   await holder.click();
-  await expect(page.locator(".center-caption")).toHaveText("city");
-  // The branches now show the node's buckets instead of the key.
-  await expect(page.locator(".key-marker")).toBeHidden();
-  await expect(page.locator(".branch.is-key, .branch.is-copy")).toHaveCount(0);
-  await expect(page.locator(".branch.is-path")).not.toHaveCount(0);
+  await expect(page.locator("#focus-caption")).toHaveText("city");
+  // The node takes the place of the key.
+  await expect(page.locator(".key-marker")).toHaveCount(0);
   if (process.env.CAPTURE === "1") {
     await expect(page.locator(".band.is-filled").first()).toBeVisible();
     await page.waitForTimeout(800);
@@ -79,7 +77,7 @@ test("delete leaves tombstones and get reports not found", async ({ page }) => {
   await run(page, "get");
   await expect(result).toContainText("not found");
   await holder.click();
-  await expect(page.locator(".center-caption")).toHaveText("1 tombstone");
+  await expect(page.locator("#focus-caption")).toHaveText("1 tombstone");
 });
 
 test("a local read sends no messages", async ({ page }) => {

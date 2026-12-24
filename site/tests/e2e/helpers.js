@@ -27,11 +27,25 @@ export async function nodeId(page, key) {
   return title.match(/[0-9a-f]{40}/)[0];
 }
 
-// The middle of a curved band is not the middle of its bounding box.
-export function pointOnBand(page, index) {
-  return page.locator(`.band[data-index="${index}"] .band-hit`).evaluate((path) => {
-    const { x, y } = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
-    return { x, y };
+export async function settled(page) {
+  const positions = () => page.locator(".node").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("transform")).join());
+  await expect(async () => {
+    const before = await positions();
+    await page.waitForTimeout(100);
+    expect(await positions()).toBe(before);
+  }).toPass();
+}
+
+// Any point where the ring is not covered by a node.
+export async function pointOnBand(page, index) {
+  await settled(page);
+  return page.locator(`.band[data-index="${index}"] .band-hit`).evaluate((circle) => {
+    const length = circle.getTotalLength();
+    for (let step = 0; step < 72; step += 1) {
+      const { x, y } = circle.getPointAtLength(length * step / 72).matrixTransform(circle.getScreenCTM());
+      if (document.elementFromPoint(x, y)?.closest(".band") === circle.parentNode) return { x, y };
+    }
+    return null;
   });
 }
 

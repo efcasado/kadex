@@ -161,26 +161,26 @@
 .band-hit {
   fill: none;
   stroke: transparent;
-  stroke-width: 44;
+  stroke-width: 36;
 }
 
 .band-arc {
   fill: none;
-  stroke: var(--bucket);
-  stroke-width: 5;
-  stroke-linecap: round;
-  opacity: 0.16;
+  stroke: rgb(255 255 255 / 60%);
+  stroke-width: 1.2;
+  opacity: 0.2;
   transition: opacity 240ms, stroke-width 240ms;
 }
 
 .band.is-filled .band-arc {
-  opacity: 0.7;
+  stroke: var(--bucket);
+  opacity: 0.45;
 }
 
 .band.is-hot .band-arc,
 .band:focus-visible .band-arc {
   opacity: 1;
-  stroke-width: 8;
+  stroke-width: 3;
 }
 
 .band:focus-visible .band-arc {
@@ -190,8 +190,11 @@
 .band-label {
   fill: var(--faint);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 10.5px;
   pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 7;
   transition: fill 200ms;
 }
 
@@ -200,92 +203,10 @@
   fill: var(--text);
 }
 
-/* Prefix tree. The disc behind the title is its root. */
-
-.tree-root {
-  fill: rgb(10 12 20 / 85%);
-  stroke: rgb(255 255 255 / 16%);
-}
-
-.branch {
-  fill: none;
-  stroke: rgb(255 255 255 / 20%);
-  stroke-width: 1.2;
-  stroke-linejoin: round;
-  animation: branch-in 500ms ease-out;
-  transition: stroke 240ms, stroke-width 240ms, opacity 240ms;
-}
-
-.branch.is-contact,
-.branch.is-waiting {
-  stroke: var(--bucket);
-  stroke-width: 1.8;
-  opacity: 0.75;
-}
-
-.branch.is-waiting {
-  stroke-dasharray: 3 4;
-}
-
-.branch.is-lost {
-  stroke: var(--danger);
-  stroke-width: 1.6;
-  stroke-dasharray: 3 4;
-  opacity: 0.75;
-}
-
-.branch.is-path {
-  stroke: var(--accent-bright);
-  stroke-width: 2.6;
-}
-
-.branch.is-copy {
-  stroke: color-mix(in srgb, var(--result) 60%, transparent);
-  stroke-width: 1.6;
-}
-
-.branch.is-key {
-  stroke: var(--result);
-  stroke-width: 2.6;
-}
-
-.is-focusing .branch:is(.is-contact, .is-waiting, .is-lost) {
-  opacity: 0.25;
-}
-
-.is-focusing .branch:is(.is-contact, .is-waiting, .is-lost).is-hot {
-  opacity: 1;
-  stroke-width: 2.8;
-}
-
 .key-marker {
   fill: var(--result);
   stroke: var(--bg);
   stroke-width: 2;
-}
-
-.center-copy {
-  cursor: pointer;
-  outline: none;
-}
-
-.center-copy rect {
-  fill: transparent;
-  stroke: transparent;
-}
-
-.center-copy text {
-  fill: var(--accent-bright);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.center-copy:hover text {
-  fill: var(--text);
-}
-
-.center-copy:focus-visible rect {
-  stroke: var(--accent-bright);
 }
 
 .center-title {
@@ -300,6 +221,59 @@
   font-family: var(--mono);
   font-size: 11.5px;
   letter-spacing: 0.06em;
+}
+
+.at-rest {
+  transition: opacity 300ms;
+}
+
+.is-centered .at-rest {
+  opacity: 0;
+}
+
+.focus-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 28px;
+  margin-bottom: var(--space-md);
+  font-size: var(--text-control);
+}
+
+.focus-line strong {
+  flex: none;
+  font-weight: 600;
+}
+
+.focus-line strong:empty {
+  display: none;
+}
+
+.focus-line span {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.focus-line button {
+  flex: none;
+  height: 28px;
+  padding: 0 var(--space-sm);
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--accent-bright);
+  background: transparent;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.focus-line button:hover {
+  color: var(--text);
 }
 
 .node {
@@ -338,7 +312,8 @@
   fill: #151a2a;
   stroke: rgb(255 255 255 / 30%);
   stroke-width: 1.2;
-  transition: fill 200ms, stroke 200ms;
+  stroke-opacity: var(--fade, 1);
+  transition: fill 200ms, stroke 200ms, stroke-opacity 240ms;
 }
 
 .node-count circle {
@@ -358,7 +333,9 @@
   fill: var(--text);
   font-size: 12px;
   font-weight: 650;
+  opacity: var(--fade, 1);
   pointer-events: none;
+  transition: opacity 240ms;
 }
 
 .node.is-joining .node-core {
@@ -373,6 +350,22 @@
 .node.is-contact .node-core {
   stroke: var(--bucket);
   stroke-width: 1.6;
+}
+
+.node.is-waiting .node-core {
+  stroke: var(--bucket);
+  stroke-width: 1.6;
+  stroke-dasharray: 3 3;
+}
+
+.node.is-stale .node-core {
+  stroke: var(--danger);
+}
+
+/* Fade the outline and label only, so that rings stay hidden behind nodes. */
+.node.is-unknown,
+.is-focusing .node:not(.is-hot, .is-selected) {
+  --fade: 0.35;
 }
 
 .node.has-copy .node-halo,
@@ -415,12 +408,11 @@
 .node.is-ghost {
   cursor: default;
   pointer-events: none;
-  opacity: 0.4;
-  animation: ghost-in 500ms ease-out;
+  --fade: 0.5;
 }
 
 .node.is-ghost .node-core {
-  fill: transparent;
+  fill: var(--bg);
   stroke: var(--danger);
   stroke-dasharray: 3 3;
 }
@@ -484,7 +476,7 @@
   .node-halo { r: 24px; }
   .node-count circle { r: 12px; }
   .node-count text { font-size: 14px; }
-  .center-caption, .center-copy text { font-size: 15px; }
+  .center-caption { font-size: 15px; }
   .ring-scale-label, .band-label { font-size: var(--text-control); }
 }
 
@@ -497,7 +489,6 @@
   .node-count text { font-size: 18px; }
   .center-title { font-size: 32px; }
   .center-caption { font-size: 18px; letter-spacing: 0; }
-  .center-copy text { font-size: 18px; }
   .ring-scale-label, .band-label { font-size: 17px; }
 }
 
@@ -524,4 +515,23 @@
   .is-dense .node-label { font-size: 19px; }
   .is-dense .node-core { r: 16px; }
   .is-dense .node-halo { r: 18px; }
+}
+
+/* Rings are 37 SVG units apart, and nodes on two of them can line up. */
+.is-centered .node-hit { rx: 26px; ry: 18px; }
+.is-centered .node-halo { r: 19px; }
+.is-centered .node.is-selected .node-core { r: 21px; }
+.is-centered .node.is-selected .node-halo { r: 27px; }
+
+@container (max-width: 580px) {
+  .is-centered .node:not(.is-selected) .node-core { r: 15px; }
+  .is-centered .node:not(.is-selected) .node-halo { r: 18px; }
+}
+
+@container (max-width: 440px) {
+  .is-centered { overflow: clip; }
+  .is-centered .topology { transform: scale(1.16); }
+  .is-centered .node-label { font-size: 18px; }
+  .is-centered .node-count circle { r: 11px; }
+  .is-centered .node-count text { font-size: 14px; }
 }

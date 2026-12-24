@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, nodeId, pointOnBand } from "./helpers.js";
+import { boot, bootSettled, nodeId, pointOnBand, settled } from "./helpers.js";
 
 test("boots with the default cluster and layout", async ({ page }) => {
   await boot(page);
@@ -107,7 +107,9 @@ test("layout holds across viewport sizes", async ({ page }) => {
     // Selecting a node changes the ring and nothing around it.
     expect(await page.locator(".stage-canvas").boundingBox()).toEqual(canvas);
     expect(await page.locator(".log-panel").boundingBox()).toEqual(events);
+    await settled(page);
     await firstNode.click();
+    await settled(page);
   }
 });
 
@@ -128,15 +130,23 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
   await page.locator("#run").click();
   await expect(page.locator("#announcement")).toContainText("stored", { timeout: 15_000 });
 
+  const overlaps = () => live.locator(".node-core").evaluateAll((cores) => {
+    const circles = cores.map((core) => core.getBoundingClientRect());
+    return circles.some((a, i) => circles.slice(i + 1).some((b) =>
+      Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2) < (a.width + b.width) / 2,
+    ));
+  });
+  const covered = () => live.evaluateAll((nodes) => nodes.filter((node) => {
+    const { x, y, width, height } = node.querySelector(".node-core").getBoundingClientRect();
+    return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".node") !== node;
+  }).map((node) => node.dataset.key));
+
+  await page.locator("#show-ring").click();
+  await settled(page);
+
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
-    const overlap = await live.locator(".node-core").evaluateAll((cores) => {
-      const circles = cores.map((core) => core.getBoundingClientRect());
-      return circles.some((a, i) => circles.slice(i + 1).some((b) =>
-        Math.hypot(a.x - b.x, a.y - b.y) < (a.width + b.width) / 2,
-      ));
-    });
-    expect(overlap, `node overlap at ${width}px`).toBe(false);
+    expect(await overlaps(), `node overlap at ${width}px`).toBe(false);
     const misses = await live.evaluateAll((nodes) => nodes.filter((node) => {
       const hit = node.querySelector(".node-hit");
       const matrix = hit.getScreenCTM();
@@ -148,11 +158,12 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
     expect(misses, `tap targets at ${width}px`).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     if (process.env.CAPTURE === "1" && width !== 320) {
-      if (width === 1440) await page.locator('.node[data-key="1"]').click();
-      await page.waitForTimeout(800);
+      await page.locator('.node[data-key="1"]').click();
+      await page.waitForTimeout(1200);
       const view = width === 1440 ? "desktop" : "mobile";
       await page.screenshot({ path: `docs/playground-32-${view}.png`, fullPage: true });
-      if (width === 1440) await page.locator('.node[data-key="1"]').click();
+      await page.locator('.node[data-key="1"]').click();
+      await settled(page);
     }
   }
 
@@ -161,11 +172,12 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
     await page.locator('.node[data-key="1"]').click();
     await expect(page.locator(".band.is-filled").first()).toBeVisible();
     for (let index = 0; index < await page.locator(".band").count(); index += 1) {
-      const { x, y } = await pointOnBand(page, index);
-      const hit = await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest(".band")?.dataset.index, [x, y]);
-      expect(hit, `bucket ${index} at ${width}px`).toBe(String(index));
+      expect(await pointOnBand(page, index), `bucket ${index} at ${width}px`).not.toBeNull();
     }
+    expect(await overlaps(), `overlap around a node at ${width}px`).toBe(false);
+    expect(await covered(), `tap targets around a node at ${width}px`).toEqual([]);
     await page.locator('.node[data-key="1"]').click();
+    await settled(page);
   }
 
   for (const width of [320, 430, 480]) {
@@ -183,6 +195,7 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
   const first = page.locator('.node[data-key="1"]');
   const original = await nodeId(page, 1);
   for (const key of [1, 2, 3]) {
+    await settled(page);
     await page.locator(`.node[data-key="${key}"]`).click();
     await page.locator("#stop-node").click();
     await add.click();

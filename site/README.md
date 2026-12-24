@@ -9,11 +9,11 @@ On desktop, the messages sit beside the ring. The
 
 ## Try it
 
-1. Press **Put** to store `Madrid` under `city`. A pink outline marks each
-   node holding a copy of `city`. The badge counts all live keys on that node.
+1. Press **Put** to store `Madrid` under `city`. The key moves to the center
+   as a pink diamond, with the closest nodes on the inner rings. A pink outline
+   marks each node holding a copy of `city`. The badge counts all live keys on that node.
    By default the playground targets up to three nodes by XOR distance, so they can be
-   far apart on the circle. A pink diamond marks the key's own ID, and pink
-   branches lead from the center to the key and its copies.
+   far apart once you press **Back** to return to the ring.
 2. Pick **Get** from the arrow beside **Put**, then press **Get**. The
    random node that starts the operation pulses. The value appears in
    **Messages**. The outlines show every holder, even when a node answers
@@ -105,34 +105,31 @@ expire. **Get** will then report a miss.
 ## Explore the network
 
 - **Node IDs.** The ring shows the first two hexadecimal digits of each
-  node's 160-bit ID. Messages and the center show four. Prefixes extend
+  node's 160-bit ID. Messages and the line below the ring show four. Prefixes extend
   when needed to distinguish nodes.
-- **The prefix tree.** The disc in the center is the root of a binary tree
-  over node IDs. Each level outwards adds one bit. IDs starting with 0 fill
-  the right half and those starting with 1 the left, and so on. A branch ends
-  at a node once no other node shares its prefix. The deeper two IDs split,
-  the smaller their XOR distance. Neighbors on the ring can still be far apart:
-  `7f` and `80` split at the root. Within a branch, lower bits decide which ID
-  is closer, so the tree shows the scale of a distance and not its exact value.
 - **The ring.** Each node sits at its ID's position on the ring. Packets
   and messages have one color per request: `ping` is amber, `find_node`
   violet, `find_value` cyan, `store` green and `delete` fuchsia. A reply has
   the color of its request and a hollow dot. Pink marks copies.
 - **[Select a node](docs/playground-selected.png).** Click or tap a node to
-  see its routing table on the ring. Its path to the root lights up, and the
-  branches to its contacts take the color of their bucket. Bucket arcs halve
-  in size towards the node.
-  - Solid branches lead to contacts, and dashed ones to nodes waiting for a
-    free slot. Red dashed branches lead to stale or stopped contacts. Gray
-    branches lead to nodes it has no contact for.
-  - Hover over a bucket arc to highlight its contacts and see how full it is.
-    Tapping it or pressing Enter highlights it for two seconds.
-  - The center names the keys the node holds, and **Copy ID** copies all 40
-    digits. If the browser blocks copying, the full ID appears in
+  move it to the center, with every other node around it by XOR distance.
+  Each ring is one bucket: the outer ring covers the far half of the ID
+  space, and each ring inwards half as much. Buckets 5 and up share the
+  inner ring. Nodes are evenly spaced on a ring, so their place along it says
+  nothing about which one is closer.
+  - Contacts have a solid outline, and nodes waiting for a free slot a dashed
+    one. Stale and stopped contacts are red. Faded nodes are ones it has no
+    contact for.
+  - Hover over a ring to highlight its contacts and see how full the bucket
+    is. Tapping it or pressing Enter highlights it for two seconds.
+  - The line below names the keys the node holds, and **Copy ID** copies all
+    40 digits. If the browser blocks copying, the full ID appears in
     **Messages** instead.
   - **Stop node** stops the selected node, and names it.
-  - Select the same node again, click the empty canvas or press Escape to
-    clear the selection. Store operations clear it too.
+  - Select the same node again, press **Back** or Escape, or click the empty
+    canvas to return to the ring.
+- **Follow a key.** A store operation moves its key to the center in the same
+  way, so lookups close in on the nodes that hold it.
 - **Maintenance.** After joins finish, the only traffic comes from Kadex
   maintenance and your store operations. A quiet ring is normal. Nodes check
   for idle buckets every quarter of the refresh interval and refresh them

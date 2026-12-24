@@ -4,7 +4,7 @@ import { createEventLog } from "./events.js";
 import { createRequestTracker } from "./messages.js";
 import { Popcorn } from "@swmansion/popcorn";
 import { enableIsolation } from "./pages.js";
-import { createRing, nodePrefixes } from "./ring.js";
+import { createRing, nodePrefixes, ringOf } from "./ring.js";
 
 const INITIAL_NODES = 5;
 const JOIN_STAGGER_MS = 450;
@@ -20,6 +20,10 @@ const elements = {
   settingsNote: byId("settings-note"),
   bootMessage: byId("boot-message"),
   routingSummary: byId("routing-summary"),
+  focusTitle: byId("focus-title"),
+  focusCaption: byId("focus-caption"),
+  copyId: byId("copy-id"),
+  showRing: byId("show-ring"),
   copyStatus: byId("copy-status"),
 };
 
@@ -38,6 +42,9 @@ const state = {
   popcorn: null,
   snapshot: { nodes: [], count: 0, max_nodes: 0 },
   selected: null,
+  // The last operation's key stays in the center until dismissed.
+  keyCentered: false,
+  buckets: [],
   identities: [],
   labels: new Map(),
   busy: true,
@@ -52,7 +59,6 @@ const state = {
 const ring = createRing(byId("ring"), {
   onSelect: selectNode,
   onBand: (band, index) => linkToRing(band, { index }),
-  onCopy: copyNodeId,
 });
 const store = createStore({ run: runStore });
 const events = createEventLog({
@@ -126,38 +132,58 @@ function describeKey(record) {
 function updateSelection() {
   const node = nodeByKey(state.selected);
   const record = store.active;
-  ring.updateSelection(state.selected);
-  const keys = liveKeysByNode(store.records);
-  ring.setData(record, keys);
-  if (node) {
-    const label = labelForKey(node.key);
-    const caption = state.copied ? "ID copied" : node.joining ? "Joining…" : describeHoldings(store.records, node.key);
-    ring.setCenter(`Node ${label}`, caption, `Copy the full ID of node ${label}`);
-  } else if (state.snapshot.count) {
-    const count = state.snapshot.count;
-    ring.setCenter(count === 1 ? "1 node" : `${count} nodes`, record ? describeKey(record) : "Select a node to inspect");
-  } else {
-    ring.setCenter("No nodes", "Add a node to start");
-  }
+  ring.setFocus(state.selected, state.keyCentered ? record.id : null);
+  ring.setData(record, liveKeysByNode(store.records));
+  const count = state.snapshot.count;
+  ring.setCenter(
+    count === 0 ? "No nodes" : count === 1 ? "1 node" : `${count} nodes`,
+    count === 0 ? "Add a node to start" : record ? describeKey(record) : "Kademlia ID space",
+  );
+  updateFocus(node, record);
+}
+
+// The line below the ring describes what is in the center.
+function updateFocus(node, record) {
+  const bucket = highlighted?.dataset.index;
+  const [title, caption] = node && bucket !== undefined ? describeRing(Number(bucket))
+    : node ? [`Node ${labelForKey(node.key)}`, describeNode(node)]
+    : state.keyCentered ? [shortName(record.name), describeCopies(record)]
+    : ["", state.snapshot.count ? "Select a node to see its contacts" : ""];
+  elements.focusTitle.textContent = title;
+  elements.focusCaption.textContent = caption;
+  elements.copyId.hidden = !node;
+  if (node) elements.copyId.setAttribute("aria-label", `Copy ID of node ${labelForKey(node.key)}`);
+  elements.showRing.hidden = !node && !state.keyCentered;
+}
+
+function describeNode(node) {
+  if (state.copied) return "ID copied";
+  return node.joining ? "Joining…" : describeHoldings(store.records, node.key);
+}
+
+// The inner ring can hold more than one bucket.
+function describeRing(index) {
+  const buckets = state.buckets.filter((bucket) => ringOf(bucket.index) === index);
+  if (buckets.length < 2) return [`Bucket ${buckets[0]?.index ?? index}`, buckets[0]?.summary ?? "empty"];
+  const total = (list) => buckets.reduce((sum, bucket) => sum + bucket[list].length, 0);
+  const waiting = total("replacements");
+  return [`Buckets ${index} and up`, `${total("contacts")} contacts${waiting ? ` · ${waiting} waiting` : ""}`];
 }
 
 function clearSelection() {
   state.selected = null;
+  state.keyCentered = false;
   state.inspectionSequence += 1;
   clearCopied();
-  showBuckets(null, []);
+  showBuckets(null);
   updateSelection();
   updateControls();
 }
 
 function applySnapshot(snapshot) {
   state.snapshot = snapshot;
+  if (state.selected !== null && !nodeByKey(state.selected)) clearSelection();
   ring.render(snapshot);
-
-  if (state.selected !== null && !nodeByKey(state.selected)) {
-    clearSelection();
-  }
-
   updateSelection();
   updateControls();
 }
@@ -200,6 +226,7 @@ function clearHighlight() {
   highlighted.classList.remove("is-highlighted");
   highlighted = null;
   ring.highlight();
+  updateFocus(nodeByKey(state.selected), store.active);
 }
 
 // Each preview also works on tap or keyboard activation. A timed preview
@@ -211,9 +238,11 @@ function linkToRing(target, selection) {
     target.classList.add("is-highlighted");
     if (target.dataset.request) events.pair(target.dataset.request, true);
     ring.highlight(selection);
+    updateFocus(nodeByKey(state.selected), store.active);
   }
-  target.addEventListener("pointerenter", (event) => {
-    if (event.pointerType === "mouse") show();
+  // Rings and rows also move under a still pointer, which means nothing.
+  target.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "mouse" && highlighted !== target) show();
   });
   target.addEventListener("pointerleave", (event) => {
     if (event.pointerType === "mouse" && highlighted === target) clearHighlight();
@@ -242,12 +271,13 @@ function describeBucket({ index, contacts, replacements }, k) {
   };
 }
 
-function showBuckets(id, buckets) {
-  ring.setBuckets(id, buckets);
+// Pass null without a routing table to show.
+function showBuckets(buckets) {
+  state.buckets = buckets ?? [];
+  ring.setBuckets(buckets);
   if (highlighted && !highlighted.isConnected) clearHighlight();
-  // The ring leaves out the deepest buckets, so list them all here.
-  elements.routingSummary.replaceChildren(...buckets.map(({ description }) => element("li", "", description)));
-  elements.routingSummary.hidden = id === null;
+  elements.routingSummary.replaceChildren(...state.buckets.map(({ description }) => element("li", "", description)));
+  elements.routingSummary.hidden = buckets === null;
 }
 
 async function callNetwork(request) {
@@ -271,8 +301,9 @@ async function refreshInspection({ quiet = true } = {}) {
   try {
     const payload = await callNetwork(["inspect", key]);
     if (sequence !== state.inspectionSequence || key !== state.selected) return;
-    const { node, buckets, k } = payload.inspection;
-    showBuckets(node.id, buckets.map((bucket) => describeBucket(bucket, k)));
+    const { buckets, k } = payload.inspection;
+    showBuckets(buckets.map((bucket) => describeBucket(bucket, k)));
+    updateSelection();
   } catch (error) {
     if (!quiet && sequence === state.inspectionSequence) events.error(error.message);
   }
@@ -304,8 +335,10 @@ function handleNodeEvent({ change, node, bootstrap }) {
 function handleProtocolEvent(event) {
   if (event?.type === "operation") {
     store.start(event);
-    ring.showOperation(event.key);
     clearSelection();
+    state.keyCentered = true;
+    updateSelection();
+    ring.showOperation(event.key);
   }
   if (event?.type === "entry") {
     store.entry(event);
@@ -328,9 +361,10 @@ async function selectNode(key) {
   }
 
   state.selected = key;
+  state.keyCentered = false;
   clearHighlight();
   clearCopied();
-  showBuckets(null, []);
+  showBuckets(null);
   updateSelection();
   updateControls();
   await refreshInspection({ quiet: false });
@@ -435,10 +469,14 @@ async function boot() {
   }
 }
 
+function isCentered() {
+  return state.selected !== null || state.keyCentered;
+}
+
 function dismissSelection() {
   const node = byId("ring").querySelector(".node.is-selected");
   clearSelection();
-  node?.focus();
+  (node ?? byId("run")).focus({ preventScroll: true });
 }
 
 function settingsOpen() {
@@ -465,14 +503,16 @@ for (const event of ["pointerdown", "focusin"]) {
 elements.stopNode.addEventListener("click", stopNode);
 elements.reset.addEventListener("click", resetNetwork);
 byId("ring").addEventListener("click", (event) => {
-  if (state.selected !== null && !event.target.closest(".node")) dismissSelection();
+  if (isCentered() && !event.target.closest(".node")) dismissSelection();
 });
+elements.copyId.addEventListener("click", copyNodeId);
+elements.showRing.addEventListener("click", dismissSelection);
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   if (settingsOpen()) {
     setSettingsOpen(false);
     elements.toggleSettings.focus({ preventScroll: true });
-  } else if (state.selected !== null) {
+  } else if (isCentered()) {
     dismissSelection();
   }
 });

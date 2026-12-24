@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { bootSettled, choose, pointOnBand } from "./helpers.js";
+import { bootSettled, choose, pointOnBand, settled } from "./helpers.js";
 
 test.describe("phone interactions", () => {
   test.use({ hasTouch: true, viewport: { width: 375, height: 667 } });
@@ -15,12 +15,13 @@ test.describe("phone interactions", () => {
     await expect(page.locator("#log .is-paired")).toHaveCount(0, { timeout: 4000 });
     await expect(page.locator(".node.is-hot")).toHaveCount(0);
 
+    await settled(page);
     await page.locator(".node.has-copy").first().tap();
     await expect(page.locator(".band").first()).toBeVisible();
     const { x, y } = await pointOnBand(page, 0);
     await page.touchscreen.tap(x, y);
     await expect(page.locator(".band.is-hot")).toHaveCount(1);
-    await expect(page.locator(".center-title")).toHaveText("Bucket 0");
+    await expect(page.locator("#focus-title")).toHaveText("Bucket 0");
     await expect(page.locator(".band.is-hot")).toHaveCount(0, { timeout: 4000 });
     await choose(page, "get");
     await expect(run).toHaveText("Get");

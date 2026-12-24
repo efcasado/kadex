@@ -196,7 +196,7 @@ code {
 
 .workspace {
   /* Keep the newest event in view on shorter desktop screens. */
-  --ring-size: clamp(430px, 100vh - 322px, 740px);
+  --ring-size: clamp(430px, 100vh - 358px, 740px);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
