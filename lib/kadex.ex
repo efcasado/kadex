@@ -10,7 +10,7 @@ defmodule Kadex do
 
       iex> {:ok, first} = Kadex.start_link(transport: Kadex.Transport.LocalProcess)
       iex> {:ok, second} = Kadex.start_link(transport: Kadex.Transport.LocalProcess)
-      iex> Kadex.join(second, Kadex.contact(first).endpoint)
+      iex> Kadex.join(second, Kadex.contact(first))
       :ok
       iex> Kadex.find_node(first, Kadex.contact(second).id) == [Kadex.contact(second)]
       true
@@ -30,7 +30,7 @@ defmodule Kadex do
       ]
 
   Over another transport, give the node a `:bootstrap` function that returns
-  endpoints to join through:
+  endpoints or contacts to join through:
 
       children = [
         {Kadex,
@@ -116,9 +116,13 @@ defmodule Kadex do
   end
 
   @doc """
-  Joins the network through the node at `endpoint`.
+  Joins the network through a peer, given as a contact or as an endpoint.
 
-  Pings the endpoint, then looks up the node's own identifier, which fills
+  Only a contact's endpoint is used: whichever node answers there will do, so
+  a contact still works after its node restarts with a new identifier, as long
+  as the endpoint stays the same.
+
+  Pings the peer, then looks up the node's own identifier, which fills
   its nearby buckets. Then it looks up a random identifier in every bucket
   farther away than the closest neighbor found, which fills the far buckets
   and makes the node known across the network. In a network of `n` nodes
@@ -126,7 +130,7 @@ defmodule Kadex do
 
   Joining runs in the caller. Returns `{:error, :unreachable}` when the ping
   times out or no node answers the lookup of the node's own identifier, and
-  `{:error, :own_endpoint}` when the node at `endpoint` has this node's
+  `{:error, :own_endpoint}` when the node that answers has this node's
   identifier. Raises in the caller when the endpoint or the timeout is
   invalid.
 
@@ -136,9 +140,13 @@ defmodule Kadex do
       ping, in milliseconds. It must exceed the request timeout. Defaults to
       10,000.
   """
-  @spec join(GenServer.server(), Transport.endpoint(), timeout: pos_integer()) ::
+  @spec join(GenServer.server(), Contact.t() | Transport.endpoint(), timeout: pos_integer()) ::
           :ok | {:error, :unreachable | :own_endpoint}
-  def join(node, endpoint, opts \\ []) when is_list(opts) do
+  def join(node, contact_or_endpoint, opts \\ [])
+
+  def join(node, %Contact{endpoint: endpoint}, opts), do: join(node, endpoint, opts)
+
+  def join(node, endpoint, opts) when is_list(opts) do
     [timeout: timeout] = Keyword.validate!(opts, timeout: @default_timeout)
     local = lookup_info!(node, timeout)
 
@@ -327,24 +335,31 @@ defmodule Kadex do
   end
 
   @doc """
-  Pings the node at `endpoint` and returns its contact.
+  Pings a peer, given as a contact or as an endpoint, and returns the contact
+  that answered.
 
-  Any identifier may answer, so this also finds the identifier of a node
-  known only by its endpoint. The node upserts the contact that answers and
-  resets its failures, but a ping that fails counts none, since it names an
-  endpoint rather than a contact. Returns `{:error, :timeout}` when no reply
-  arrives within the node's request timeout, or at once when the transport
-  cannot deliver the ping. Raises in the caller when the endpoint is
-  invalid for the node's transport.
+  Only a contact's endpoint is used, and any identifier may answer. So this
+  also finds the identifier of a node known only by its endpoint, and returns
+  another contact than the one given when another node now answers there.
+
+  The node upserts the contact that answers and resets its failures, but a
+  ping that fails counts none, even against a contact you pass. Returns
+  `{:error, :timeout}` when no reply arrives within the node's request
+  timeout, or at once when the transport cannot deliver the ping. Raises in
+  the caller when the endpoint is invalid for the node's transport.
 
   ## Options
 
     * `:timeout` - how long the caller waits for the node, in milliseconds.
       It should exceed the node's request timeout. Defaults to 5,000.
   """
-  @spec ping(GenServer.server(), Transport.endpoint(), timeout: pos_integer()) ::
+  @spec ping(GenServer.server(), Contact.t() | Transport.endpoint(), timeout: pos_integer()) ::
           {:ok, Contact.t()} | {:error, :timeout}
-  def ping(node, endpoint, opts \\ []) when is_list(opts) do
+  def ping(node, contact_or_endpoint, opts \\ [])
+
+  def ping(node, %Contact{endpoint: endpoint}, opts), do: ping(node, endpoint, opts)
+
+  def ping(node, endpoint, opts) when is_list(opts) do
     [timeout: timeout] = Keyword.validate!(opts, timeout: @default_ping_timeout)
     validate_timeout!(timeout)
     deadline = System.monotonic_time(:millisecond) + timeout

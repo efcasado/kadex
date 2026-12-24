@@ -18,6 +18,16 @@ defmodule Kadex.Server.LookupsTest do
       assert node |> table() |> RoutingTable.closest_to(id(1)) == [contact(id(1), self())]
     end
 
+    test "takes a contact, and returns the one that answers at its endpoint", %{node: node, node_id: node_id} do
+      restarted = contact(id(1), self())
+      task = Task.async(fn -> Kadex.ping(node, restarted) end)
+
+      assert_node_sent(node, {request_id, ^node_id, :ping})
+      send_as(self(), node, {request_id, id(2), :pong})
+
+      assert Task.await(task) == {:ok, contact(id(2), self())}
+    end
+
     test "times out when the reply comes from another endpoint" do
       node = start_node(request_timeout: 100)
       other = start_peer()
@@ -40,6 +50,10 @@ defmodule Kadex.Server.LookupsTest do
     test "raises in the caller for an invalid endpoint or timeout", %{node: node} do
       assert_raise ArgumentError, "invalid transport endpoint", fn ->
         Kadex.ping(node, "not a pid")
+      end
+
+      assert_raise ArgumentError, "invalid transport endpoint", fn ->
+        Kadex.ping(node, contact(id(1), "not a pid"))
       end
 
       assert_raise ArgumentError, fn -> Kadex.ping(node, self(), timeout: 0) end
@@ -265,8 +279,20 @@ defmodule Kadex.Server.LookupsTest do
       assert_raise ArgumentError, fn -> Kadex.join(node, self(), deadline: 1) end
     end
 
-    test "refuses its own endpoint", %{node: node} do
-      assert Kadex.join(node, Kadex.contact(node).endpoint) == {:error, :own_endpoint}
+    test "joins through a contact whose node restarted with another identifier" do
+      peer = start_supervised!({Kadex, transport: LocalProcess}, id: :peer)
+      newcomer = start_supervised!({Kadex, transport: LocalProcess}, id: :newcomer)
+      saved = %{Kadex.contact(peer) | id: ID.new()}
+
+      assert Kadex.join(newcomer, saved) == :ok
+      assert Kadex.find_node(newcomer, saved.id) == [Kadex.contact(peer)]
+    end
+
+    test "refuses its own contact or endpoint", %{node: node} do
+      contact = Kadex.contact(node)
+
+      assert Kadex.join(node, contact) == {:error, :own_endpoint}
+      assert Kadex.join(node, contact.endpoint) == {:error, :own_endpoint}
       assert node |> table() |> RoutingTable.closest_to(@target) == []
     end
   end

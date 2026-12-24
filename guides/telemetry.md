@@ -25,7 +25,7 @@ alias Kadex.Transport.LocalProcess
 
 {:ok, first} = Kadex.start_link(transport: LocalProcess)
 {:ok, second} = Kadex.start_link(transport: LocalProcess)
-{:ok, peer} = Kadex.ping(first, Kadex.contact(second).endpoint)
+{:ok, peer} = Kadex.ping(first, Kadex.contact(second))
 node_id = Kadex.contact(first).id
 handler_id = make_ref()
 
@@ -119,8 +119,9 @@ a ping is `:ping`, and its reason is one of:
 the node's `:request_timeout`.
 
 - **Measurements** include `:duration`, the elapsed time since the send.
-- **Metadata** includes `:contact`, `:type` and `:request_id`. A ping to a
-  bare endpoint has no known contact, so `:contact` is `nil`.
+- **Metadata** includes `:contact`, `:type` and `:request_id`. `Kadex.ping/3`
+  and `Kadex.join/3` ping an endpoint, even when you pass a contact, so
+  `:contact` is `nil` for those pings.
 
 ## Routing table
 
@@ -189,10 +190,10 @@ doesn't respond, `[:kadex, :lookup, :exception]` fires instead, as in
 `Kadex.join/3` emits `[:kadex, :join, :start]` and `[:kadex, :join, :stop]`,
 and `Kadex.ping/3` emits `[:kadex, :ping, :start]` and `[:kadex, :ping, :stop]`.
 They start once the timeout is valid and the node has answered. Their metadata
-includes `:ref` and the `:endpoint`. The stop event adds the `:duration` to its
-measurements and what the call returned as `:result`. As for lookups, an
-`:exception` event replaces the stop event if the call raises or exits after
-its start.
+includes `:ref` and the `:endpoint`, which is the contact's when you pass one.
+The stop event adds the `:duration` to its measurements and what the call
+returned as `:result`. As for lookups, an `:exception` event replaces the stop
+event if the call raises or exits after its start.
 
 A join spans its first ping and all its lookups, which emit lookup events of
 their own. Its ping emits no ping events. Neither do the pings a node sends to

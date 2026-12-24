@@ -27,17 +27,17 @@ No transport guarantees delivery. A node that gets no reply within its
 
 ## Finding peers
 
-A node needs the endpoint of at least one peer to join a network. It gets
-endpoints from its `:bootstrap` function, or from the transport if you don't
+A node needs the endpoint or contact of at least one peer to join a network. It
+gets them from its `:bootstrap` function, or from the transport if you don't
 set one and the transport can discover peers.
 
-The node joins through those endpoints when it starts and then every
+The node joins through those peers when it starts and then every
 `:bootstrap_interval`, 30 seconds by default, or about every second while it
 knows nobody. So it finds peers that start later, joins again after a restart,
 and heals after a network split. The supervisor doesn't wait for the first run,
 so a node may still be alone just after it starts.
 
-Each endpoint costs a full join on every run, so return few, picked at random.
+Each peer costs a full join on every run, so return few, picked at random.
 Without a `:bootstrap` function or a transport that discovers peers, call
 `Kadex.join/3` yourself.
 
@@ -123,7 +123,7 @@ alias Kadex.Transport.LocalProcess
   end
 
 Enum.each(rest, fn node ->
-  :ok = Kadex.join(node, Kadex.contact(first).endpoint)
+  :ok = Kadex.join(node, Kadex.contact(first))
 end)
 
 contacts = Kadex.find_node(Enum.random(nodes), Kadex.ID.new())
@@ -309,7 +309,7 @@ test "nodes join and share values" do
   first = start_supervised!({Kadex, opts}, id: :first)
   second = start_supervised!({Kadex, opts}, id: :second)
 
-  assert Kadex.join(second, Kadex.contact(first).endpoint) == :ok
+  assert Kadex.join(second, Kadex.contact(first)) == :ok
   assert Kadex.find_node(first, Kadex.contact(second).id) == [Kadex.contact(second)]
 
   key = Kadex.ID.from_key("greeting")

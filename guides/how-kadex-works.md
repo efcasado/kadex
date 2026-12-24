@@ -346,10 +346,10 @@ passes the one it already holds.
 
 ## Joining and staying current
 
-A new node knows nobody. `Kadex.join/3` gives it one endpoint to start from,
+A new node knows nobody. `Kadex.join/3` gives it one peer to start from,
 and follows the paper (§2.3):
 
-1. Ping the bootstrap endpoint, which puts its node in the table.
+1. Ping that peer, which puts the node that answers in the table.
 2. Look up the node's own identifier. This fills the buckets near it and
    introduces the node to its future neighbors.
 3. Look up a random identifier in every bucket farther away than its closest
@@ -368,17 +368,17 @@ step.
 
 A refresh only reaches nodes connected to the ones already known. To find the
 network in the first place, and again after a restart or a split, a node needs
-a `:bootstrap` function that returns endpoints. `DistributedErlang` brings its
+a `:bootstrap` function that returns peers. `DistributedErlang` brings its
 own, which picks up to three random connected nodes that run Kadex. The node
 calls the function when it starts and then every `:bootstrap_interval`, or
-about every second while it knows nobody, and joins through each endpoint. It
+about every second while it knows nobody, and joins through each peer. It
 keeps no record of earlier runs: a peer that wasn't ready is simply tried
 again. After a split, joining through a node on the other side links the two
 halves, so the function should pick peers at random. With small buckets this
 can take several runs, because a peer whose bucket is full doesn't get a slot.
 
 Each join repeats those `log2(n)` lookups even when nothing is wrong. Return
-few endpoints per run, or raise the interval, to keep that traffic down.
+few peers per run, or raise the interval, to keep that traffic down.
 
 ## When a bucket is full
 
