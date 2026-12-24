@@ -141,10 +141,7 @@
               <button type="button" id="show-ring" hidden>Back</button>
               <div class="focus-row">
                 <strong id="focus-title"></strong>
-                <button type="button" id="copy-id" title="Copy ID" hidden>
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1"/></svg>
-                </button>
-                <div class="node-actions" id="node-actions" role="group" aria-label="Store operations" hidden>
+                <div class="node-actions" id="node-actions" role="group" hidden>
                   <button type="button" data-action="put" aria-expanded="false" aria-controls="store-form" title="Store a value" disabled>Put</button>
                   <button type="button" data-action="get" aria-expanded="false" aria-controls="store-form" title="Read a value" disabled>Get</button>
                   <button type="button" data-action="delete" aria-expanded="false" aria-controls="store-form" title="Mark a key as deleted" disabled>Delete</button>
@@ -180,7 +177,6 @@
               </div>
             </div>
             <ul class="sr-only" id="routing-summary" aria-label="Contacts of the selected node" hidden></ul>
-            <span class="sr-only" id="copy-status" role="status"></span>
             <span class="sr-only" id="ring-status" role="status"></span>
           </section>
 

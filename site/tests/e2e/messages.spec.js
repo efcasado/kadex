@@ -30,7 +30,7 @@ test("a sending node flashes in its message's color and keeps its label readable
   await run(page, "put");
   const source = await page.locator("#log .log-row", { hasText: "store" }).first().locator(".log-source").textContent();
   const sender = page.locator(".node", { has: page.locator(".is-sending .kind-store:not(.is-reply)") });
-  await expect(sender.locator(".node-label")).toHaveText(source.slice(0, 2));
+  await expect(sender.locator(".node-label")).toHaveText(source);
 
   const flashes = await page.locator(".node:not(.is-selected)").first().evaluate((node) => {
     const canvas = document.createElement("canvas").getContext("2d");

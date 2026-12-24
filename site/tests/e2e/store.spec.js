@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { addNodes, boot, bootSettled, capture, choose, openKey, ready, run, collectErrors, mockClipboard } from "./helpers.js";
+import { addNodes, boot, bootSettled, capture, choose, openKey, ready, run, collectErrors } from "./helpers.js";
 
 const totalCopies = (page) => page.locator(".node-count:visible").evaluateAll((badges) =>
   badges.reduce((sum, badge) => sum + Number(badge.querySelector("text").textContent), 0),
@@ -7,7 +7,6 @@ const totalCopies = (page) => page.locator(".node-count:visible").evaluateAll((b
 
 test("put stores copies on the closest nodes and get retrieves them", async ({ page }) => {
   const errors = collectErrors(page);
-  await mockClipboard(page);
   await bootSettled(page);
   await expect(page.locator(".node")).toHaveCount(5);
   await expect(page.locator("#boot-message")).toBeHidden();

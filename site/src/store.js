@@ -139,6 +139,7 @@ export function createStore({ run }) {
     if (label !== source || disabled) close();
     source = label;
     actions.hidden = label === null;
+    actions.setAttribute("aria-label", `Operations of node ${label}`);
     for (const button of buttons) button.disabled = disabled;
   }
 

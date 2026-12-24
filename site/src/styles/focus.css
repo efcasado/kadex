@@ -23,7 +23,7 @@
 }
 
 /* Without anything in the center, the only line is in the middle. */
-.focus-row:has(> strong:empty) {
+.focus-row:has(> strong:empty + .node-actions[hidden]) {
   display: none;
 }
 
@@ -32,7 +32,7 @@
   font-weight: 600;
 }
 
-.focus-row > span:empty {
+.focus-row > :is(strong, span):empty {
   display: none;
 }
 
@@ -75,33 +75,6 @@
   padding: 0;
   overflow: hidden;
   clip-path: inset(50%);
-}
-
-#copy-id {
-  display: flex;
-  flex: none;
-  align-items: center;
-  height: 28px;
-  margin: 0 var(--space-xs) 0 -4px;
-  padding: 0 var(--space-sm);
-  border: none;
-  border-radius: var(--radius-sm);
-  color: var(--faint);
-  background: transparent;
-  cursor: pointer;
-}
-
-#copy-id:hover {
-  color: var(--text);
-}
-
-.focus-row svg {
-  width: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* Swipe or scroll to see more keys than fit. */

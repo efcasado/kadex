@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { addNodes, boot, bootSettled, choose, mockClipboard, nodeId, run } from "./helpers.js";
+import { addNodes, boot, bootSettled, choose, nodeId, run } from "./helpers.js";
 
 // Keeps every toast, however slow the machine is.
 function holdToasts(page) {
@@ -90,26 +90,21 @@ test("three toasts show at most, and a result doesn't push out a failure", async
 });
 
 test("failures stay until closed, and results don't push them out", async ({ page }) => {
-  await mockClipboard(page);
   await bootSettled(page);
   const failure = page.locator(".toast.is-error");
-  const id = await nodeId(page, 1);
-  await page.locator('.node[data-key="1"]').click();
-  // The mock only copies once.
-  const copy = page.locator("#copy-id");
-  await copy.click();
-  await copy.click();
-  await expect(failure).toHaveText(`Couldn’t copy. The full ID is ${id}`);
+  await run(page, "put");
+  await run(page, "put", { value: "London" });
+  await expect(failure).toHaveText("“city” already has another value. Try a new key.");
   await addNodes(page, 4);
   await expect(page.locator(".toast:not(.is-error)")).toHaveCount(0, { timeout: 10_000 });
-  // The ID can be selected, so a click on it does nothing.
+  // Its text can be selected, so a click on it does nothing.
   await failure.locator(".toast-text").click();
   await expect(failure).toHaveCount(1);
 
   // An open form stays open, and the keyboard returns to it.
   await choose(page, "put");
   await page.locator("#store-value").focus();
-  const close = failure.getByRole("button", { name: /^Close: Couldn’t copy/ });
+  const close = failure.getByRole("button", { name: /^Close: “city” already/ });
   await close.focus();
   await page.keyboard.press("Enter");
   await expect(failure).toHaveCount(0);
