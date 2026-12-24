@@ -66,7 +66,7 @@ defmodule Kadex.Maintenance do
   end
 
   defp repair(local, key, timeout) do
-    if write = Node.entry(local.pid, key), do: Operation.repair(local, key, write, timeout)
+    with {:ok, entry} <- Node.entry(local.pid, key), do: Operation.repair(local, key, entry, timeout)
   end
 
   # Ten seconds, or two request timeouts if that is longer.

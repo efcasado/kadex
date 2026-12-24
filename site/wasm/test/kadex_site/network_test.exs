@@ -286,7 +286,7 @@ defmodule KadexSite.NetworkTest do
       for {_, node} <- :sys.get_state(@network).nodes do
         store = :sys.get_state(node.pid).store
 
-        assert {:ok, {:value, "Madrid", %Kadex.Store.Expiry{} = expiry}} =
+        assert {:ok, {{:value, "Madrid"}, %Kadex.Store.Expiry{} = expiry}} =
                  store.backend.get(store.backend_state, Kadex.ID.from_key("city"))
 
         expiry.unix_ms

@@ -5,6 +5,7 @@ defmodule Kadex.Telemetry do
   # built only when a handler is attached.
 
   alias Kadex.ID
+  alias Kadex.Message
   alias Kadex.RoutingTable
 
   # Runs a lookup, or a write with its lookup. `fun` returns the result and
@@ -70,11 +71,20 @@ defmodule Kadex.Telemetry do
     end)
   end
 
-  defp message_metadata(endpoint, message) when tuple_size(message) >= 2 and is_atom(elem(message, 0)) do
-    %{endpoint: endpoint, type: elem(message, 0), request_id: elem(message, 1), message: message}
+  defp message_metadata(endpoint, message) do
+    {type, request_id} = type_and_request_id(message)
+    %{endpoint: endpoint, type: type, request_id: request_id, message: message}
   end
 
-  defp message_metadata(endpoint, message), do: %{endpoint: endpoint, type: nil, request_id: nil, message: message}
+  # Peers can send any term, so a received message may have no type.
+  defp type_and_request_id({request_id, _sender_id, body}) do
+    case Message.type(body) do
+      nil -> {nil, nil}
+      type -> {type, request_id}
+    end
+  end
+
+  defp type_and_request_id(_malformed), do: {nil, nil}
 
   defp table_changes(old, table, %{id: id} = contact) do
     old_bucket = RoutingTable.bucket(old, id)

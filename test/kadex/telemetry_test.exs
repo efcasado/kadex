@@ -69,21 +69,21 @@ defmodule Kadex.TelemetryTest do
   test "a handler can subscribe during a lookup and detach before the next", ids do
     :ok = :telemetry.detach(ids.handler)
     node = start_node(ids.first, request_timeout: 1_000)
-    :ok = LocalProcess.deliver(self(), node, {:ping, <<1::64>>, ids.second})
+    :ok = LocalProcess.deliver(self(), node, {<<1::64>>, ids.second, :ping})
     lookup = Task.async(fn -> Kadex.find_node(node, ids.first) end)
-    assert_receive {LocalProcess, ^node, {:find_node, request_id, _, _}}
+    assert_receive {LocalProcess, ^node, {request_id, _, {:find_node, _}}}
 
     event = [:kadex, :lookup, :stop]
     :ok = :telemetry.attach(ids.handler, event, &__MODULE__.forward/4, {self(), [ids.first]})
-    :ok = LocalProcess.deliver(self(), node, {:nodes, request_id, ids.second, []})
+    :ok = LocalProcess.deliver(self(), node, {request_id, ids.second, {:nodes, []}})
     assert [contact] = Task.await(lookup)
     assert_receive {^event, %{duration: duration, queries: 1}, %{result: [^contact]}}
     assert duration > 0
 
     :ok = :telemetry.detach(ids.handler)
     next = Task.async(fn -> Kadex.find_node(node, ids.first) end)
-    assert_receive {LocalProcess, ^node, {:find_node, next_id, _, _}}
-    :ok = LocalProcess.deliver(self(), node, {:nodes, next_id, ids.second, []})
+    assert_receive {LocalProcess, ^node, {next_id, _, {:find_node, _}}}
+    :ok = LocalProcess.deliver(self(), node, {next_id, ids.second, {:nodes, []}})
     assert [^contact] = Task.await(next)
     # The node emits :stop after replying. A subsequent call waits for that work.
     assert [{0, [^contact], []}] = RoutingTable.buckets(Kadex.routing_table(node))
@@ -105,7 +105,7 @@ defmodule Kadex.TelemetryTest do
     first = start_node(ids.first, k: 1, stale_after: 1, request_timeout: 25)
     newcomer = Kadex.contact(start_node(ids.third))
     block_sent_ping(first, self())
-    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
+    :ok = LocalProcess.deliver(self(), first, {<<1::64>>, ids.second, :ping})
     assert {:ok, ^newcomer} = Kadex.ping(first, newcomer.endpoint)
     tick(first)
 
@@ -141,7 +141,7 @@ defmodule Kadex.TelemetryTest do
     assert_receive {:blocked, request_id}
     # Queue the pong after the request timeout, while the handler is still running.
     Process.sleep(75)
-    :ok = LocalProcess.deliver(self(), node, {:pong, request_id, peer_id})
+    :ok = LocalProcess.deliver(self(), node, {request_id, peer_id, :pong})
     send(node, :resume)
 
     assert_receive {[:kadex, :request, :timeout], %{duration: duration}, %{request_id: ^request_id, type: :ping}}
@@ -306,11 +306,11 @@ defmodule Kadex.TelemetryTest do
     end
   end
 
-  test "untagged messages are reported without a type or request ID", %{first: id} do
+  test "malformed messages are reported without a type or request ID", %{first: id} do
     first = start_node(id)
     test = self()
 
-    for message <- [:malformed, {:ping}, {42, <<1::64>>}] do
+    for message <- [:malformed, {:ping, <<1::64>>}, {<<1::64>>, id, 42}, {<<1::64>>, id, {}}, {<<1::64>>, id, {42}}] do
       :ok = LocalProcess.deliver(self(), first, message)
 
       assert_receive {[:kadex, :message, :received], _measurements,
@@ -329,7 +329,7 @@ defmodule Kadex.TelemetryTest do
   test "a routing table change names the contact's bucket", %{first: id} do
     first = start_node(id)
     <<_prefix::3, rest::157>> = id
-    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, <<2::3, rest::157>>})
+    :ok = LocalProcess.deliver(self(), first, {<<1::64>>, <<2::3, rest::157>>, :ping})
 
     assert_receive {[:kadex, :routing_table, :changed], _, %{node_id: ^id, change: :added, bucket: 1}}
   end
@@ -488,10 +488,10 @@ defmodule Kadex.TelemetryTest do
 
   test "a node that stops during a lookup ends it with an exception event", ids do
     first = start_node(ids.first, request_timeout: 2_000)
-    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
+    :ok = LocalProcess.deliver(self(), first, {<<1::64>>, ids.second, :ping})
     lookup = Task.async(fn -> catch_exit(Kadex.find_node(first, ids.first)) end)
 
-    assert_receive {LocalProcess, ^first, {:find_node, _, _, _}}
+    assert_receive {LocalProcess, ^first, {_, _, {:find_node, _}}}
     GenServer.stop(first)
 
     assert {:normal, _} = Task.await(lookup)
@@ -500,14 +500,14 @@ defmodule Kadex.TelemetryTest do
 
   test "a killed caller's lookup has no stop event", ids do
     first = start_node(ids.first, request_timeout: 2_000)
-    :ok = LocalProcess.deliver(self(), first, {:ping, <<1::64>>, ids.second})
+    :ok = LocalProcess.deliver(self(), first, {<<1::64>>, ids.second, :ping})
     caller = Task.async(fn -> Kadex.find_node(first, ids.first) end)
 
     assert_receive {[:kadex, :lookup, :start], _, %{ref: ref, reason: :caller}}
-    assert_receive {LocalProcess, ^first, {:find_node, request_id, _, _}}
+    assert_receive {LocalProcess, ^first, {request_id, _, {:find_node, _}}}
     Task.shutdown(caller, :brutal_kill)
 
-    :ok = LocalProcess.deliver(self(), first, {:nodes, request_id, ids.second, []})
+    :ok = LocalProcess.deliver(self(), first, {request_id, ids.second, {:nodes, []}})
     refute_receive {[:kadex, :lookup, :stop], _, %{ref: ^ref}}, 50
   end
 

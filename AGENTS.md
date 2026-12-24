@@ -37,7 +37,7 @@ hierarchy separates pure protocol logic from side effects:
 | `Kadex.Contact` | `{id, endpoint}` peer reference |
 | `Kadex.Transport` | Behaviour; `DistributedErlang` (default), `LocalProcess` (in-VM) and `UDP` (network) impls |
 | `Kadex.Store` | Behaviour; `Map` backend with `Expiry` for TTL management |
-| `Kadex.Message` | Wire protocol message types and encoding |
+| `Kadex.Message` | The messages nodes exchange: `{request_id, sender_id, body}` |
 
 Pure modules (`ID`, `RoutingTable`, `Lookup`, `Store`) are the easiest entry
 point — each is tested in isolation with property tests. `Kadex.Node` ties

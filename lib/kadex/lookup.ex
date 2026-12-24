@@ -116,8 +116,7 @@ defmodule Kadex.Lookup do
   are not contacts with valid identifiers are skipped, the first entry for
   each identifier wins, the local identifier is dropped, and only the `k`
   closest to the target are kept.
-  Only identifiers are checked: entries should come from `Kadex.Contact.new/3`
-  or a decoder that validates their transport and endpoint. A known
+  Only identifiers are checked, so the caller validates the endpoints. A known
   contact keeps its status and endpoint, except that a failed contact listed
   at a different endpoint becomes new at that endpoint.
   """

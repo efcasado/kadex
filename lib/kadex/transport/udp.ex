@@ -176,9 +176,9 @@ defmodule Kadex.Transport.UDP do
     end
   end
 
-  defp reachable({:nodes, request_id, from, pairs}, state) do
+  defp reachable({request_id, from, {:nodes, pairs}}, state) do
     pairs = Enum.filter(pairs, fn {_id, {address, _port}} -> family?(address, state) end)
-    {:nodes, request_id, from, pairs}
+    {request_id, from, {:nodes, pairs}}
   end
 
   defp reachable(message, _state), do: message

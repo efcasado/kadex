@@ -32,9 +32,9 @@ defmodule Kadex.Operation do
 
   defp held_value(local, key, timeout, accept?) do
     case Node.entry(local.pid, key, timeout) do
-      {:tombstone, _expiry} -> {{:error, :not_found}, 0}
-      {{:value, value}, _expiry} -> if accept?.(value), do: {{:ok, value}, 0}, else: :error
-      nil -> :error
+      {:ok, {:tombstone, _expiry}} -> {{:error, :not_found}, 0}
+      {:ok, {{:value, value}, _expiry}} -> if accept?.(value), do: {{:ok, value}, 0}, else: :error
+      :error -> :error
     end
   end
 
@@ -47,35 +47,35 @@ defmodule Kadex.Operation do
 
   # Looks up the key and writes to the closest replicas. The last request
   # timeout is left for the writes.
-  def write(local, key, {content, _expiry} = write, timeout) do
+  def write(local, key, {content, _expiry} = entry, timeout) do
     purpose = %{kind: kind(content), reason: :caller}
 
     Telemetry.lookup(local.id, purpose, key, fn ->
       deadline = deadline(timeout)
       {_outcome, search} = search(local, purpose, {:find_node, key}, deadline - local.request_timeout)
-      {_replicas, answers} = replicate(local, purpose, key, write, search.lookup, deadline)
+      {_replicas, answers} = replicate(local, purpose, key, entry, search.lookup, deadline)
       {result(content, answers), search.queries}
     end)
   end
 
   # Writes an entry the node holds to the closest replicas, unless it changed
   # during the lookup.
-  def repair(local, key, {content, _expiry} = write, timeout) do
+  def repair(local, key, {content, _expiry} = entry, timeout) do
     purpose = %{kind: kind(content), reason: :replication}
 
     Telemetry.lookup(local.id, purpose, key, fn ->
       deadline = deadline(timeout)
       {_outcome, search} = search(local, purpose, {:find_node, key}, deadline - local.request_timeout)
 
-      if Node.entry(local.pid, key) == write,
-        do: {renew(local, purpose, key, write, search.lookup, deadline), search.queries},
+      if Node.entry(local.pid, key) == {:ok, entry},
+        do: {renew(local, purpose, key, entry, search.lookup, deadline), search.queries},
         else: {{:error, :cancelled}, search.queries}
     end)
   end
 
-  defp renew(local, purpose, key, {content, _expiry} = write, lookup, deadline) do
-    {replicas, answers} = replicate(local, purpose, key, write, lookup, deadline)
-    if replaced?(local, content, replicas, answers), do: Node.drop(local.pid, key, write)
+  defp renew(local, purpose, key, {content, _expiry} = entry, lookup, deadline) do
+    {replicas, answers} = replicate(local, purpose, key, entry, lookup, deadline)
+    if replaced?(local, content, replicas, answers), do: Node.drop(local.pid, key, entry)
     result(content, answers)
   end
 
@@ -162,7 +162,7 @@ defmodule Kadex.Operation do
             Node.send_write(local.pid, key, content, expiry.unix_ms, replica, pending)
 
           true ->
-            request(local.pid, purpose, replica, message(key, content, expiry), pending)
+            request(local.pid, purpose, replica, body(key, content, expiry), pending)
         end
       end)
 
@@ -179,8 +179,8 @@ defmodule Kadex.Operation do
       else: Enum.take(contacts, count)
   end
 
-  defp message(key, {:value, value}, expiry), do: {:store, key, expiry.unix_ms, value}
-  defp message(key, :tombstone, expiry), do: {:delete, key, expiry.unix_ms}
+  defp body(key, {:value, value}, expiry), do: {:store, key, expiry.unix_ms, value}
+  defp body(key, :tombstone, expiry), do: {:delete, key, expiry.unix_ms}
 
   defp answers(pending, deadline) do
     case next_answer(pending, deadline) do
@@ -207,10 +207,9 @@ defmodule Kadex.Operation do
     end
   end
 
-  defp accepted(answers), do: Enum.count(answers, &(&1 == :accepted))
+  defp accepted(answers), do: Enum.count(answers, &match?({:accepted, _deadline}, &1))
 
-  defp request(pid, purpose, contact, message, pending),
-    do: Node.send_request(pid, contact, message, purpose, contact, pending)
+  defp request(pid, purpose, contact, body, pending), do: Node.send_request(pid, contact, body, purpose, contact, pending)
 
   # The next answer with its label, or `nil` when none is left to wait for or
   # the deadline has passed.

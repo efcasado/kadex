@@ -7,21 +7,10 @@ defmodule Kadex.RoutingTableTest do
   alias Kadex.Contact
   alias Kadex.ID
   alias Kadex.RoutingTable
-  alias Kadex.Transport.LocalProcess
-
-  defmodule PortTransport do
-    @moduledoc false
-    def valid_endpoint?(port), do: is_integer(port)
-  end
-
-  defmodule OtherPortTransport do
-    @moduledoc false
-    def valid_endpoint?(port), do: is_integer(port)
-  end
 
   @local_id <<0::160>>
 
-  defp contact(id), do: Contact.new(id, LocalProcess, self())
+  defp contact(id), do: Contact.new(id, self())
 
   defp id(n), do: <<n::160>>
 
@@ -113,8 +102,8 @@ defmodule Kadex.RoutingTableTest do
     end
 
     test "keeps the endpoint of a known identifier claimed elsewhere" do
-      known = Contact.new(id_in_bucket(157, 0), PortTransport, 1)
-      other = Contact.new(id_in_bucket(157, 1), PortTransport, 1)
+      known = Contact.new(id_in_bucket(157, 0), 1)
+      other = Contact.new(id_in_bucket(157, 1), 1)
 
       table =
         @local_id
@@ -125,16 +114,9 @@ defmodule Kadex.RoutingTableTest do
       assert RoutingTable.upsert(table, %{known | endpoint: 2}) == table
     end
 
-    test "keeps the transport of a known identifier claimed through another" do
-      known = Contact.new(id_in_bucket(157, 0), PortTransport, 1)
-      table = @local_id |> RoutingTable.new() |> RoutingTable.upsert(known)
-
-      assert RoutingTable.upsert(table, %{known | transport: OtherPortTransport}) == table
-    end
-
     test "keeps the endpoint of a known replacement claimed elsewhere" do
       first = contact(id_in_bucket(157, 0))
-      waiting = Contact.new(id_in_bucket(157, 1), PortTransport, 1)
+      waiting = Contact.new(id_in_bucket(157, 1), 1)
 
       table =
         @local_id
@@ -610,7 +592,7 @@ defmodule Kadex.RoutingTableTest do
 
   describe "bucket/2 and replacements/2" do
     test "list a bucket's contacts from least to most recently seen" do
-      [first, second] = for n <- [2, 3], do: Contact.new(<<n::160>>, PortTransport, n)
+      [first, second] = for n <- [2, 3], do: Contact.new(<<n::160>>, n)
 
       table =
         @local_id
@@ -625,7 +607,7 @@ defmodule Kadex.RoutingTableTest do
     end
 
     test "list the contacts waiting for a full bucket" do
-      [first, second] = for n <- [2, 3], do: Contact.new(<<n::160>>, PortTransport, n)
+      [first, second] = for n <- [2, 3], do: Contact.new(<<n::160>>, n)
 
       table =
         @local_id
@@ -722,15 +704,14 @@ defmodule Kadex.RoutingTableTest do
 
   defp advance_time(model, _command), do: model
 
-  defp run_at({:upsert, id, port}, table, _now), do: RoutingTable.upsert(table, Contact.new(id, PortTransport, port))
+  defp run_at({:upsert, id, port}, table, _now), do: RoutingTable.upsert(table, Contact.new(id, port))
 
   defp run_at({:delete, id}, table, _now), do: RoutingTable.delete(table, id)
 
   defp run_at({:failure, id, port, _elapsed}, table, now),
-    do: RoutingTable.record_failure(table, Contact.new(id, PortTransport, port), now)
+    do: RoutingTable.record_failure(table, Contact.new(id, port), now)
 
-  defp run_at({:reply, id, port, _elapsed}, table, _now),
-    do: RoutingTable.record_reply(table, Contact.new(id, PortTransport, port))
+  defp run_at({:reply, id, port, _elapsed}, table, _now), do: RoutingTable.record_reply(table, Contact.new(id, port))
 
   @fresh %{failures: 0, failed_at: nil}
 
@@ -749,7 +730,7 @@ defmodule Kadex.RoutingTableTest do
   defp apply_model(model, {:delete, id}), do: delete_model(model, id)
 
   defp apply_model(model, {:failure, id, port, _elapsed}) do
-    contact = Contact.new(id, PortTransport, port)
+    contact = Contact.new(id, port)
 
     case model.contacts do
       %{^id => %{slot: :replacement, contact: ^contact}} ->
@@ -766,7 +747,7 @@ defmodule Kadex.RoutingTableTest do
   end
 
   defp apply_model(model, {:reply, id, port, _elapsed}) do
-    contact = Contact.new(id, PortTransport, port)
+    contact = Contact.new(id, port)
 
     case model.contacts do
       %{^id => %{slot: :bucket, contact: ^contact}} -> put_in(model.contacts[id].health, @fresh)
@@ -813,7 +794,7 @@ defmodule Kadex.RoutingTableTest do
     clock = model.clock + 1
 
     entry = %{
-      contact: Contact.new(id, PortTransport, port),
+      contact: Contact.new(id, port),
       seen: clock,
       slot: slot,
       health: health

@@ -97,7 +97,7 @@ defmodule Kadex.Transport.UDPTest do
     test "delivers a message with the sender's endpoint" do
       {:ok, sender_state, sender_endpoint} = UDP.open([])
       {:ok, %{socket: receiver_socket} = receiver_state, receiver_endpoint} = UDP.open([])
-      message = {:ping, @request_id, @from}
+      message = {@request_id, @from, :ping}
 
       assert UDP.deliver(sender_state, receiver_endpoint, message) == :ok
 
@@ -129,14 +129,14 @@ defmodule Kadex.Transport.UDPTest do
     test "delivers the largest datagram whole" do
       {:ok, sender_state, _sender_endpoint} = UDP.open([])
       {:ok, %{socket: receiver_socket} = receiver_state, receiver_endpoint} = UDP.open([])
-      message = {:value, @request_id, @from, :binary.copy(<<7>>, 65_507 - 34)}
+      message = {@request_id, @from, {:value, :binary.copy(<<7>>, 65_507 - 34)}}
 
       assert UDP.deliver(sender_state, receiver_endpoint, message) == :ok
       assert_receive {:udp, ^receiver_socket, _host, _port, packet} = info, 1_000
       assert byte_size(packet) == 65_507
       assert {:ok, _endpoint, ^message, _state} = UDP.handle_message(info, receiver_state)
 
-      too_large = {:value, @request_id, @from, :binary.copy(<<7>>, 65_507 - 33)}
+      too_large = {@request_id, @from, {:value, :binary.copy(<<7>>, 65_507 - 33)}}
 
       assert UDP.deliver(sender_state, receiver_endpoint, too_large) ==
                {:error, :message_too_large}
@@ -149,18 +149,18 @@ defmodule Kadex.Transport.UDPTest do
       ipv6 = {<<2::160>>, {{0, 0, 0, 0, 0, 0, 0, 1}, 4001}}
 
       :ok =
-        UDP.deliver(sender_state, receiver_endpoint, {:nodes, @request_id, @from, [ipv4, ipv6]})
+        UDP.deliver(sender_state, receiver_endpoint, {@request_id, @from, {:nodes, [ipv4, ipv6]}})
 
       assert_receive {:udp, ^receiver_socket, _host, _port, _packet} = info, 1_000
 
       assert UDP.handle_message(info, receiver_state) ==
-               {:ok, sender_endpoint, {:nodes, @request_id, @from, [ipv4]}, receiver_state}
+               {:ok, sender_endpoint, {@request_id, @from, {:nodes, [ipv4]}}, receiver_state}
     end
 
     test "refuses endpoints of the other address family" do
       {:ok, state, _endpoint} = UDP.open([])
 
-      assert UDP.deliver(state, {{0, 0, 0, 0, 0, 0, 0, 1}, 4000}, {:ping, @request_id, @from}) ==
+      assert UDP.deliver(state, {{0, 0, 0, 0, 0, 0, 0, 1}, 4000}, {@request_id, @from, :ping}) ==
                {:error, :invalid_endpoint}
     end
 
@@ -173,7 +173,7 @@ defmodule Kadex.Transport.UDPTest do
 
       assert {^loopback, _port} = receiver_endpoint
       assert {:ok, [ipv6_v6only: true]} = :inet.getopts(receiver_socket, [:ipv6_v6only])
-      message = {:ping, @request_id, @from}
+      message = {@request_id, @from, :ping}
 
       assert UDP.deliver(sender_state, receiver_endpoint, message) == :ok
       assert_receive {:udp, ^receiver_socket, _host, _port, _packet} = info, 1_000
@@ -193,10 +193,10 @@ defmodule Kadex.Transport.UDPTest do
     test "rejects invalid endpoints and messages" do
       {:ok, state, endpoint} = UDP.open([])
 
-      assert UDP.deliver(state, {"localhost", 4000}, {:ping, @request_id, @from}) ==
+      assert UDP.deliver(state, {"localhost", 4000}, {@request_id, @from, :ping}) ==
                {:error, :invalid_endpoint}
 
-      assert UDP.deliver(state, endpoint, {:ping, :invalid, @from}) ==
+      assert UDP.deliver(state, endpoint, {:invalid, @from, :ping}) ==
                {:error, :invalid_message}
     end
   end

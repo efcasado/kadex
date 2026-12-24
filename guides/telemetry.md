@@ -90,9 +90,9 @@ collect the events of all of them and match them by `:request_id`.
 ## Messages
 
 Both message events include `:endpoint`, `:type`, `:request_id` and `:message`
-in their metadata. The endpoint belongs to the peer. The type is the tag,
-such as `:find_node` or `:nodes`, and the message is the full term described
-in `Kadex.Message`.
+in their metadata. The endpoint belongs to the peer. The type is the tag of the
+message's body, such as `:find_node` or `:nodes`, and the message is the full
+`{request_id, sender_id, body}` term described in `Kadex.Message`.
 
 - `[:kadex, :message, :sent]` fires when the node hands a request or reply to
   its transport. The extra metadata field `:result` holds the transport's
@@ -101,8 +101,8 @@ in `Kadex.Message`.
   reply, which has the `:request_id` of the request it answers.
 - `[:kadex, :message, :received]` fires when the transport returns a decoded
   message. The node reports malformed messages before dropping them.
-  If the message is missing an atom tag or a second tuple element, both
-  `:type` and `:request_id` are `nil`.
+  If the message isn't such a tuple, or its body has no tag, both `:type` and
+  `:request_id` are `nil`.
 
 A request made for a lookup, or for the writes that follow it, has the
 `:kind` and `:reason` of that [lookup](#lookups). A `:find_node` message sent

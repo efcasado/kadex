@@ -9,13 +9,12 @@ defmodule Kadex.LookupTest do
   alias Kadex.Lookup
   alias Kadex.RoutingTable
   alias Kadex.SimulatedNetwork
-  alias Kadex.SimulatedNetwork.Transport
 
   # The target is zero, so a contact's distance to it is its number.
   @target <<0::160>>
   @local_id <<999::160>>
 
-  defp contact(distance, port \\ 0), do: Contact.new(<<distance::160>>, Transport, port)
+  defp contact(distance, port \\ 0), do: Contact.new(<<distance::160>>, port)
 
   defp lookup(contacts, opts \\ []), do: Lookup.new(@local_id, @target, contacts, opts)
 
@@ -59,7 +58,7 @@ defmodule Kadex.LookupTest do
       end
 
       assert_raise ArgumentError, "expected contacts with 20-byte identifiers", fn ->
-        lookup([%Contact{id: <<1>>, transport: Transport, endpoint: 0}])
+        lookup([%Contact{id: <<1>>, endpoint: 0}])
       end
     end
 
@@ -151,7 +150,7 @@ defmodule Kadex.LookupTest do
       lookup =
         Lookup.put_reply(lookup, contact(50), [
           :junk,
-          %Contact{id: <<1>>, transport: Transport, endpoint: 0},
+          %Contact{id: <<1>>, endpoint: 0},
           contact(999),
           contact(3, 1),
           contact(3, 2),
@@ -511,7 +510,7 @@ defmodule Kadex.LookupTest do
 
     invented =
       for n <- 1..driver.network.k do
-        Contact.new(:crypto.hash(:sha, [contact.id, reply_number, n]), Transport, -1)
+        Contact.new(:crypto.hash(:sha, [contact.id, reply_number, n]), -1)
       end
 
     redirected ++ redirected ++ [requester, :junk, nil, %{contact | id: <<1>>}] ++ invented

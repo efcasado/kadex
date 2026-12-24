@@ -261,8 +261,8 @@ when it gets `{:udp_passive, socket}`.
   this function accepts. They can list any term, so end with a clause that
   returns `false`.
 - **Return only valid endpoints from `open/1` and `handle_message/2`.** The node
-  doesn't check either in time: `Kadex.contact/1` crashes it if its own endpoint
-  is invalid, and it replies to a sender's endpoint before it checks it.
+  doesn't start if its own endpoint is invalid, and it replies to a sender's
+  endpoint before it checks it.
 - **Tie what you open to the node.** There is no callback to close a transport.
   A socket closes when the node, its owner, exits. Link any process you start
   in `open/1`, so that a crash of either stops both, and have it monitor the
@@ -292,7 +292,7 @@ test "ignores datagrams signed with another key" do
   {:ok, %{socket: socket} = state, endpoint} = SignedUDP.open(host: {127, 0, 0, 1}, key: "secret")
   {:ok, stranger, _endpoint} = SignedUDP.open(host: {127, 0, 0, 1}, key: "other")
 
-  :ok = SignedUDP.deliver(stranger, endpoint, {:ping, <<0::64>>, Kadex.ID.new()})
+  :ok = SignedUDP.deliver(stranger, endpoint, {<<0::64>>, Kadex.ID.new(), :ping})
 
   assert_receive {:udp, ^socket, _ip, _port, _packet} = datagram, 1_000
   assert SignedUDP.handle_message(datagram, state) == {:ignore, state}

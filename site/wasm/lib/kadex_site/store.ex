@@ -19,7 +19,7 @@ defmodule KadexSite.Store do
   @impl true
   def put(state, key, entry) do
     updated = Backend.put(state, key, entry)
-    report(key, elem(entry, 0))
+    report(key, kind(entry))
     updated
   end
 
@@ -29,6 +29,9 @@ defmodule KadexSite.Store do
     report(key, :removed)
     updated
   end
+
+  defp kind({{:value, _value}, _expiry}), do: :value
+  defp kind({:tombstone, _expiry}), do: :tombstone
 
   defp report(key, kind) do
     :telemetry.execute([:kadex_site, :entry], %{}, %{key: key, kind: kind})
