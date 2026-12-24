@@ -193,7 +193,9 @@ function updateFocus(node, record) {
   elements.focusCaption.textContent = caption;
   elements.focusHint.textContent = state.keyCentered ? BACK_HINT : "";
   updateKeys(keys);
-  elements.focusKeys.hidden = caption !== "";
+  elements.focusKeys.hidden = keys.length === 0;
+  // Out of sight, a badge keeps its focus.
+  elements.focusKeys.classList.toggle("is-covered", caption !== "");
   elements.copyId.hidden = !node;
   if (node) elements.copyId.setAttribute("aria-label", `Copy ID of node ${labelForKey(node.key)}`);
   elements.showRing.hidden = !node && !state.keyCentered;
@@ -227,7 +229,7 @@ function updateKeys(keys) {
     item.append(badge);
     return item;
   }));
-  if (focused) keyBadge(focused)?.focus({ preventScroll: true });
+  if (focused) (keyBadge(focused) ?? list.querySelector("button") ?? elements.copyId).focus({ preventScroll: true });
 }
 
 function keyBadge(id) {
@@ -418,7 +420,8 @@ function handleNodeEvent({ change, node, bootstrap }) {
 
 function handleProtocolEvent(event) {
   if (event?.type === "operation") {
-    store.start(event);
+    // A key opened in the meantime stays in the center.
+    store.start(event, { show: !state.keyCentered });
     updateSelection();
     ring.showOperation(event.key);
   }
@@ -453,15 +456,17 @@ async function selectNode(key) {
 }
 
 // Disabling the triggering control can move focus to the document. Leave
-// focus alone if the user has already moved on while the VM was busy.
-function restoreFocus(control) {
+// focus alone if the user has already moved on while the VM was busy, or has
+// opened a popover, which it would close.
+function restoreFocus(...controls) {
+  if (settingsOpen() || store.isOpen) return;
   const active = document.activeElement;
   if (active === document.body || active.matches(":disabled") || active.closest("[hidden]")) {
-    control?.focus();
+    controls.find((control) => !control.closest("[hidden]"))?.focus();
   }
 }
 
-async function runAction(action, returnFocus = document.activeElement) {
+async function runAction(action, ...returnFocus) {
   if (state.busy || state.failed) return;
   setBusy(true);
 
@@ -471,7 +476,7 @@ async function runAction(action, returnFocus = document.activeElement) {
     events.error(error.message);
   } finally {
     setBusy(false);
-    restoreFocus(returnFocus);
+    restoreFocus(...returnFocus);
   }
 }
 
@@ -524,10 +529,12 @@ function resetNetwork() {
 
 function runStore(action, name, args, button) {
   const source = state.selected;
+  // The button is gone if the node leaves the center in the meantime.
+  const node = byId("ring").querySelector(".node.is-selected");
   return runAction(async () => {
     const result = await callNetwork([action, source, name, ...args]).catch(({ message }) => ({ error: message }));
     events.result(action, source, name, result);
-  }, button);
+  }, button, node);
 }
 
 async function boot() {
@@ -604,11 +611,29 @@ for (const event of ["pointerdown", "focusin"]) {
 }
 elements.stopNode.addEventListener("click", stopNode);
 elements.reset.addEventListener("click", resetNetwork);
+const EMPTY_PAGE = "html, body, .site-shell, main, .workspace, .stage, .stage-canvas, .focus-line, .focus-row";
+const DOUBLE_CLICK_MS = 400;
+const DRAG_PX = 8;
+let press = null;
 let pressedNode = null;
-let closesPopover = false;
-document.addEventListener("pointerdown", () => {
-  closesPopover = store.isOpen || settingsOpen();
+let lastClick = -Infinity;
+let isRepeated = false;
+document.addEventListener("pointerdown", ({ target, clientX, clientY }) => {
+  press = { target, clientX, clientY, closesPopover: store.isOpen || settingsOpen() };
 }, { capture: true });
+document.addEventListener("click", (event) => {
+  isRepeated = event.timeStamp - lastClick < DOUBLE_CLICK_MS;
+  lastClick = event.timeStamp;
+  // A press that closes a popover leaves the node in the center. Keys have no detail.
+  if (event.detail && press?.closesPopover && event.target.closest(".node.is-selected")) event.stopPropagation();
+}, { capture: true });
+
+// Closing a popover, dragging and double-clicking don't go back.
+function goesBack({ clientX, clientY }) {
+  return isCentered() && !isRepeated && !press?.closesPopover
+    && Math.hypot(clientX - press?.clientX, clientY - press?.clientY) < DRAG_PX;
+}
+
 byId("ring").addEventListener("pointerdown", (event) => {
   pressedNode = event.target.closest(".node");
 });
@@ -616,16 +641,16 @@ byId("ring").addEventListener("click", (event) => {
   if (event.target.closest(".node")) return;
   // A node can move away between the press and the release.
   if (pressedNode?.isConnected) selectNode(Number(pressedNode.dataset.key));
-  else if (isCentered() && !closesPopover) dismissSelection();
+  else if (goesBack(event)) dismissSelection();
 });
 // The empty page around the ring goes back too, but not text or controls.
-document.addEventListener("click", ({ target }) => {
-  if (target.matches("html, body, .site-shell, main, .workspace, .stage, .stage-canvas, .focus-line, .focus-row")
-    && isCentered() && !closesPopover) dismissSelection();
+document.addEventListener("click", (event) => {
+  if (event.target.matches(EMPTY_PAGE) && press?.target.matches(EMPTY_PAGE) && goesBack(event)) dismissSelection();
 });
 elements.focusKeys.addEventListener("wheel", (event) => {
   const list = elements.focusKeys;
-  if (list.scrollWidth <= list.clientWidth || event.deltaX !== 0) return;
+  const atEnd = event.deltaY < 0 ? list.scrollLeft <= 0 : list.scrollLeft + list.clientWidth >= list.scrollWidth - 1;
+  if (atEnd || event.deltaX !== 0 || event.ctrlKey) return;
   // A mouse can only scroll vertically.
   event.preventDefault();
   list.scrollLeft += event.deltaY;

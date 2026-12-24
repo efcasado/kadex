@@ -45,7 +45,9 @@ test.describe("phone interactions", () => {
     const before = await place();
     for (const name of ["city", "language", "color", "planet"]) await run(page, "put", { key: name });
     const last = page.getByRole("button", { name: "Show key city" });
-    while (await last.count() === 0) await page.locator(".node:not(.is-ghost)", { hasText: "city" }).first().tap();
+    const holder = page.locator(".node:not(.is-ghost)", { hasText: "city" }).first();
+    if (await holder.getAttribute("aria-pressed") === "false") await holder.tap();
+    await expect(last).toBeAttached();
     expect(await place()).toBe(before);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await last.scrollIntoViewIfNeeded();

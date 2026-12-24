@@ -32,11 +32,11 @@
   font-weight: 600;
 }
 
-.focus-row span:empty {
+.focus-row > span:empty {
   display: none;
 }
 
-.focus-row span {
+.focus-row > span {
   overflow: hidden;
   color: var(--muted);
   font-family: var(--mono);
@@ -45,7 +45,7 @@
   white-space: nowrap;
 }
 
-.focus-row #focus-hint {
+.focus-row > #focus-hint {
   color: var(--faint);
   font-family: inherit;
 }
@@ -118,11 +118,18 @@
   mask-image: linear-gradient(to right, transparent, #000 12px calc(100% - 12px), transparent);
 }
 
+/* Behind the description of a bucket. */
+#focus-keys.is-covered {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .key-badge {
-  height: 22px;
+  height: 24px;
   padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 11px;
+  border-radius: 12px;
   color: #1a1020;
   background: var(--result);
   font: 600 var(--text-meta) var(--mono);

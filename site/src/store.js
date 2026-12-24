@@ -116,7 +116,8 @@ export function createStore({ run }) {
   }
 
   ttl.addEventListener("change", () => {
-    ttls[opened.dataset.action] = ttl.value;
+    // The browser's own list of options can outlast the form.
+    if (opened) ttls[opened.dataset.action] = ttl.value;
   });
   key.addEventListener("input", () => {
     key.setCustomValidity(key.value.trim() ? "" : "Enter a key.");
@@ -144,10 +145,11 @@ export function createStore({ run }) {
     active = records.get(id);
   }
 
-  function start(event) {
-    if (active && !active.holders.size) records.delete(active.id);
-    active = records.get(event.id) ?? { name: event.name, id: event.id, holders: new Map() };
-    records.set(event.id, active);
+  function start(event, { show }) {
+    if (show && active && !active.holders.size) records.delete(active.id);
+    const record = records.get(event.id) ?? { name: event.name, id: event.id, holders: new Map() };
+    records.set(event.id, record);
+    if (show) active = record;
   }
 
   function entry({ id, kind, key: node }) {
