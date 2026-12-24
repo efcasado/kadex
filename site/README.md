@@ -108,19 +108,20 @@ library's events are documented in the [telemetry guide](../guides/telemetry.md)
 
 ### Differences from the library's defaults
 
-The playground uses short intervals and few copies, so that maintenance is
-visible within seconds in a small network:
+The playground uses short intervals, small buckets and few copies, so that
+maintenance and full buckets are visible in a small network:
 
 | Option | Playground | Library |
 | --- | --- | --- |
+| `:k` | 4 | 20 |
 | `:replication_factor` | 3 | `:k` (20) |
 | `:alpha` | 2 | 3 |
 | `:stale_after` | 2 | 5 |
-| `:refresh_interval` | 30 seconds | 1 hour |
+| `:refresh_interval` | 1 minute | 1 hour |
 | `:replication_interval` | 15 seconds | off |
 | `:expire_interval` | 1 second | 1 minute |
 | `:bootstrap_interval` | 2 seconds | 30 seconds |
-| `:request_timeout` | Twice the latency plus 300 ms, 1.3 seconds by default | 1 second |
+| `:request_timeout` | Twice the latency plus 300 ms, 0.8 seconds by default | 1 second |
 
 **Settings** changes the number of copies, `:stale_after`, the refresh and
 replication intervals, `:k` and the latency. The cluster is limited to 32 nodes.

@@ -57,7 +57,7 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
   await page.locator("#toggle-settings").click();
   await page.locator("#cluster-refresh").selectOption("15000");
   await page.locator("#cluster-stale-after").selectOption("1");
-  await expect(page.locator("#settings-note")).toContainText("Active Refresh 30s · Stale after 2");
+  await expect(page.locator("#settings-note")).toContainText("Active Refresh 1m · Stale after 2");
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();
   await ready(page);

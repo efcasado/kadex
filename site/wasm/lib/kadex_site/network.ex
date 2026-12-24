@@ -10,16 +10,16 @@ defmodule KadexSite.Network do
 
   @name :kadex_network
   @node_supervisor KadexSite.NodeSupervisor
-  @default_k 20
+  @default_k 4
   @default_replication_factor 3
   @max_ttl 86_400
-  @default_refresh 30_000
+  @default_refresh 60_000
   @default_repair 15_000
   @default_stale_after 2
   @max_nodes 32
   @max_k 20
   @alpha 2
-  @default_latency 500
+  @default_latency 250
   # Stepping by 21 visits all 34 positions once and spreads early joins
   # around the ring. Leave two spare positions while stopped nodes fade.
   @slot_count 34

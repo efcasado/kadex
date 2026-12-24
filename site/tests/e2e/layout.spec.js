@@ -33,13 +33,14 @@ test("boots with the default cluster and layout", async ({ page }) => {
   await expect(page.locator("#cluster-settings")).toBeHidden();
   await toggleSettings.click();
   await expect(refresh).toBeVisible();
-  await expect(refresh).toHaveValue("30000");
+  await expect(refresh).toHaveValue("60000");
   await expect(repair).toHaveValue("15000");
   await expect(page.locator("#cluster-stale-after")).toHaveValue("2");
-  await expect(latency).toHaveValue("500");
-  await expect(k).toHaveValue("20");
+  await expect(latency).toHaveValue("250");
+  await expect(k).toHaveValue("4");
+  await expect(k.locator("option")).toHaveCount(20);
   await expect(replicas).toHaveValue("3");
-  await expect(replicas.locator("option")).toHaveCount(20);
+  await expect(replicas.locator("option")).toHaveCount(4);
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
