@@ -240,7 +240,10 @@ defmodule KadexSite.Network do
       bootstrap_interval: @bootstrap_interval
     ]
 
-    case DynamicSupervisor.start_child(@node_supervisor, {Kadex, opts}) do
+    # The network stops nodes by PID, so it would never stop a restarted one.
+    child_spec = Supervisor.child_spec({Kadex, opts}, restart: :temporary)
+
+    case DynamicSupervisor.start_child(@node_supervisor, child_spec) do
       {:ok, pid} ->
         node = %{
           key: key,

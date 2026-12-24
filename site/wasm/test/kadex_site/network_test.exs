@@ -142,6 +142,10 @@ defmodule KadexSite.NetworkTest do
     assert %{snapshot: %{count: 2}} = call(["snapshot"])
     Process.sleep(200)
     assert Process.whereis(@network) == network
+
+    # A restarted node would survive the reset, which stops nodes by their first PID.
+    assert %{ok: true} = reset(0)
+    assert DynamicSupervisor.which_children(KadexSite.NodeSupervisor) == []
   end
 
   test "the last node left while joining starts the network anew" do
