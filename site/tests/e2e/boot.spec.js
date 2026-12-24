@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { ready, run } from "./helpers.js";
+import { addNodes, ready, run } from "./helpers.js";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -13,12 +13,12 @@ test("boots from plain static hosting and reuses the project worker", async ({ p
   const initial = await page.goto("./", { waitUntil: "commit" });
   expect(initial.headers()["cross-origin-opener-policy"]).toBeUndefined();
   await ready(page, 60_000);
-  await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(5);
   await expect(page.locator(".brand")).toHaveAttribute("href", "/kadex/");
   expect(await page.evaluate(() => sessionStorage.visits)).toBe("2");
   expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
   expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).scope)).toBe(baseURL);
 
+  await addNodes(page);
   for (const [action, result] of [
     ["put", "stored"],
     ["get", "city = Madrid"],

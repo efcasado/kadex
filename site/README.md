@@ -95,6 +95,8 @@ library's events are documented in the [telemetry guide](../guides/telemetry.md)
 - **One process talks to the page.** Telemetry handlers run in the process that
   emits the event, so they only forward it. `KadexSite.Network` formats it, and
   drops events from nodes that are no longer in the cluster.
+- **The cluster starts empty.** Every node comes from **Add node**, so each join
+  can be followed on its own. **Reset** empties the cluster again.
 - **Nodes join on their own.** Each node's `:bootstrap` option asks
   `KadexSite.Network` for a node to join through. All but the first count as
   joined once that run ends and they know a live node. Until then they start no

@@ -6,9 +6,6 @@ import { Popcorn } from "@swmansion/popcorn";
 import { enableIsolation } from "./pages.js";
 import { createRing, nodePrefixes, ringOf } from "./ring.js";
 
-const INITIAL_NODES = 5;
-const JOIN_STAGGER_MS = 450;
-
 const byId = (id) => document.getElementById(id);
 const elements = {
   addNode: byId("add-node"),
@@ -29,6 +26,7 @@ const elements = {
   showRing: byId("show-ring"),
   messageScope: byId("message-scope"),
   copyStatus: byId("copy-status"),
+  ringStatus: byId("ring-status"),
 };
 
 const bucketSize = byId("cluster-k");
@@ -78,7 +76,6 @@ const events = createEventLog({
   clearHighlight,
 });
 let withRequest = createRequestTracker();
-const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 function nodeByKey(key) {
   return state.snapshot.nodes.find((node) => node.key === key);
@@ -127,7 +124,7 @@ function updateSettings() {
   elements.reset.classList.toggle("is-pending", changes.length > 0);
   elements.toggleSettings.classList.toggle("is-pending", changes.length > 0);
   elements.settingsNote.textContent = changes.length
-    ? `Active ${changes.join(" · ")}. Reset to apply changes and clear data.`
+    ? `Active ${changes.join(" · ")}. Reset to apply changes and remove all nodes.`
     : "";
 }
 
@@ -146,6 +143,8 @@ function updateSelection() {
     count === 0 ? "No nodes" : count === 1 ? "1 node" : `${count} nodes`,
     count === 0 ? "Add a node to start" : record ? describeKey(record) : "Kademlia ID space",
   );
+  // The text in the ring is hidden from screen readers.
+  elements.ringStatus.textContent = count === 0 ? "No nodes. Add a node to start" : "";
   updateFocus(node, record);
   updateFilter();
 }
@@ -176,6 +175,12 @@ function updateFilter() {
   if (highlighted && !highlighted.isConnected) clearHighlight();
 }
 
+// A single node has no live node to talk to.
+function nextStep(count) {
+  if (count === 0) return "";
+  return count === 1 ? "Add another node to see them talk" : "Select a node to store or read a value";
+}
+
 const BACK_HINT = window.matchMedia("(pointer: coarse)").matches
   ? "Tap outside to go back"
   : "Press Esc or click outside to go back";
@@ -188,7 +193,7 @@ function updateFocus(node, record) {
     ? [`Node ${labelForKey(node.key)}`, describeRing(Number(bucket)).join(" · ")]
     : node ? [`Node ${labelForKey(node.key)}`, describeNode(node, keys)]
     : state.keyCentered ? [shortName(record.name), describeCopies(record)]
-    : ["", state.snapshot.count ? "Select a node to store or read a value" : ""];
+    : ["", nextStep(state.snapshot.count)];
   elements.focusTitle.textContent = title;
   elements.focusCaption.textContent = caption;
   elements.focusHint.textContent = state.keyCentered ? BACK_HINT : "";
@@ -480,7 +485,8 @@ async function runAction(action, ...returnFocus) {
   }
 }
 
-async function buildNetwork(count) {
+// The network starts empty, with the settings on the page.
+async function startNetwork() {
   const values = settings.map(([, , select]) => select.value === "off" ? "off" : Number(select.value));
   const { snapshot } = await callNetwork(["reset", ...values]);
   clearSelection();
@@ -492,10 +498,6 @@ async function buildNetwork(count) {
   store.reset();
   applySnapshot(snapshot);
   updateSettings();
-  for (let index = 0; index < count; index += 1) {
-    if (index > 0) await sleep(JOIN_STAGGER_MS);
-    await callNetwork(["add_node"]);
-  }
 }
 
 async function addNode() {
@@ -523,8 +525,10 @@ function stopNode() {
 }
 
 function resetNetwork() {
+  // Move the focus before its button disappears with the settings.
   setSettingsOpen(false);
-  return runAction(() => buildNetwork(INITIAL_NODES), elements.toggleSettings);
+  elements.toggleSettings.focus({ preventScroll: true });
+  return runAction(startNetwork);
 }
 
 function runStore(action, name, args, button) {
@@ -545,7 +549,7 @@ async function boot() {
 
     state.popcorn = await Popcorn.init({ onEvent: handleProtocolEvent });
     elements.bootMessage.hidden = true;
-    await buildNetwork(INITIAL_NODES);
+    await startNetwork();
     state.ready = true;
   } catch (error) {
     state.failed = true;

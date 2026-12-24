@@ -152,3 +152,18 @@
 }
 
 .log .log-note.is-error td { color: var(--danger); }
+
+.log-empty {
+  display: none;
+  margin: auto;
+  color: var(--faint);
+  font: var(--text-small) var(--mono);
+}
+
+/* Center the text in the space below the header. */
+.log-scroller:has(tbody:empty) {
+  display: flex;
+  flex-direction: column;
+}
+
+.log-scroller:has(tbody:empty) .log-empty { display: block; }

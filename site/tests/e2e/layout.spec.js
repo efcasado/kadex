@@ -1,8 +1,8 @@
 import { test, expect } from "@playwright/test";
-import { bootSettled, nodeId, pointOnBand, run, settled } from "./helpers.js";
+import { addNodes, boot, bootSettled, nodeId, pointOnBand, run, settled } from "./helpers.js";
 
-test("boots with the default cluster and layout", async ({ page }) => {
-  await bootSettled(page, {});
+test("boots with an empty ring, the default settings and layout", async ({ page }) => {
+  await boot(page, {});
 
   await expect(page.locator(".hero")).toHaveCount(0);
   await expect(page.locator(".library-strip")).toHaveCount(0);
@@ -42,9 +42,52 @@ test("boots with the default cluster and layout", async ({ page }) => {
   await expect(replicas.locator("option")).toHaveCount(4);
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
-  await expect(page.locator(".node")).toHaveCount(5);
-  await expect(page.locator("#log .log-note", { hasText: "started" })).toHaveCount(5);
+  await expect(page.locator(".node")).toHaveCount(0);
+});
+
+test("an empty ring says what to do next", async ({ page }) => {
+  await boot(page);
+  const add = page.locator("#add-node");
+  const caption = page.locator("#focus-caption");
+  const placeholder = page.locator(".log-empty");
+  await expect(page.locator(".center-title")).toHaveText("No nodes");
+  await expect(page.locator(".center-caption")).toHaveText("Add a node to start");
+  await expect(page.locator("#ring-status")).toHaveText("No nodes. Add a node to start");
+  await expect(caption).toBeEmpty();
+  await expect(placeholder).toBeVisible();
+  await expect(page.locator("#stop-node")).toBeDisabled();
+  if (process.env.CAPTURE === "1") {
+    const desktop = page.viewportSize();
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: "docs/playground-empty.png", fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: "docs/playground-empty-mobile.png", fullPage: true });
+    await page.setViewportSize(desktop);
+  }
+
+  await add.click();
+  await expect(page.locator(".center-title")).toHaveText("1 node");
+  await expect(page.locator("#ring-status")).toBeEmpty();
+  await expect(caption).toHaveText("Add another node to see them talk");
+  await expect(placeholder).toBeHidden();
+  await add.click();
+  await expect(caption).toHaveText("Select a node to store or read a value");
   await expect(page.locator('#log .log-row[data-context="join"]').first()).toBeAttached();
+
+  // A filter can leave the table empty too.
+  const filter = page.getByRole("button", { name: "delete", exact: true });
+  await filter.click();
+  await expect(placeholder).toBeVisible();
+  await filter.click();
+  await expect(placeholder).toBeHidden();
+
+  await page.locator("#toggle-settings").click();
+  await page.locator("#reset").click();
+  await expect(page.locator(".node")).toHaveCount(0);
+  await expect(page.locator(".center-caption")).toHaveText("Add a node to start");
+  await expect(placeholder).toBeVisible();
 });
 
 test("layout holds across viewport sizes", async ({ page }) => {
@@ -127,10 +170,7 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
   await bootSettled(page, { latency: "50", refresh: "off" });
   const add = page.locator("#add-node");
   const live = page.locator(".node:not(.is-ghost)");
-  const joining = page.locator(".node.is-joining");
-  for (let i = 5; i < 32; i++) await add.click();
-  await expect(joining).toHaveCount(0, { timeout: 30_000 });
-  await expect(live).toHaveCount(32);
+  await addNodes(page, 27);
   await run(page, "put");
 
   const overlaps = () => live.locator(".node-core").evaluateAll((cores) => {
