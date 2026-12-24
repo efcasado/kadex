@@ -33,6 +33,21 @@ defmodule Kadex.Transport.DistributedErlangIntegrationTest do
     end)
   end
 
+  test "a node hands its values over when it stops" do
+    [first, second] = [start_node(), start_node()]
+    start_kadex(first, name: @name)
+    key = Kadex.ID.from_key("key")
+    assert kadex(first, :put, [key, "value"]) == {:ok, 1}
+
+    connect(first, second)
+    start_kadex(second, name: @name)
+    eventually(fn -> length(contacts(first)) == 1 end)
+
+    :ok = call(first.peer, GenServer, :stop, [@name, :shutdown])
+    :peer.stop(first.peer)
+    assert kadex(second, :get, [key]) == {:ok, "value"}
+  end
+
   test "a node joins only through connected nodes that run Kadex" do
     [first, second | _others] = nodes = for _ <- 1..5, do: start_node()
     for node <- tl(nodes), do: connect(first, node)

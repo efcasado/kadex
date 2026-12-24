@@ -1,16 +1,16 @@
 defmodule Kadex.Maintenance do
   @moduledoc false
 
-  # What a node does on its own timers. Each function runs in a task the node
-  # starts, and returns when its round is over.
+  # What a node does on its own timers and before it stops. Each function runs
+  # in a task the node starts, and returns when its round is over.
 
   alias Kadex.Operation
   alias Kadex.Options
   alias Kadex.Server
 
   # A lookup that reaches a dead node waits for a request timeout, so
-  # repairing one entry at a time would crawl just when nodes leave.
-  @concurrent_repairs 10
+  # sending one entry at a time would crawl just when nodes leave.
+  @concurrent_entries 10
   @min_timeout 10_000
   @max_timeout Options.max_timeout()
   # Ends a run whose callback hangs. A join in a large network with many dead
@@ -53,21 +53,25 @@ defmodule Kadex.Maintenance do
 
   # Sends every entry the node holds to the nodes closest to its key. Entries
   # keep their own deadlines.
-  def repair(pid) do
+  def repair(pid), do: send_entries(pid, &Operation.repair/4)
+
+  # The same for a node that is about to stop, which leaves itself out.
+  def handoff(pid), do: send_entries(pid, &Operation.handoff/4)
+
+  defp send_entries(pid, send_entry) do
     local = Server.info(pid)
     timeout = min(lookup_timeout(local.request_timeout) + local.request_timeout, @max_timeout)
 
     pid
     |> Server.keys()
-    |> Task.async_stream(&repair(local, &1, timeout),
-      max_concurrency: @concurrent_repairs,
+    |> Task.async_stream(
+      fn key ->
+        with {:ok, entry} <- Server.entry(pid, key), do: send_entry.(local, key, entry, timeout)
+      end,
+      max_concurrency: @concurrent_entries,
       timeout: :infinity
     )
     |> Stream.run()
-  end
-
-  defp repair(local, key, timeout) do
-    with {:ok, entry} <- Server.entry(local.pid, key), do: Operation.repair(local, key, entry, timeout)
   end
 
   # Ten seconds, or two request timeouts if that is longer.

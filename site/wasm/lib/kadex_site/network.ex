@@ -241,7 +241,8 @@ defmodule KadexSite.Network do
     ]
 
     # The network stops nodes by PID, so it would never stop a restarted one.
-    child_spec = Supervisor.child_spec({Kadex, opts}, restart: :temporary)
+    # Stopping one stands for losing it, so it hands nothing over.
+    child_spec = Supervisor.child_spec({Kadex, opts}, restart: :temporary, shutdown: :brutal_kill)
 
     case DynamicSupervisor.start_child(@node_supervisor, child_spec) do
       {:ok, pid} ->

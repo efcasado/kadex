@@ -265,7 +265,6 @@ defmodule Kadex.BootstrapTest do
     node =
       start_node(
         bootstrap: fn ->
-          Process.flag(:trap_exit, true)
           send(test, {:run, self()})
           Process.sleep(:infinity)
         end

@@ -282,6 +282,64 @@ defmodule Kadex.ClusterTest do
     end)
   end
 
+  for count <- [1, 2] do
+    test "values and tombstones survive the replacement of every node, #{count} at a time, without repair" do
+      {originals, newcomers} = Enum.split(for(n <- 1..12, do: :crypto.hash(:sha, <<n>>)), 6)
+      opts = [k: 20, replication_factor: 3, request_timeout: 100, stale_after: 2]
+      [deleted | keys] = for n <- 1..20, do: ID.from_key("key #{n}")
+
+      with_cluster(originals ++ newcomers, opts, fn nodes ->
+        join(nodes, originals, 1)
+        writer = nodes[hd(originals)]
+        for key <- [deleted | keys], do: assert({:ok, 3} = Kadex.put(writer, key, "value", ttl: 60_000))
+        assert {:ok, 3} = Kadex.delete(writer, deleted, ttl: 60_000)
+
+        originals
+        |> Enum.zip(newcomers)
+        |> Enum.chunk_every(unquote(count))
+        |> Enum.reduce(originals, fn swaps, live ->
+          {leaving, joining} = Enum.unzip(swaps)
+          contact = Kadex.contact(nodes[List.last(live)])
+          for id <- joining, do: assert(Kadex.join(nodes[id], contact.endpoint) == :ok)
+
+          leaving
+          |> Enum.map(&Task.async(fn -> GenServer.stop(nodes[&1], :shutdown) end))
+          |> Task.await_many(15_000)
+
+          (live -- leaving) ++ joining
+        end)
+
+        for id <- newcomers do
+          for key <- keys, do: assert(Kadex.get(nodes[id], key) == {:ok, "value"})
+          assert Kadex.get(nodes[id], deleted) == {:error, :not_found}
+        end
+
+        for key <- keys, do: assert(length(holders(Map.take(nodes, newcomers), key, "value")) >= 3)
+      end)
+    end
+  end
+
+  test "holders that stop together leave every copy on the nodes that stay" do
+    ids = for n <- 1..8, do: :crypto.hash(:sha, <<n>>)
+
+    with_cluster(ids, [k: 20, replication_factor: 3, request_timeout: 200], fn nodes ->
+      join(nodes, ids, 1)
+
+      for n <- 1..20 do
+        key = ID.from_key("key #{n}")
+        assert {:ok, 3} = Kadex.put(nodes[hd(ids)], key, "value", ttl: 60_000)
+      end
+
+      {leaving, staying} = Enum.split(ids, 4)
+
+      leaving
+      |> Enum.map(&Task.async(fn -> GenServer.stop(nodes[&1], :shutdown) end))
+      |> Task.await_many(15_000)
+
+      for n <- 1..20, do: assert(length(holders(Map.take(nodes, staying), ID.from_key("key #{n}"), "value")) >= 3)
+    end)
+  end
+
   # Swaps the three holders for newcomers one at a time, waiting with
   # `repaired` before each swap, then reads the value from a node that never
   # held it.
@@ -602,7 +660,7 @@ defmodule Kadex.ClusterTest do
           {:ok, node} =
             DynamicSupervisor.start_child(
               supervisor,
-              Supervisor.child_spec(spec, restart: :temporary)
+              Supervisor.child_spec(spec, restart: :temporary, shutdown: :brutal_kill)
             )
 
           {id, node}

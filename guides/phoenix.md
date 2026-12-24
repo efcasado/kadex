@@ -28,7 +28,7 @@ replaces all of it, so start from these instead:
 | Option | Value | Why |
 | --- | --- | --- |
 | `:replication_factor` | `3` | The default, 20, puts every value on every node of a cluster of up to 20 |
-| `:replication_interval` | one minute | Off by default. Without it, copies on stopped nodes are never replaced, and a deploy loses every value |
+| `:replication_interval` | one minute | Off by default. Without it, copies on crashed nodes are never replaced |
 | `:max_values` | sized to your data | The default is 10,000 per node, and each value takes three places in the cluster |
 | `:max_value_size` | the largest value you store | The default is 1,000 bytes, which suits UDP, and `Kadex.put/4` raises above it. Keep values small, since they share the connection with PubSub and everything else |
 
@@ -37,25 +37,32 @@ and put a value again to keep it.
 
 ## Rolling deploys
 
-Values live in memory, and a node that stops doesn't hand its values over. A
-value survives a deploy only if its remaining holders copy it to a new node
-before they are replaced too. So wait longer than `:replication_interval`, plus
-the time a repair takes, before replacing the next node. On Kubernetes:
+Values live in memory, so a node that stops first
+[hands them over](how-kadex-works.md#stopping-a-node) to the closest other
+nodes. That takes up to 15 seconds, and needs other nodes that have already
+joined. So start new nodes before stopping old ones, and give each time to
+connect and join. On Kubernetes:
 
 ```yaml
 spec:
-  minReadySeconds: 90
+  minReadySeconds: 15
   strategy:
     rollingUpdate:
       maxSurge: 1
       maxUnavailable: 0
+  template:
+    spec:
+      terminationGracePeriodSeconds: 60
 ```
 
-A deploy then takes at least a minute and a half per pod. In a simulation
-that moved on after a third of the interval,
-[11 to 26 of 100 values were lost](https://github.com/efcasado/kadex/issues/72).
-Keep the source of truth elsewhere: a crash of every holder at once also loses
-a value.
+The grace period must cover the time your endpoint takes to drain its
+connections plus the handoff, or Kubernetes kills the pod halfway. Keep the
+endpoint after Kadex in the list of children, as above. A supervisor stops its
+children in reverse order, so requests finish before the handoff starts, and
+`DNSCluster` stays up until it is over.
+
+Keep the source of truth elsewhere. A crash of every holder at once loses a
+value, and so does stopping the whole cluster.
 
 ## When to use something else
 

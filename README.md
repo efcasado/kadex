@@ -62,8 +62,8 @@ Pass options next to `:name`. These are the main ones:
 | `:max_values` | `10_000` | Most entries a node holds, deletes included. A full node may evict values |
 | `:store` | `Kadex.Store.Map` | Where a node keeps its values. In memory by default |
 
-With the defaults, a rolling deploy loses every value. For small clusters and
-deploys, start from [these settings](guides/phoenix.md). `Kadex.start_link/1`
+The defaults suit large networks. For small clusters and rolling deploys,
+start from [these settings](guides/phoenix.md). `Kadex.start_link/1`
 documents every option.
 
 ### Local cluster

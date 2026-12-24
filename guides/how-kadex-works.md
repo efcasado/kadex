@@ -269,8 +269,9 @@ Copies disappear as nodes leave, and nodes that join closer to a key start
 without one. Set `:replication_interval` on every node to repair this. Once
 per interval a node looks up each key it holds and sends the entry, with its
 own deadline, to the `:replication_factor` nodes closest to it. A value
-survives a rolling restart as long as one holder repairs it before the next
-one leaves, so between restarts wait an interval plus the time a round takes.
+survives a series of crashes as long as one holder repairs it before the next
+one crashes. A node that stops in an orderly way
+[hands its entries over](#stopping-a-node) without waiting for a repair.
 
 Every holder does this on its own. There is no owner to elect, and an entry
 that a node already holds stays as it is. A node sends a few entries at a
@@ -283,8 +284,7 @@ drops its own copy. If any of them refuses or doesn't answer, it keeps the
 copy and tries again in the next round. The closest holders never drop
 theirs, so cleaning up leaves as many copies as the replication factor. A node
 can still fail after it accepted, and losing all the closest nodes within one
-interval loses the value. When you remove nodes, do it one interval apart,
-even if they joined recently.
+interval loses the value.
 
 A node counts the closer nodes it knows before it takes a new key, and that
 includes dead ones it hasn't noticed yet. If `k` of them have died, it refuses
@@ -301,6 +301,36 @@ Repair is off by default. With a replication factor of R, a key costs about
 R × (R − 1) writes per interval once only the closest nodes hold it: 6 with
 three copies, but 380 with twenty. A former holder of a tombstone adds R more
 until it expires. Set a low `:replication_factor` with it.
+
+### Stopping a node
+
+A node that is stopped, as in a deploy, first hands its entries over. It looks
+up each key it holds and sends the entry, with its own deadline, to the
+`:replication_factor` closest other nodes. A node that refuses or doesn't
+answer makes way for the next closest, as long as the lookup found more, which
+takes a replication factor lower than `k`. This works with repair on or off.
+
+Meanwhile the node goes on answering its peers, but refuses every write, so
+that no writer counts on a copy that is about to go. Holders that stop together
+therefore hand over to the nodes that stay.
+
+A handoff is a best effort. The node tries each entry once, and its supervisor
+kills it after 15 seconds, a limit you can change in the
+[child specification](`Kadex.child_spec/1`). A node that crashes hands nothing
+over: only [repair](#repairing-replicas) replaces those copies. If every node
+stops at the same time, there is nobody left to take the values. And a node
+that missed a delete, or refused it because it was stopping, may pass the old
+value on.
+
+A node doesn't tell its peers that it leaves. They find out when it stops
+answering, so the next node to stop may first wait for requests to the ones
+that left: about `:stale_after` request timeouts, 5 seconds by default. If all
+its peers have left, it waits again for every few entries, often until it is
+killed. Tests that stop nodes one after the other can turn the handoff off:
+
+```elixir
+start_supervised!({Kadex, name: MyApp.DHT}, shutdown: :brutal_kill)
+```
 
 ### Clocks
 

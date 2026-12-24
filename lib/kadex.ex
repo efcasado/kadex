@@ -75,7 +75,8 @@ defmodule Kadex do
   @max_timeout Options.max_timeout()
 
   @doc """
-  Starts a node linked to the caller.
+  Starts a node linked to the caller. The node stops when the caller exits,
+  whatever the reason.
 
   ## Options
 
@@ -97,10 +98,21 @@ defmodule Kadex do
   random identifier unless `:id` is set. A `Kadex.Transport.LocalProcess`
   node gets a new PID, and a `Kadex.Transport.UDP` node a new ephemeral port
   unless `:port` is set.
+
+  A node that is stopped first
+  [hands its entries over](how-kadex-works.md#stopping-a-node). The supervisor
+  gives it 15 seconds. To change that, or to turn the handoff off with
+  `:brutal_kill`, set `:shutdown`:
+
+      Supervisor.child_spec({Kadex, name: MyApp.DHT}, shutdown: 30_000)
   """
   @spec child_spec(keyword()) :: Supervisor.child_spec()
   def child_spec(opts) do
-    %{id: Keyword.get(opts, :name, __MODULE__), start: {__MODULE__, :start_link, [opts]}}
+    %{
+      id: Keyword.get(opts, :name, __MODULE__),
+      start: {__MODULE__, :start_link, [opts]},
+      shutdown: 15_000
+    }
   end
 
   @doc """
