@@ -1,8 +1,26 @@
 import { expect } from "@playwright/test";
 
-export async function boot(page) {
+// Joins and operations take a few round trips each, so tests that don't depend
+// on the default latency use a shorter one. The screenshots show the defaults.
+const QUICK = process.env.CAPTURE === "1" ? {} : { latency: "50" };
+
+// Settings are named after their controls, and apply without a reset. K and the
+// replicas can't be set here, since the page fills in their options.
+export async function boot(page, settings = QUICK) {
+  await page.addInitScript((values) => {
+    // The document is parsed, but the page's script has not read the settings yet.
+    document.addEventListener("readystatechange", () => {
+      for (const [name, value] of Object.entries(values)) {
+        const select = document.getElementById(`cluster-${name}`);
+        if (select) select.value = value;
+      }
+    }, { once: true });
+  }, settings);
   await page.goto("./", { waitUntil: "commit" });
   await ready(page, 90_000);
+  for (const [name, value] of Object.entries(settings)) {
+    await expect(page.locator(`#cluster-${name}`)).toHaveValue(value);
+  }
 }
 
 // The network has started and no operation is running.
@@ -10,8 +28,8 @@ export function ready(page, timeout = 20_000) {
   return expect(page.locator("#reset")).toBeEnabled({ timeout });
 }
 
-export async function bootSettled(page) {
-  await boot(page);
+export async function bootSettled(page, settings) {
+  await boot(page, settings);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
 }
 
@@ -77,6 +95,11 @@ export async function pointOnBand(page, index) {
     }
     return null;
   });
+}
+
+// Stopped nodes fade after 25 seconds. Call page.clock.install() before booting.
+export function skipFade(page) {
+  return page.clock.fastForward(26_000);
 }
 
 export function collectErrors(page) {

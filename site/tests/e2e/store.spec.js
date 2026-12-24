@@ -27,7 +27,7 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
   await expect(page.locator(".key-marker")).toHaveCount(0);
 
   await run(page, "put", { key: "language", value: "Elixir" });
-  expect(await totalCopies(page)).toBe(6);
+  await expect.poll(() => totalCopies(page)).toBe(6);
   await run(page, "get");
   await expect(result).toContainText("language = Elixir");
   await expect(page.locator("#announcement")).toContainText("language = Elixir");
@@ -64,11 +64,11 @@ test("delete leaves tombstones and get reports not found", async ({ page }) => {
 
   await run(page, "put", { value: "London" });
   await expect(result).toContainText("“city” already has another value");
-  const held = await totalCopies(page);
+  await expect.poll(() => totalCopies(page)).toBe(3);
 
   await run(page, "delete");
   await expect(result).toHaveText(/delete via Node [0-9a-f]{4} · “city” marked as deleted on 3 nodes\.$/);
-  expect(await totalCopies(page)).toBe(held - 3);
+  await expect.poll(() => totalCopies(page)).toBe(0);
   await run(page, "get");
   await expect(result).toContainText("not found");
 
@@ -81,13 +81,10 @@ test("delete leaves tombstones and get reports not found", async ({ page }) => {
 });
 
 test("a local read sends no messages", async ({ page }) => {
-  await boot(page);
+  await boot(page, { latency: "50", refresh: "off", repair: "off" });
   await page.locator("#toggle-settings").click();
   await page.locator("#cluster-k").selectOption("5");
   await page.locator("#cluster-replicas").selectOption("5");
-  await page.locator("#cluster-refresh").selectOption("off");
-  await page.locator("#cluster-repair").selectOption("off");
-  await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();
   await ready(page);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
@@ -144,7 +141,7 @@ test("long values fit in the log without overflow", async ({ page }) => {
 });
 
 test("reset restores default settings and clears stored data", async ({ page }) => {
-  await bootSettled(page);
+  await bootSettled(page, { latency: "50" });
   const ttl = page.locator("#store-ttl");
   const k = page.locator("#cluster-k");
   const replicas = page.locator("#cluster-replicas");
@@ -160,7 +157,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await refresh.selectOption("off");
   await staleAfter.selectOption("5");
   await latency.selectOption("0");
-  await expect(settings).toContainText("Active K 20 · Replicas 3 · Refresh 30s · Stale after 2 · Latency 500ms");
+  await expect(settings).toContainText("Active K 20 · Replicas 3 · Refresh 30s · Stale after 2 · Latency 50ms");
 
   await choose(page, "delete");
   await ttl.selectOption("5");

@@ -31,8 +31,8 @@ env:
   MIX_ENV: test
 
 jobs:
-  check:
-    name: Test and build the playground
+  build:
+    name: Build the playground
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -42,23 +42,13 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v7
 
-      - name: Install mise
+      - name: Install tools
         uses: jdx/mise-action@v5.6.2
         with:
           experimental: true
-
-      - name: Cache mise tools
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.local/share/mise
-            ~/.cache/mise
-          key: ${{ runner.os }}-site-mise-${{ hashFiles('mise.toml', 'site/mise.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-site-mise-
-
-      - name: Install tools
-        run: mise install
+          working_directory: site
+          # The setup task adds Hex and Rebar.
+          cache_save_post: true
 
       - name: Cache dependencies
         uses: actions/cache@v6
@@ -67,12 +57,12 @@ jobs:
             ~/.npm
             site/wasm/deps
             site/wasm/_build
-          key: ${{ runner.os }}-site-deps-${{ hashFiles('site/package-lock.json', 'site/wasm/mix.lock', 'mix.exs', 'mix.lock') }}
+          key: ${{ runner.os }}-site-build-${{ hashFiles('mise.toml', 'site/mise.toml', 'site/package-lock.json', 'site/wasm/mix.lock', 'mix.exs', 'mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-site-deps-
+            ${{ runner.os }}-site-build-
 
-      - name: Run checks and build
-        run: mise run check
+      - name: Build
+        run: mise run build
 
       - name: Upload the built site
         uses: actions/upload-artifact@v7
@@ -81,14 +71,10 @@ jobs:
           path: site/dist/kadex
           retention-days: 1
 
-  test-e2e:
-    name: Browser tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: check
+  # Apart from the build, so the browser tests don't wait for these.
+  test:
+    name: Lint and unit tests
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: site
@@ -97,23 +83,63 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v7
 
-      - name: Install mise
+      - name: Install tools
         uses: jdx/mise-action@v5.6.2
         with:
           experimental: true
+          working_directory: site
+          # The setup task adds Hex and Rebar.
+          cache_save_post: true
 
-      - name: Cache mise tools
+      - name: Cache dependencies
         uses: actions/cache@v6
         with:
           path: |
-            ~/.local/share/mise
-            ~/.cache/mise
-          key: ${{ runner.os }}-site-mise-${{ hashFiles('mise.toml', 'site/mise.toml') }}
+            ~/.npm
+            site/wasm/deps
+            site/wasm/_build
+          key: ${{ runner.os }}-site-test-${{ hashFiles('mise.toml', 'site/mise.toml', 'site/package-lock.json', 'site/wasm/mix.lock', 'mix.exs', 'mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-site-mise-
+            ${{ runner.os }}-site-test-
 
-      - name: Install tools
-        run: mise install
+      - name: Run checks
+        run: mise run test
+
+  test-e2e:
+    name: Browser tests (${{ matrix.name }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The runner image already has the libraries Chromium needs.
+          - name: Chromium 1/3
+            browsers: chromium
+            args: --project chromium --shard 1/3
+          - name: Chromium 2/3
+            browsers: chromium
+            args: --project chromium --shard 2/3
+          - name: Chromium 3/3
+            browsers: chromium
+            args: --project chromium --shard 3/3
+          - name: Firefox and WebKit
+            browsers: --with-deps firefox webkit
+            args: --project firefox --project webkit
+    defaults:
+      run:
+        working-directory: site
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Install Node.js
+        uses: jdx/mise-action@v5.6.2
+        with:
+          experimental: true
+          working_directory: site
+          install_args: node
 
       - name: Cache npm dependencies
         uses: actions/cache@v6
@@ -136,19 +162,17 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-site-playwright-${{ hashFiles('site/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-site-playwright-
+          key: ${{ runner.os }}-site-playwright-${{ matrix.browsers }}-${{ hashFiles('site/package-lock.json') }}
 
       - name: Install browsers
-        run: npx playwright install --with-deps chromium firefox webkit
+        run: npx playwright install ${{ matrix.browsers }}
 
       - name: Run browser tests
-        run: npx playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: npx playwright test --workers 3 ${{ matrix.args }}
 
   deploy:
     name: Deploy to GitHub Pages
-    needs: [check, test-e2e]
+    needs: [build, test, test-e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

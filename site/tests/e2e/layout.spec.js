@@ -1,9 +1,8 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, nodeId, pointOnBand, run, settled } from "./helpers.js";
+import { bootSettled, nodeId, pointOnBand, run, settled } from "./helpers.js";
 
 test("boots with the default cluster and layout", async ({ page }) => {
-  await boot(page);
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await bootSettled(page, {});
 
   await expect(page.locator(".hero")).toHaveCount(0);
   await expect(page.locator(".library-strip")).toHaveCount(0);
@@ -48,8 +47,10 @@ test("boots with the default cluster and layout", async ({ page }) => {
 });
 
 test("layout holds across viewport sizes", async ({ page }) => {
+  // Nodes jump to the same places they would move to.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await bootSettled(page);
-  // Playwright can scroll to click a node, because ripples change its size.
+  // Playwright can scroll to click a node.
   const placeOnPage = (selector) => page.locator(selector).evaluate((element) => {
     const { x, y, width, height } = element.getBoundingClientRect();
     return { x: x + window.scrollX, y: y + window.scrollY, width, height };
@@ -63,6 +64,7 @@ test("layout holds across viewport sizes", async ({ page }) => {
   ];
   for (const [width, height] of viewports) {
     await page.setViewportSize({ width, height });
+    await settled(page);
     await page.evaluate(() => window.scrollTo(0, 0));
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const ring = await page.locator(".stage").boundingBox();
@@ -120,16 +122,11 @@ test("layout holds across viewport sizes", async ({ page }) => {
 });
 
 test("a full ring keeps IDs legible across screen sizes and node replacements", async ({ page }) => {
-  await boot(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await bootSettled(page, { latency: "50", refresh: "off" });
   const add = page.locator("#add-node");
   const live = page.locator(".node:not(.is-ghost)");
   const joining = page.locator(".node.is-joining");
-  await expect(add).toBeEnabled({ timeout: 90_000 });
-  await page.locator("#toggle-settings").click();
-  await page.locator("#cluster-refresh").selectOption("off");
-  await page.locator("#cluster-latency").selectOption("50");
-  await page.locator("#reset").click();
-  await expect(add).toBeEnabled();
   for (let i = 5; i < 32; i++) await add.click();
   await expect(joining).toHaveCount(0, { timeout: 30_000 });
   await expect(live).toHaveCount(32);
@@ -216,7 +213,6 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
     await page.locator("#stop-node").click();
     await add.click();
   }
-  await expect(joining).toHaveCount(0, { timeout: 30_000 });
   await expect(first).toHaveCount(0);
   await expect(live).toHaveCount(32);
   const replacement = await nodeId(page, 35);

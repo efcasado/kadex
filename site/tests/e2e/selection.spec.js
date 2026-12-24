@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { bootSettled, choose, mockClipboard, nodeId, openKey, pointOnBand, run, settled } from "./helpers.js";
+import { bootSettled, choose, mockClipboard, nodeId, openKey, pointOnBand, ready, run, settled, skipFade } from "./helpers.js";
 
 // The page ignores a click this soon after another one.
 const DOUBLE_CLICK_MS = 450;
@@ -63,6 +63,7 @@ test("nodes and buckets work from the keyboard", async ({ page }) => {
 });
 
 test("a stopped contact stays in red while the selected node lists it", async ({ page }) => {
+  await page.clock.install();
   await bootSettled(page);
   await page.locator('.node[data-key="2"]').click();
   await page.locator("#stop-node").click();
@@ -72,8 +73,7 @@ test("a stopped contact stays in red while the selected node lists it", async ({
   const node = page.locator('.node[data-key="1"]');
   await node.click();
   await expect(page.locator("#routing-summary")).toContainText("stopped");
-  // Stopped nodes otherwise fade after 25 seconds.
-  await page.waitForTimeout(26_000);
+  await skipFade(page);
   await expect(stopped).toBeVisible();
   await node.click();
   await expect(stopped).toHaveCount(0);
@@ -203,7 +203,8 @@ test("a key opened as an operation starts stays in the center", async ({ page })
 });
 
 test("keyboard focus outlives an expired key, a bucket's description and an operation", async ({ page }) => {
-  await bootSettled(page);
+  // The last operation has to outlast a key press.
+  await bootSettled(page, { latency: "250" });
   await run(page, "put");
   await openKey(page, "city");
   await page.keyboard.press("Escape");
@@ -233,7 +234,9 @@ test("keyboard focus outlives an expired key, a bucket's description and an oper
   await choose(page, "get");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
+  await expect(page.locator("#reset")).toBeDisabled();
   await expect(page.locator("#ring")).not.toHaveClass(/is-centered/);
+  await ready(page);
   await expect(page.locator(`.node[data-key="${key}"]`)).toBeFocused();
 });
 

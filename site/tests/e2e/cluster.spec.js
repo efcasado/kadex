@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, nodeId, ready, run } from "./helpers.js";
+import { bootSettled, nodeId, run, skipFade } from "./helpers.js";
 
 test("add node joins the ring and receives copies", async ({ page }) => {
   await bootSettled(page);
@@ -20,13 +20,7 @@ test("add node joins the ring and receives copies", async ({ page }) => {
 });
 
 test("removing nodes down to one causes operation timeouts", async ({ page }) => {
-  await boot(page);
-  await page.locator("#toggle-settings").click();
-  await page.locator("#cluster-latency").selectOption("50");
-  await page.locator("#cluster-refresh").selectOption("off");
-  await page.locator("#reset").click();
-  await ready(page);
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await bootSettled(page, { latency: "50", refresh: "off" });
 
   await run(page, "put");
   await page.keyboard.press("Escape");
@@ -53,16 +47,8 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
 });
 
 test("repair replaces the copy of a stopped node", async ({ page }) => {
-  await boot(page);
-  await page.locator("#toggle-settings").click();
-  await page.locator("#cluster-refresh").selectOption("15000");
-  await page.locator("#cluster-stale-after").selectOption("1");
-  await expect(page.locator("#settings-note")).toContainText("Active Refresh 30s · Stale after 2");
-  await page.locator("#cluster-latency").selectOption("50");
-  await page.locator("#reset").click();
-  await ready(page);
-  await expect(page.locator("#cluster-repair")).toHaveValue("15000");
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await page.clock.install();
+  await bootSettled(page, { latency: "50", refresh: "15000", repair: "15000", "stale-after": "1" });
   await run(page, "put");
   await page.keyboard.press("Escape");
   const copies = page.locator(".node.has-copy:not(.is-ghost)");
@@ -73,16 +59,15 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
   await expect(page.locator(".node.is-ghost")).toHaveCount(1);
   await expect(copies).toHaveCount(3, { timeout: 40_000 });
   await expect(page.locator("#log .log-row.kind-store", { hasText: "repair city" }).first()).toBeAttached();
-  await expect(page.locator(".node.is-ghost")).toHaveCount(0, { timeout: 30_000 });
+  await skipFade(page);
+  await expect(page.locator(".node.is-ghost")).toHaveCount(0);
 });
 
 test("stop node picks random nodes until the ring is empty", async ({ page }) => {
-  await boot(page);
+  await bootSettled(page);
   const stop = page.locator("#stop-node");
   const add = page.locator("#add-node");
   const live = page.locator(".node:not(.is-ghost)");
-  await expect(stop).toBeEnabled({ timeout: 90_000 });
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   for (let remaining = 4; remaining >= 0; remaining -= 1) {
     await stop.click();
     await expect(live).toHaveCount(remaining);
@@ -112,13 +97,12 @@ test("stop node picks random nodes until the ring is empty", async ({ page }) =>
 });
 
 test("joins overlap, respect the cap and cannot leak across reset", async ({ page }) => {
-  await boot(page);
+  // At the default latency, joins take long enough to overlap.
+  await bootSettled(page, {});
   const add = page.locator("#add-node");
   const live = page.locator(".node:not(.is-ghost)");
   const joining = page.locator(".node.is-joining");
   const reset = page.locator("#reset");
-  await expect(add).toBeEnabled({ timeout: 90_000 });
-  await expect(joining).toHaveCount(0, { timeout: 30_000 });
   await add.click();
   await add.click();
   await expect(live).toHaveCount(7);
