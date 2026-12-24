@@ -1,18 +1,19 @@
 import { test, expect } from "@playwright/test";
-import { addNodes, boot, bootSettled, choose, mockClipboard, nodeId, openKey, pointOnBand, run, settled, skipFade } from "./helpers.js";
+import { addNodes, boot, bootSettled, choose, nodeId, openKey, pointOnBand, run, settled, skipFade } from "./helpers.js";
 
 // The page ignores a click this soon after another one.
 const DOUBLE_CLICK_MS = 450;
 
-test("selecting a node shows its buckets and copies the full ID", async ({ page }) => {
-  await mockClipboard(page);
+test("selecting a node shows its label and its buckets", async ({ page }) => {
   await bootSettled(page);
 
   const node = page.locator('.node[data-key="1"]');
   const id = await nodeId(page, 1);
   await node.click();
   await expect(node).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#focus-title")).toHaveText(`Node ${id.slice(0, 4)}`);
+  await expect(node.locator(".node-label")).toHaveText(id.slice(0, 4));
+  await expect(node).toHaveAccessibleName(`Select node ${id.slice(0, 4)}, 0 keys`);
+  await expect(page.getByRole("group", { name: `Operations of node ${id.slice(0, 4)}` })).toBeVisible();
   await expect(page.locator("#focus-caption")).toHaveText("No keys");
   await expect(page.locator("#stop-node")).toContainText(`Stop ${id.slice(0, 4)}`);
   await expect(page.locator(".band.is-filled").first()).toBeVisible();
@@ -23,19 +24,10 @@ test("selecting a node shows its buckets and copies the full ID", async ({ page 
   const contacts = page.getByRole("list", { name: "Contacts of the selected node" });
   await expect(contacts.getByRole("listitem").first()).toHaveText(/^Bucket 0: [0-9a-f]{4}/);
 
-  const copy = page.getByRole("button", { name: `Copy ID of node ${id.slice(0, 4)}` });
-  await copy.click();
-  await expect(page.locator("#copy-status")).toHaveText("Node ID copied");
-  await expect(page.locator("#focus-caption")).toHaveText("ID copied");
-  expect(await page.evaluate(() => window.copiedId)).toBe(id);
-  await copy.click();
-  await expect(page.locator("#announcement")).toContainText(id);
-  await expect(page.locator("#focus-caption")).toHaveText("No keys");
-
   await node.click();
   await expect(node).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".band")).toHaveCount(0);
-  await expect(copy).toBeHidden();
+  await expect(node.locator(".node-label")).toHaveText(id.slice(0, 2));
   await expect(contacts).toBeHidden();
   await expect(page.locator("#stop-node")).toContainText("Stop node");
 });
@@ -96,7 +88,7 @@ test("rings tell a node's contacts from waiting and unknown nodes", async ({ pag
   const waiting = page.locator(".node.is-waiting").first();
   await expect(waiting.locator(".node-clock")).toBeVisible();
   await expect(waiting).toHaveAccessibleName(/, waiting for a slot in bucket \d+, /);
-  await expect(page.locator(".node.is-unknown").first()).toHaveAccessibleName(/, not a contact of [0-9a-f]{2}, /);
+  await expect(page.locator(".node.is-unknown").first()).toHaveAccessibleName(/, not a contact of [0-9a-f]{4}, /);
   await expect(page.locator(".node.is-contact .node-clock:visible")).toHaveCount(0);
 
   const { x, y } = await pointOnBand(page, 0);
@@ -130,7 +122,7 @@ test("a key badge moves its key to the center, and Back returns to the node", as
   await expect(back).toBeFocused();
   const origin = (await back.getAttribute("aria-label")).slice(-4);
   await page.keyboard.press("Enter");
-  await expect(page.locator("#focus-title")).toHaveText(`Node ${origin}`);
+  await expect(page.locator(".node.is-selected .node-label")).toHaveText(origin);
   await expect(page.locator(".key-marker")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Show key city" })).toBeFocused();
 
@@ -175,7 +167,7 @@ test("a double click or a drag doesn't go back", async ({ page }) => {
   await expect(node).toHaveAttribute("aria-pressed", "true");
 
   const stage = await page.locator(".stage").boundingBox();
-  for (const start of ["#focus-title", "#stop-node", '[data-action="put"]', "#log .log-row >> nth=0"]) {
+  for (const start of ["#focus-caption", "#stop-node", '[data-action="put"]', "#log .log-row >> nth=0"]) {
     await page.waitForTimeout(DOUBLE_CLICK_MS);
     const { x, y, width, height } = await page.locator(start).boundingBox();
     await page.mouse.move(x + width / 2, y + height / 2);
@@ -229,7 +221,7 @@ test("keyboard focus outlives an expired key, a bucket's description and an oper
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Show key brief" })).toBeFocused();
   await expect(page.getByRole("button", { name: "Show key brief" })).toHaveCount(0, { timeout: 15_000 });
-  await expect(page.locator(".key-badge:focus, #copy-id:focus")).toHaveCount(1);
+  await expect(page.locator(".key-badge:focus, #show-ring:focus")).toHaveCount(1);
 
   const node = page.locator(".node.is-selected");
   const key = await node.getAttribute("data-key");

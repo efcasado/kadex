@@ -183,6 +183,7 @@ export function createRing(container, { onSelect, onBand }) {
   const bands = new Map();
   const packets = new Set();
   let selected = null;
+  let selectedLabel;
   // The key in the center, as { id, group, point }.
   let keyMarker = null;
   let table = null;
@@ -296,11 +297,10 @@ export function createRing(container, { onSelect, onBand }) {
   function relabel() {
     const labels = nodePrefixes([...nodes.values()], 2);
     for (const entry of nodes.values()) {
-      const label = labels.get(entry.key);
-      if (entry.label === label) continue;
-      entry.label = label;
-      entry.group.querySelector(".node-label").textContent = label;
-      if (entry.ghost) entry.group.querySelector("title").textContent = `Node ${label} · stopped`;
+      // The center has room for the label that the rest of the page uses.
+      entry.label = entry.key === selected ? selectedLabel : labels.get(entry.key);
+      entry.group.querySelector(".node-label").textContent = entry.label;
+      if (entry.ghost) entry.group.querySelector("title").textContent = `Node ${entry.label} · stopped`;
     }
   }
 
@@ -395,8 +395,9 @@ export function createRing(container, { onSelect, onBand }) {
   }
 
   // Move a node or a key to the center, or everything back to the ring.
-  function setFocus(node, keyId) {
+  function setFocus(node, label, keyId) {
     selected = node;
+    selectedLabel = label;
     for (const entry of nodes.values()) {
       const isSelected = entry.key === node;
       entry.group.classList.toggle("is-selected", isSelected);
@@ -529,8 +530,9 @@ export function createRing(container, { onSelect, onBand }) {
         entry.badge.setAttribute("display", "none");
       } else {
         // Rings leave no room outside a node, so the badge sits on its corner.
-        const x = centerId() ? 15 : (entry.home.x - CENTER) * 27 / NODE_RADIUS;
-        const y = centerId() ? -15 : (entry.home.y - CENTER) * 27 / NODE_RADIUS;
+        const corner = entry.key === selected ? 20 : 15;
+        const x = centerId() ? corner : (entry.home.x - CENTER) * 27 / NODE_RADIUS;
+        const y = centerId() ? -corner : (entry.home.y - CENTER) * 27 / NODE_RADIUS;
         entry.badge.setAttribute("transform", `translate(${x} ${y})`);
         entry.count.textContent = names.length > 99 ? "99+" : String(names.length);
         entry.badge.removeAttribute("display");

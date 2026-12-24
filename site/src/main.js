@@ -23,10 +23,8 @@ const elements = {
   focusCaption: byId("focus-caption"),
   focusHint: byId("focus-hint"),
   focusKeys: byId("focus-keys"),
-  copyId: byId("copy-id"),
   showRing: byId("show-ring"),
   messageScope: byId("message-scope"),
-  copyStatus: byId("copy-status"),
   ringStatus: byId("ring-status"),
 };
 
@@ -60,7 +58,6 @@ const state = {
   network: 0,
   inspectionSequence: 0,
   inspectionFrame: null,
-  copied: false,
 };
 
 const ring = createRing(byId("ring"), {
@@ -144,7 +141,7 @@ function describeKey(record) {
 function updateSelection() {
   const node = nodeByKey(state.selected);
   const record = store.active;
-  ring.setFocus(state.selected, state.keyCentered ? record.id : null);
+  ring.setFocus(state.selected, labelForKey(state.selected), state.keyCentered ? record.id : null);
   ring.setData(record, liveKeysByNode(store.records));
   const count = state.snapshot.count;
   ring.setCenter(
@@ -193,24 +190,21 @@ const BACK_HINT = window.matchMedia("(pointer: coarse)").matches
   ? "Tap outside to go back"
   : "Press Esc or click outside to go back";
 
-// The lines below the ring describe what is in the center.
+// The lines below the ring describe what is in the center. A node shows its own name.
 function updateFocus(node, record) {
   const bucket = highlighted?.dataset.index;
   const keys = node ? heldKeys(store.records, node.key) : [];
-  const [title, caption] = node && bucket !== undefined
-    ? [`Node ${labelForKey(node.key)}`, describeRing(Number(bucket)).join(" · ")]
-    : node ? [`Node ${labelForKey(node.key)}`, describeNode(node, keys)]
-    : state.keyCentered ? [shortName(record.name), describeCopies(record)]
-    : ["", nextStep(state.snapshot.count)];
-  elements.focusTitle.textContent = title;
+  const caption = node && bucket !== undefined ? describeRing(Number(bucket)).join(" · ")
+    : node ? describeNode(node, keys)
+    : state.keyCentered ? describeCopies(record)
+    : nextStep(state.snapshot.count);
+  elements.focusTitle.textContent = state.keyCentered ? shortName(record.name) : "";
   elements.focusCaption.textContent = caption;
   elements.focusHint.textContent = state.keyCentered ? BACK_HINT : "";
   updateKeys(keys);
   elements.focusKeys.hidden = keys.length === 0;
   // Out of sight, a badge keeps its focus.
   elements.focusKeys.classList.toggle("is-covered", caption !== "");
-  elements.copyId.hidden = !node;
-  if (node) elements.copyId.setAttribute("aria-label", `Copy ID of node ${labelForKey(node.key)}`);
   elements.showRing.hidden = !node && !state.keyCentered;
   const origin = state.keyCentered && nodeByKey(state.openedFrom);
   elements.showRing.setAttribute("aria-label", origin ? `Back to node ${labelForKey(origin.key)}` : "Back to the ring");
@@ -218,7 +212,6 @@ function updateFocus(node, record) {
 
 // The key badges say the rest.
 function describeNode(node, keys) {
-  if (state.copied) return "ID copied";
   if (node.joining) return "Joining…";
   return keys.length ? "" : "No keys";
 }
@@ -242,7 +235,7 @@ function updateKeys(keys) {
     item.append(badge);
     return item;
   }));
-  if (focused) (keyBadge(focused) ?? list.querySelector("button") ?? elements.copyId).focus({ preventScroll: true });
+  if (focused) (keyBadge(focused) ?? list.querySelector("button") ?? elements.showRing).focus({ preventScroll: true });
 }
 
 function keyBadge(id) {
@@ -272,7 +265,6 @@ function clearSelection({ keyCentered = false } = {}) {
   state.selected = null;
   state.keyCentered = keyCentered;
   state.inspectionSequence += 1;
-  clearCopied();
   showBuckets(null);
   updateSelection();
   updateControls();
@@ -285,35 +277,6 @@ function applySnapshot(snapshot) {
   ring.render(snapshot);
   updateSelection();
   updateControls();
-}
-
-let copyTimer;
-
-function clearCopied() {
-  window.clearTimeout(copyTimer);
-  state.copied = false;
-  elements.copyStatus.textContent = "";
-}
-
-async function copyNodeId() {
-  const node = nodeByKey(state.selected);
-  if (!node) return;
-  clearCopied();
-  try {
-    await navigator.clipboard.writeText(node.id);
-  } catch {
-    toasts.error(`Couldn’t copy. The full ID is ${node.id}`);
-    updateSelection();
-    return;
-  }
-  if (node.key !== state.selected) return;
-  state.copied = true;
-  elements.copyStatus.textContent = "Node ID copied";
-  updateSelection();
-  copyTimer = window.setTimeout(() => {
-    clearCopied();
-    updateSelection();
-  }, 2000);
 }
 
 let highlighted = null;
@@ -463,7 +426,6 @@ async function selectNode(key) {
   state.selected = key;
   state.keyCentered = false;
   clearHighlight();
-  clearCopied();
   showBuckets(null);
   updateSelection();
   updateControls();
@@ -652,7 +614,6 @@ elements.focusKeys.addEventListener("wheel", (event) => {
   event.preventDefault();
   list.scrollLeft += event.deltaY;
 }, { passive: false });
-elements.copyId.addEventListener("click", copyNodeId);
 elements.showRing.addEventListener("click", dismissSelection);
 // Holding Enter runs an action once.
 document.addEventListener("keydown", (event) => {

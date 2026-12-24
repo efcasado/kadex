@@ -1,6 +1,8 @@
-/* Below the ring and its legend: what is in the center and its operations, then its keys. */
+/* Between the ring and its legend: what is in the center and its operations, then its keys. */
 
 .focus-line {
+  /* A large canvas leaves space below its outer ring. */
+  --lift: clamp(-28px, 440px - var(--ring-size), 6px);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -9,7 +11,7 @@
   gap: var(--space-xs);
   width: 100%;
   height: 60px;
-  margin-top: var(--space-sm);
+  margin: var(--lift) 0 max(24px, 12px - var(--lift));
   font-size: var(--text-control);
 }
 
@@ -23,7 +25,7 @@
 }
 
 /* Without anything in the center, the only line is in the middle. */
-.focus-row:has(> strong:empty) {
+.focus-row:has(> strong:empty + .node-actions[hidden]) {
   display: none;
 }
 
@@ -32,7 +34,7 @@
   font-weight: 600;
 }
 
-.focus-row > span:empty {
+.focus-row > :is(strong, span):empty {
   display: none;
 }
 
@@ -75,33 +77,6 @@
   padding: 0;
   overflow: hidden;
   clip-path: inset(50%);
-}
-
-#copy-id {
-  display: flex;
-  flex: none;
-  align-items: center;
-  height: 28px;
-  margin: 0 var(--space-xs) 0 -4px;
-  padding: 0 var(--space-sm);
-  border: none;
-  border-radius: var(--radius-sm);
-  color: var(--faint);
-  background: transparent;
-  cursor: pointer;
-}
-
-#copy-id:hover {
-  color: var(--text);
-}
-
-.focus-row svg {
-  width: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* Swipe or scroll to see more keys than fit. */

@@ -138,16 +138,3 @@ export function collectErrors(page) {
   });
   return errors;
 }
-
-export function mockClipboard(page) {
-  return page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        async writeText(text) {
-          if (window.copiedId) throw new DOMException("Permission denied", "NotAllowedError");
-          window.copiedId = text;
-        },
-      },
-    });
-  });
-}

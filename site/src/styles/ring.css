@@ -565,11 +565,15 @@
 @container (max-width: 580px) {
   .is-centered .node:not(.is-selected) .node-core { r: 15px; }
   .is-centered .node:not(.is-selected) .node-halo { r: 18px; }
+  .is-centered .node.is-selected .node-core { r: 25px; }
+  .is-centered .node.is-selected .node-halo { r: 31px; }
 }
 
 @container (max-width: 440px) {
   .is-centered .topology { transform: scale(1.16); }
   .is-centered .node-label { font-size: 18px; }
+  .is-centered .node.is-selected .node-core { r: 28px; }
+  .is-centered .node.is-selected .node-halo { r: 34px; }
   .is-centered .node-count circle { r: 11px; }
   .is-centered .node-count text { font-size: 14px; }
 }
