@@ -9,7 +9,7 @@ test("boots with an empty ring, the default settings and layout", async ({ page 
   await expect(page.getByRole("link", { name: "View Kadex on GitHub" })).toBeVisible();
   await expect(page.locator(".nav-github svg")).toBeVisible();
   await expect(page.locator(".site-footer")).toHaveText(
-    "Made with ❤️ by @efcasado; Powered by Elixir & Popcorn VM.",
+    "Made with ❤️ by efcasado in 📍 Tarragona. Powered by Elixir & Popcorn VM.",
   );
   await expect(page.getByRole("img", { name: "love" })).toHaveText("❤️");
   await expect(page.getByRole("link", { name: "Elixir", exact: true })).toHaveAttribute(
