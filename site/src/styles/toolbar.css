@@ -1,23 +1,85 @@
-.stage-bar {
-  scroll-margin-block: var(--space-md);
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: var(--space-md);
-  padding: 10px 0 22px;
-  border-bottom: 1px solid var(--line);
-}
-
-.stage-actions {
+.controls {
   display: flex;
   gap: var(--space-md);
+  margin-left: auto;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  height: var(--control-height);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: rgb(255 255 255 / 3%);
+}
+
+.stepper button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: background 160ms, color 160ms, opacity 160ms;
+}
+
+.stepper button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 7%);
+}
+
+.stepper button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.stepper button:focus-visible {
+  outline-offset: -3px;
+  border-radius: var(--radius-control);
+}
+
+/* The first step in an empty ring. */
+.stepper .is-next:not(:disabled) {
+  color: #fff;
+  background: #604dca;
+}
+
+.stepper .is-next:hover:not(:disabled) {
+  background: #6956d5;
+}
+
+/* Wide enough for two digits, so that the buttons stay in place. */
+.node-total {
+  min-width: 62px;
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.node-total b {
+  font-weight: 600;
+}
+
+#node-unit {
+  color: var(--muted);
+}
+
+.controls svg {
+  width: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
 }
 
 /* A popover under the settings button, with two rows of three settings. */
 .metrics {
   position: absolute;
-  grid-area: 1 / 1 / 2 / -1;
-  top: calc(100% + 6px);
+  top: calc(50% + var(--control-height) / 2 + 6px);
+  right: 0;
   z-index: 3;
   display: flex;
   flex-wrap: wrap;
@@ -102,19 +164,19 @@
   color: var(--accent-bright);
   margin: 0;
   font-size: var(--text-small);
+  text-align: right;
 }
 
 #reset { margin-left: auto; }
 
 /* Keep the active values in the layout and available to screen readers. */
-.stage-bar:has(#toggle-settings[aria-expanded="true"]) + #settings-note { clip-path: inset(50%); }
+.site-header:has(#toggle-settings[aria-expanded="true"]) + main #settings-note { clip-path: inset(50%); }
 
 #settings-note:not(:empty) {
   margin-top: 10px;
 }
 
 #toggle-settings {
-  justify-self: start;
   position: relative;
   z-index: 4;
 }
@@ -132,14 +194,6 @@
 }
 
 #toggle-settings[aria-expanded="false"] + .metrics { display: none; }
-
-#toggle-settings svg {
-  width: 17px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-}
 
 #toggle-settings[aria-expanded="true"],
 #toggle-settings.is-pending,

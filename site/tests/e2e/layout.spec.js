@@ -55,7 +55,9 @@ test("an empty ring says what to do next", async ({ page }) => {
   await expect(page.locator("#ring-status")).toHaveText("No nodes. Add a node to start");
   await expect(caption).toBeEmpty();
   await expect(placeholder).toBeVisible();
-  await expect(page.locator("#stop-node")).toBeDisabled();
+  await expect(page.locator("#stop-random-node")).toBeDisabled();
+  await expect(page.locator(".node-total")).toHaveText("0 nodes");
+  await expect(add).toHaveClass("is-next");
   if (process.env.CAPTURE === "1") {
     const desktop = page.viewportSize();
     await page.mouse.move(5, 5);
@@ -67,6 +69,7 @@ test("an empty ring says what to do next", async ({ page }) => {
 
   await add.click();
   await expect(page.locator(".center-title")).toHaveText("1 node");
+  await expect(add).not.toHaveClass("is-next");
   await expect(page.locator("#ring-status")).toBeEmpty();
   await expect(caption).toHaveText("Add another node to see them talk");
   await expect(placeholder).toBeVisible();
@@ -110,7 +113,7 @@ test("layout holds across viewport sizes", async ({ page }) => {
     await page.evaluate(() => window.scrollTo(0, 0));
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const ring = await page.locator(".stage").boundingBox();
-    const bar = await page.locator(".stage-bar").boundingBox();
+    const bar = await page.locator(".site-header").boundingBox();
     const events = await placeOnPage(".log-panel");
     const list = await page.locator("#log").boundingBox();
     const canvas = await placeOnPage(".stage-canvas");
@@ -130,18 +133,15 @@ test("layout holds across viewport sizes", async ({ page }) => {
       expect(events.x).toBe(bar.x);
       expect(events.width).toBe(bar.width);
     }
-    const heights = await page.locator(".stage-bar .button:visible").evaluateAll((buttons) =>
-      buttons.map((button) => button.offsetHeight),
-    );
-    expect(new Set(heights).size).toBe(1);
-    if (width <= 720) {
-      const actions = await page.locator(".stage-actions").boundingBox();
-      const toggle = await toggleSettings.boundingBox();
-      expect(heights[0]).toBe(34);
-      expect(toggle.x + toggle.width, `settings button at ${width}px`).toBeLessThan(actions.x);
-      await expect(page.locator("#stop-node")).toBeVisible();
-      expect(Math.abs(toggle.y + toggle.height / 2 - actions.y - actions.height / 2)).toBeLessThan(1);
+    // The header fits on one line.
+    const controls = await page.locator(".brand, .stepper, #toggle-settings, .nav-github").evaluateAll((items) =>
+      items.map((item) => item.getBoundingClientRect()).map(({ left, right, top, bottom }) => ({ left, right, middle: (top + bottom) / 2 })));
+    expect(controls).toHaveLength(4);
+    for (const [index, { left, middle }] of controls.entries()) {
+      if (index > 0) expect(left, `header at ${width}px`).toBeGreaterThan(controls[index - 1].right);
+      expect(Math.abs(middle - controls[0].middle)).toBeLessThan(1);
     }
+    expect(controls[3].right).toBeLessThanOrEqual(width);
     await firstNode.click();
     await expect(page.locator(".band").first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);

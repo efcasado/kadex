@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { addNodes, bootSettled, nodeId, run, skipFade } from "./helpers.js";
+import { addNodes, boot, bootSettled, nodeId, run, skipFade } from "./helpers.js";
 
 test("add node joins the ring and receives copies", async ({ page }) => {
   await bootSettled(page);
@@ -30,7 +30,8 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
   await page.locator("#stop-node").click();
   await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(4);
   await expect(page.locator(".band")).toHaveCount(0);
-  await expect(page.locator("#stop-node")).toBeFocused();
+  // Another press must not stop a second node.
+  await expect(page.locator(".node:not(.is-ghost):focus")).toHaveCount(1);
 
   for (let remaining = 4; remaining > 1; remaining--) {
     await page.locator(".node:not(.is-ghost)").last().click();
@@ -65,7 +66,7 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
 
 test("stop node picks random nodes until the ring is empty", async ({ page }) => {
   await bootSettled(page);
-  const stop = page.locator("#stop-node");
+  const stop = page.locator("#stop-random-node");
   const add = page.locator("#add-node");
   const live = page.locator(".node:not(.is-ghost)");
   for (let remaining = 4; remaining >= 0; remaining -= 1) {
@@ -156,4 +157,52 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(page.locator('#log [data-context="refresh"]').first()).toBeAttached({ timeout: 45_000 });
   await expect(page.locator("#announcement")).toHaveText(/^Node [0-9a-f]{4} joined through [0-9a-f]{4}$/);
   await expect(page.locator(".node")).toHaveCount(5);
+});
+
+test("the header counts the nodes, and its stop button spares the one in the center", async ({ page }) => {
+  await bootSettled(page);
+  const total = page.locator(".node-total");
+  const selected = page.locator(".node.is-selected");
+  await expect(total).toHaveText("5 nodes");
+  await page.locator('.node[data-key="1"]').click();
+  for (let remaining = 4; remaining >= 1; remaining -= 1) {
+    await page.getByRole("button", { name: "Stop a random node" }).click();
+    await expect(total).toHaveText(remaining === 1 ? "1 node" : `${remaining} nodes`);
+    await expect(selected).toHaveAttribute("data-key", "1");
+  }
+  await page.getByRole("button", { name: "Stop a random node" }).click();
+  await expect(total).toHaveText("0 nodes");
+  await expect(selected).toHaveCount(0);
+});
+
+test("the random stop waits for a joining node instead of stopping the one in the center", async ({ page }) => {
+  await boot(page, { latency: "1000" });
+  const add = page.locator("#add-node");
+  const stopRandom = page.locator("#stop-random-node");
+  const node = page.locator('.node[data-key="1"]');
+  await add.click();
+  await node.click();
+  await expect(stopRandom).toBeEnabled();
+  await add.click();
+  await expect(page.locator(".node.is-joining")).toHaveCount(1);
+  await expect(stopRandom).toBeDisabled();
+  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await stopRandom.click();
+  await expect(page.locator(".node-total")).toHaveText("1 node");
+  await expect(node).toHaveAttribute("aria-pressed", "true");
+
+  // Without another node to go to, the keyboard focus goes to the add button.
+  await page.locator("#stop-node").click();
+  await expect(page.locator(".node-total")).toHaveText("0 nodes");
+  await expect(add).toBeFocused();
+});
+
+test("a double click on Stop stops only the selected node", async ({ page }) => {
+  await bootSettled(page);
+  await page.locator('.node[data-key="1"]').click();
+  await page.locator("#stop-node").dblclick();
+  await expect(page.locator('.node.is-ghost[data-key="1"]')).toBeVisible();
+  await expect(page.locator("#stop-node")).toBeHidden();
+  await run(page, "put");
+  await expect(page.locator(".node-total")).toHaveText("4 nodes");
 });

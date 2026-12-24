@@ -15,7 +15,7 @@ test("selecting a node shows its label and its buckets", async ({ page }) => {
   await expect(node).toHaveAccessibleName(`Select node ${id.slice(0, 4)}, 0 keys`);
   await expect(page.getByRole("group", { name: `Operations of node ${id.slice(0, 4)}` })).toBeVisible();
   await expect(page.locator("#focus-caption")).toHaveText("No keys");
-  await expect(page.locator("#stop-node")).toContainText(`Stop ${id.slice(0, 4)}`);
+  await expect(page.locator("#stop-node")).toBeVisible();
   await expect(page.locator(".band.is-filled").first()).toBeVisible();
   await settled(page);
   await expect(node).toHaveAttribute("transform", "translate(320 320)");
@@ -29,7 +29,7 @@ test("selecting a node shows its label and its buckets", async ({ page }) => {
   await expect(page.locator(".band")).toHaveCount(0);
   await expect(node.locator(".node-label")).toHaveText(id.slice(0, 2));
   await expect(contacts).toBeHidden();
-  await expect(page.locator("#stop-node")).toContainText("Stop node");
+  await expect(page.locator("#stop-node")).toBeHidden();
 });
 
 test("nodes and buckets work from the keyboard", async ({ page }) => {
@@ -148,7 +148,7 @@ test("going back from a key whose node has stopped shows the ring", async ({ pag
     const ids = nodes.map((node) => node.querySelector("title").textContent.split(" · ")[1]).sort();
     Math.random = () => ids.findIndex((id) => id.startsWith(label)) / ids.length;
   }, origin);
-  await page.locator("#stop-node").click();
+  await page.locator("#stop-random-node").click();
   await expect(page.locator(".node.is-ghost title")).toHaveText(`Node ${origin.slice(0, 2)} · stopped`);
   await expect(back).toHaveAttribute("aria-label", "Back to the ring");
   await expect(page.locator("#focus-title")).toHaveText("city");
