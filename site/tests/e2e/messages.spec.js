@@ -4,7 +4,7 @@ import { bootSettled, nodeId, openKey, run, settled } from "./helpers.js";
 test("a reply shares its request's color and context", async ({ page }) => {
   await bootSettled(page);
   await run(page, "get", { key: "missing" });
-  await expect(page.locator("#log .log-note").first()).toContainText("“missing” was not found.");
+  await expect(page.locator(".toast").last()).toContainText("“missing” was not found.");
 
   const rows = page.locator('#log [data-context="get"]');
   const request = rows.filter({ hasText: "find_value" }).first();
@@ -70,19 +70,12 @@ test("the table and the ring only show messages about the node or key in the cen
   const visible = page.locator("#log .log-row:visible");
   const cells = (name) => visible.locator(`.log-${name}`).allTextContents();
   const scope = page.locator("#message-scope");
-  const notes = page.locator("#log .log-note:visible");
-  const changes = notes.filter({ hasText: /^[\d:.]+Node / });
-  const result = notes.filter({ hasText: "“city” stored" });
-  const allChanges = await changes.count();
-  expect(allChanges).toBeGreaterThan(1);
 
   await run(page, "put");
   await openKey(page, "city");
   await expect(scope).toHaveText("city");
   await expect(visible.first()).toBeVisible();
   for (const context of await cells("context")) expect(context).toMatch(/ city$/);
-  await expect(changes).toHaveCount(0);
-  await expect(result).toHaveCount(1);
 
   const label = (await nodeId(page, 1)).slice(0, 4);
   await page.locator('.node[data-key="1"]').click();
@@ -92,10 +85,6 @@ test("the table and the ring only show messages about the node or key in the cen
     ![".log-source", ".log-target"].some((cell) => row.querySelector(cell).textContent === own)).length, label);
   await expect(visible.first()).toBeVisible();
   expect(await others()).toBe(0);
-  // Of the notes, only its own changes and the results stay.
-  for (const change of await changes.allTextContents()) expect(change).toContain(`Node ${label}`);
-  expect(await changes.count()).toBeLessThan(allChanges);
-  await expect(result).toHaveCount(1);
   // Until the node reaches the center, its messages start or end elsewhere.
   await settled(page);
   // Record the ends of every message drawn for the next few seconds.
@@ -118,7 +107,6 @@ test("the table and the ring only show messages about the node or key in the cen
 
   await page.keyboard.press("Escape");
   await expect(scope).toBeEmpty();
-  await expect(changes).toHaveCount(allChanges);
   // The other messages were only hidden.
   expect(await others()).toBeGreaterThan(0);
 });
@@ -126,19 +114,16 @@ test("the table and the ring only show messages about the node or key in the cen
 test("the legend filters by kind, together with the center", async ({ page }) => {
   await bootSettled(page);
   const visible = page.locator("#log .log-row:visible");
-  const notes = page.locator("#log .log-note:visible");
   await run(page, "put");
   const label = (await nodeId(page, 1)).slice(0, 4);
-  const noted = await notes.count();
   const store = page.getByRole("button", { name: "store", exact: true });
 
   await store.click();
   await expect(store).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#message-scope")).toHaveText(`${label} · store`);
-  // Replies count as the request they answer, and the result stays.
+  // Replies count as the request they answer.
   await expect(visible.filter({ hasText: "accepted" }).first()).toBeVisible();
   await expect(page.locator("#log .log-row:visible:not(.kind-store)")).toHaveCount(0);
-  await expect(notes).toHaveCount(noted);
 
   await page.getByRole("button", { name: "find_node", exact: true }).click();
   await expect(store).toHaveAttribute("aria-pressed", "false");

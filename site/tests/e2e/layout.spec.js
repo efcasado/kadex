@@ -69,7 +69,7 @@ test("an empty ring says what to do next", async ({ page }) => {
   await expect(page.locator(".center-title")).toHaveText("1 node");
   await expect(page.locator("#ring-status")).toBeEmpty();
   await expect(caption).toHaveText("Add another node to see them talk");
-  await expect(placeholder).toBeHidden();
+  await expect(placeholder).toBeVisible();
   await add.click();
   await expect(caption).toHaveText("Select a node to store or read a value");
   await expect(page.locator('#log .log-row[data-context="join"]').first()).toBeAttached();

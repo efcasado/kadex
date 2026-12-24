@@ -3,5 +3,6 @@
 @import "./styles/ring.css";
 @import "./styles/focus.css";
 @import "./styles/events.css";
+@import "./styles/toasts.css";
 @import "./styles/motion.css";
 @import "./styles/responsive.css";

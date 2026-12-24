@@ -16,7 +16,7 @@ protocol, see [How Kadex works](../guides/how-kadex-works.md).
 ```mermaid
 flowchart LR
   subgraph browser[Browser page]
-    views[ring.js, events.js, store.js] <--> main[main.js]
+    views[ring.js, events.js, store.js, toasts.js] <--> main[main.js]
   end
   subgraph vm[Erlang VM on WebAssembly]
     network[KadexSite.Network]
@@ -50,6 +50,7 @@ The page is vanilla JavaScript, SVG and CSS, with no framework.
 | `src/main.js` | Boots the VM, holds the page state, sends commands and dispatches events |
 | `src/ring.js` | Draws the nodes, buckets and packets |
 | `src/events.js` | The message table |
+| `src/toasts.js` | The outcome of what the user does, in the corner of the page |
 | `src/messages.js` | Matches replies to requests and decides which messages a filter shows |
 | `src/store.js` | The store operations of the selected node, and which nodes hold each key |
 | `src/pages.js` | Enables cross-origin isolation on GitHub Pages |

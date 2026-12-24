@@ -1,10 +1,11 @@
-import { createStore, describeCopies, heldKeys, liveKeysByNode, shortName } from "./store.js";
+import { createStore, describeCopies, describeResult, heldKeys, liveKeysByNode, shortName } from "./store.js";
 import { element } from "./dom.js";
 import { createEventLog } from "./events.js";
 import { createRequestTracker, isShown } from "./messages.js";
 import { Popcorn } from "@swmansion/popcorn";
 import { enableIsolation } from "./pages.js";
 import { createRing, nodePrefixes, ringOf } from "./ring.js";
+import { createToasts } from "./toasts.js";
 
 const byId = (id) => document.getElementById(id);
 const elements = {
@@ -69,12 +70,12 @@ const store = createStore({ run: runStore });
 const events = createEventLog({
   list: byId("log"),
   scroller: byId("log-scroller"),
-  announcement: byId("announcement"),
   labelForKey,
   nameOf: store.nameOf,
   linkToRing,
   clearHighlight,
 });
+const toasts = createToasts({ list: byId("toasts"), announcement: byId("announcement") });
 let withRequest = createRequestTracker();
 
 function nodeByKey(key) {
@@ -294,7 +295,7 @@ async function copyNodeId() {
   try {
     await navigator.clipboard.writeText(node.id);
   } catch {
-    events.error(`Couldn’t copy. The full ID is ${node.id}`);
+    toasts.error(`Couldn’t copy. The full ID is ${node.id}`);
     updateSelection();
     return;
   }
@@ -396,7 +397,7 @@ async function refreshInspection({ quiet = true } = {}) {
     showBuckets(buckets.map((bucket) => describeBucket(bucket, k)));
     updateSelection();
   } catch (error) {
-    if (!quiet && sequence === state.inspectionSequence) events.error(error.message);
+    if (!quiet && sequence === state.inspectionSequence) toasts.error(error.message);
   }
 }
 
@@ -420,7 +421,9 @@ function handleNodeEvent({ change, node, bootstrap }) {
   else nodes.push(node);
   nodes.sort((left, right) => left.id.localeCompare(right.id));
   applySnapshot({ ...state.snapshot, nodes, count: nodes.length });
-  events.node({ change, node, bootstrap });
+  // With others around, a node has only been added once it has joined them.
+  if (change === "started" && node.joining) return;
+  toasts.show(`Node ${labelForKey(node.key)} ${change}${bootstrap ? ` through ${labelForKey(bootstrap)}` : ""}`);
 }
 
 function handleProtocolEvent(event) {
@@ -478,7 +481,7 @@ async function runAction(action, ...returnFocus) {
   try {
     await action();
   } catch (error) {
-    events.error(error.message);
+    toasts.error(error.message);
   } finally {
     setBusy(false);
     restoreFocus(...returnFocus);
@@ -495,6 +498,7 @@ async function startNetwork() {
   state.labels.clear();
   withRequest = createRequestTracker();
   events.reset();
+  toasts.clear();
   store.reset();
   applySnapshot(snapshot);
   updateSettings();
@@ -508,7 +512,7 @@ async function addNode() {
   try {
     await callNetwork(["add_node"]);
   } catch (error) {
-    events.error(error.message);
+    toasts.error(error.message);
   } finally {
     state.adding = false;
     updateControls();
@@ -537,7 +541,7 @@ function runStore(action, name, args, button) {
   const node = byId("ring").querySelector(".node.is-selected");
   return runAction(async () => {
     const result = await callNetwork([action, source, name, ...args]).catch(({ message }) => ({ error: message }));
-    events.result(action, source, name, result);
+    toasts.show(describeResult(action, name, result), { failed: Boolean(result.error || result.conflict) });
   }, button, node);
 }
 

@@ -1,0 +1,92 @@
+/* Toasts */
+
+.toasts {
+  position: fixed;
+  z-index: 10;
+  /* In line with the page, which is 1200px at most. */
+  right: max(24px, 50vw - 600px);
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  width: min(360px, calc(100vw - 48px));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 8px 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-popover);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-control);
+  line-height: 20px;
+  cursor: pointer;
+  pointer-events: auto;
+  animation: toast-in 200ms var(--ease-out), toast-out 200ms 5.8s forwards;
+}
+
+.toast.is-error {
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  cursor: auto;
+  animation: toast-in 200ms var(--ease-out);
+}
+
+/* Reading one toast holds them all in place, but new ones still fade in. */
+.toasts:is(.is-held, :has(:focus-visible)) .toast { animation-play-state: running, paused; }
+
+@media (hover: hover) {
+  .toasts:hover .toast { animation-play-state: running, paused; }
+}
+
+.toast::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+}
+
+.toast.is-error::before { background: var(--danger); }
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.toast-close {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -2px 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--faint);
+  background: transparent;
+  cursor: pointer;
+}
+
+.toast-close::before {
+  content: "×";
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.toast-close:hover {
+  color: var(--text);
+  background: rgb(255 255 255 / 6%);
+}
+
+.toast-close:focus-visible { outline-offset: -2px; }

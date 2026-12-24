@@ -21,7 +21,7 @@ test("a conflicting write can still have successful copies", () => {
   assert.match(describeResult("put", "city", { conflict: "deleted", count: 0 }), /deletion marker blocks “city”/);
   assert.equal(
     describeResult("put", "city", { error: "No node accepted the write." }),
-    "“city” failed. No node accepted the write.",
+    "Couldn’t put “city”. No node accepted the write.",
   );
 });
 
