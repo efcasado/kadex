@@ -59,11 +59,12 @@ defmodule Kadex.Transport.DistributedErlangIntegrationTest do
   end
 
   test "a node started before distribution joins once it is connected" do
+    # Booting a named node starts epmd, which `late` needs to start distribution.
+    peer = start_node()
     late = start_undistributed_node()
     start_kadex(late, name: @name)
     late = start_distribution(late)
 
-    peer = start_node()
     start_kadex(peer, name: @name)
     connect(late, peer)
 
