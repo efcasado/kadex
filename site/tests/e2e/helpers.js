@@ -27,16 +27,24 @@ export async function nodeId(page, key) {
   return title.match(/[0-9a-f]{40}/)[0];
 }
 
-export async function settled(page) {
-  const positions = () => page.locator(".node").evaluateAll((nodes) => nodes.map((node) => {
-    const { x, y } = node.querySelector(".node-hit").getBoundingClientRect();
-    return `${x},${y}`;
-  }).join());
-  await expect(async () => {
-    const before = await positions();
-    await page.waitForTimeout(100);
-    expect(await positions()).toBe(before);
-  }).toPass();
+// Nodes move once per frame, so compare frames. On a slow machine, a timer can
+// fire twice before the first one is drawn.
+export function settled(page) {
+  return page.evaluate(async () => {
+    const frame = () => new Promise(requestAnimationFrame);
+    const positions = () => [...document.querySelectorAll(".node-hit")].map((hit) => {
+      const { x, y } = hit.getBoundingClientRect();
+      return `${x},${y}`;
+    }).join();
+    let still = 0;
+    let before = "";
+    while (still < 5) {
+      await frame();
+      const now = positions();
+      still = now === before ? still + 1 : 0;
+      before = now;
+    }
+  });
 }
 
 // Any point where the ring is not covered by a node.

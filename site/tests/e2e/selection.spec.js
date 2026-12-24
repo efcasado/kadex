@@ -114,6 +114,7 @@ test("an operation centers its key, with the copies on the inner rings", async (
   await expect(page.locator("#focus-title")).toHaveText("city");
   await expect(page.locator("#focus-caption")).toHaveText("3 copies");
   await expect(page.locator(".key-marker")).toBeVisible();
+  await expect(page.locator(".band").first()).toHaveCSS("cursor", "auto");
   await settled(page);
   const distances = await page.locator(".node").evaluateAll((nodes) => nodes.map((node) => {
     const [x, y] = node.getAttribute("transform").match(/-?[\d.]+/g).map(Number);

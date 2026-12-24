@@ -49,6 +49,11 @@ test("boots with the default cluster and layout", async ({ page }) => {
 
 test("layout holds across viewport sizes", async ({ page }) => {
   await bootSettled(page);
+  // Playwright can scroll to click a node, because ripples change its size.
+  const placeOnPage = (selector) => page.locator(selector).evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x: x + window.scrollX, y: y + window.scrollY, width, height };
+  });
   const firstNode = page.locator('.node[data-key="1"]');
   const toggleSettings = page.locator("#toggle-settings");
 
@@ -66,9 +71,9 @@ test("layout holds across viewport sizes", async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const ring = await page.locator(".stage").boundingBox();
     const bar = await page.locator(".stage-bar").boundingBox();
-    const events = await page.locator(".log-panel").boundingBox();
+    const events = await placeOnPage(".log-panel");
     const list = await page.locator("#log").boundingBox();
-    const canvas = await page.locator(".stage-canvas").boundingBox();
+    const canvas = await placeOnPage(".stage-canvas");
     if (width === 1440) expect(canvas.width).toBeGreaterThan(600);
     if (width > 800) expect((await page.locator("#store-key").boundingBox()).width).toBeGreaterThan(150);
     expect(list.y + 26).toBeLessThanOrEqual(height);
@@ -105,8 +110,8 @@ test("layout holds across viewport sizes", async ({ page }) => {
     await expect(page.locator(".band").first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     // Selecting a node changes the ring and nothing around it.
-    expect(await page.locator(".stage-canvas").boundingBox()).toEqual(canvas);
-    expect(await page.locator(".log-panel").boundingBox()).toEqual(events);
+    expect(await placeOnPage(".stage-canvas")).toEqual(canvas);
+    expect(await placeOnPage(".log-panel")).toEqual(events);
     await settled(page);
     await firstNode.click();
     await settled(page);
@@ -213,5 +218,11 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
   const replacement = await nodeId(page, 35);
   expect(replacement.slice(0, 2)).toBe(original.slice(0, 2));
   expect(replacement).not.toBe(original);
+  // The nodes that took over a position still differ from the stopped ones.
+  await page.locator('.node[data-key="5"]').click();
+  await expect(page.locator(".node.is-ghost")).not.toHaveCount(0);
+  await expect(page.locator('.node.is-contact.is-ghost[data-key="1"]')).toBeVisible();
+  const labels = await page.locator(".node-label").allTextContents();
+  expect(new Set(labels).size).toBe(labels.length);
   await expect(page.locator("#playground")).not.toContainText("undefined");
 });

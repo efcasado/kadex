@@ -218,7 +218,8 @@ export function createRing(container, { onSelect, onBand }) {
     scale.append(svg("text", { class: "ring-scale-label", x: point.x, y: point.y + 4, "text-anchor": "middle" }, text));
   }
 
-  function createNode(node, label) {
+  function createNode(node) {
+    const label = shortId(node.id, 2);
     const group = svg("g", {
       class: "node is-entering",
       role: "button",
@@ -265,7 +266,7 @@ export function createRing(container, { onSelect, onBand }) {
   function restoreGhosts() {
     for (const { key, id, online } of table?.contacts ?? []) {
       if (online || nodes.has(key)) continue;
-      const entry = createNode({ key, id }, shortId(id, 2));
+      const entry = createNode({ key, id });
       nodes.set(key, entry);
       retire(entry);
       window.clearTimeout(entry.ghostTimer);
@@ -286,6 +287,18 @@ export function createRing(container, { onSelect, onBand }) {
     }
   }
 
+  // A new node can share its first digits with the stopped one it replaces.
+  function relabel() {
+    const labels = nodePrefixes([...nodes.values()], 2);
+    for (const entry of nodes.values()) {
+      const label = labels.get(entry.key);
+      if (entry.label === label) continue;
+      entry.label = label;
+      entry.group.querySelector(".node-label").textContent = label;
+      if (entry.ghost) entry.group.querySelector("title").textContent = `Node ${label} · stopped`;
+    }
+  }
+
   function centerId() {
     return nodes.get(selected)?.id ?? keyMarker?.id ?? null;
   }
@@ -294,6 +307,7 @@ export function createRing(container, { onSelect, onBand }) {
   function arrange() {
     const center = centerId();
     sweepGhosts(center !== null);
+    relabel();
     const entries = [...nodes.values()];
     const others = entries.filter((entry) => entry.id !== center);
     const layout = center && centeredLayout(center, others.map(({ id }) => id));
@@ -342,16 +356,9 @@ export function createRing(container, { onSelect, onBand }) {
   function render(snapshot) {
     const live = new Set(snapshot.nodes.map((node) => node.key));
 
-    const labels = nodePrefixes(snapshot.nodes, 2);
     for (const node of snapshot.nodes) {
-      const label = labels.get(node.key);
-      if (!nodes.has(node.key)) nodes.set(node.key, createNode(node, label));
-      const entry = nodes.get(node.key);
-      if (entry.label !== label) {
-        entry.label = label;
-        entry.group.querySelector(".node-label").textContent = label;
-      }
-      entry.group.classList.toggle("is-joining", node.joining);
+      if (!nodes.has(node.key)) nodes.set(node.key, createNode(node));
+      nodes.get(node.key).group.classList.toggle("is-joining", node.joining);
     }
     for (const entry of nodes.values()) {
       if (!entry.ghost && !live.has(entry.key)) retire(entry);

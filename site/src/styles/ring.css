@@ -154,8 +154,12 @@
 }
 
 .band {
-  cursor: pointer;
   outline: none;
+}
+
+/* Rings around a key have no bucket to show. */
+.band[role="button"] {
+  cursor: pointer;
 }
 
 .band-hit {
