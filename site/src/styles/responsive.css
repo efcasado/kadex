@@ -12,10 +12,8 @@
   }
   .log-panel { display: flex; flex-direction: column; contain: size; }
   .log-scroller { flex: 1; height: auto; }
-  .log th.log-time { width: 88px; }
   .log th.log-kind { width: 100px; }
   .log th.log-source, .log th.log-target { width: 56px; }
-  .log th.log-latency { width: 64px; }
 }
 
 @media (max-width: 560px), (min-width: 1101px) {
@@ -49,10 +47,9 @@
   .log-scroller { --row-height: 24px; }
   .log { font-size: var(--text-meta); }
   .log th, .log td { padding-right: var(--space-sm); }
-  .log th.log-time { width: 66px; }
-  .log th.log-kind { width: 84px; }
-  .log th.log-source, .log th.log-target { width: 46px; }
-  .log th.log-latency { width: 54px; }
+  .log th.log-time { width: 90px; }
+  .log th.log-kind { width: 90px; }
+  .log th.log-source, .log th.log-target { width: 48px; }
   .focus-line { margin: var(--space-sm) 0; }
   .legend { gap: 0 4px; }
   .site-footer { text-wrap: balance; line-height: 1.6; }
@@ -70,8 +67,8 @@
 }
 
 @media (max-width: 560px) {
-  /* Messages are in order. */
-  .log .log-time, .section-note { display: none; }
+  .log th.log-time { width: 62px; }
+  .log-milliseconds, .section-note { display: none; }
 }
 
 @media (max-width: 380px) {
@@ -85,4 +82,9 @@
   .node-total { min-width: 26px; }
   #node-unit { position: absolute; clip-path: inset(50%); }
   .legend { font-size: var(--text-label); }
+}
+
+@media (max-width: 359px) {
+  /* The context needs the space, and messages are in order. */
+  .log .log-time { display: none; }
 }

@@ -88,10 +88,9 @@
   font-weight: 400;
 }
 
-.log th.log-time { width: 11%; }
+.log th.log-time { width: 106px; }
 .log th.log-kind { width: 15%; }
 .log th.log-source, .log th.log-target { width: 10%; }
-.log th.log-latency { width: 9%; }
 
 .log tbody tr {
   cursor: pointer;
@@ -101,8 +100,7 @@
   animation: log-in 300ms var(--ease-out);
 }
 
-.log .log-time, .log .log-latency { font-variant-numeric: tabular-nums; }
-.log .log-latency { padding-right: var(--space-sm); text-align: right; }
+.log .log-time { font-variant-numeric: tabular-nums; }
 .log td.log-source, .log td.log-target { color: var(--text); }
 
 .log tbody tr.is-highlighted,
@@ -140,8 +138,26 @@
   box-shadow: inset 0 0 0 1.4px var(--kind);
 }
 
-/* A lost request keeps its color, so only the outcome turns red. */
-.log-row.is-lost .log-latency { color: var(--danger); }
+/* A lost request turns red, with a cross for its dot. */
+.log .log-row.is-lost { --kind: var(--danger); }
+.log .log-row.is-lost td { color: var(--danger); }
+
+.log-row.is-lost .log-highlight::before {
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 0;
+  clip-path: polygon(0 18%, 18% 0, 50% 32%, 82% 0, 100% 18%, 68% 50%, 100% 82%, 82% 100%, 50% 68%, 18% 100%, 0 82%, 32% 50%);
+  vertical-align: 0;
+}
+
+/* Forced colors would hide the dots, and a lost request with them. */
+@media (forced-colors: active) {
+  .log-row .log-highlight::before {
+    --kind: CanvasText;
+    forced-color-adjust: none;
+  }
+}
 
 .log-empty {
   display: none;

@@ -13,6 +13,7 @@ test("add node joins the ring and receives copies", async ({ page }) => {
   await expect(page.locator('.node.is-contact[data-key="6"]')).toBeVisible();
   await expect(page.locator("#routing-summary")).toContainText((await nodeId(page, 6)).slice(0, 4));
   const message = page.locator("#log .log-row").first();
+  await expect(message.locator(".log-time")).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
   await expect(message.locator(".log-source")).toHaveText(/^[0-9a-f]{4}$/);
   await expect(message.locator(".log-target")).toHaveText(/^[0-9a-f]{4}$/);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
@@ -44,7 +45,16 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
   await expect(result).toContainText("Couldn’t get “unknown”. No other node answered.");
   const timeout = page.locator("#log .is-lost").first();
   await expect(timeout).toHaveAttribute("title", /timed out after \d+ ms/);
-  await expect(timeout.locator(".log-latency")).toHaveText("timeout");
+  await expect(timeout.getByRole("button", { name: /timed out after \d+ ms/ })).toBeVisible();
+  const colors = await timeout.locator("td, button").evaluateAll((cells) => cells.map((cell) => getComputedStyle(cell).color));
+  expect(new Set(colors)).toEqual(new Set(["rgb(251, 113, 133)"]));
+  // The cross still shows when the system replaces the colors.
+  await page.emulateMedia({ forcedColors: "active" });
+  const cross = await timeout.locator("button").evaluate((button) => {
+    const { clipPath, backgroundColor } = getComputedStyle(button, "::before");
+    return { clipPath, visible: backgroundColor !== getComputedStyle(document.body).backgroundColor };
+  });
+  expect(cross).toEqual({ clipPath: expect.stringMatching(/^polygon/), visible: true });
 });
 
 test("repair replaces the copy of a stopped node", async ({ page }) => {
@@ -140,7 +150,7 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(page.locator(".node")).toHaveCount(0);
   await add.click();
   await add.click();
-  await expect(page.locator("#log .log-row .log-latency").first()).toHaveText("2000 ms");
+  await expect(page.locator("#log .log-row").first()).toHaveAttribute("title", /, 2000 ms in flight/);
   await expect(page.locator(".packet").first()).toBeVisible();
   await expect(page.locator("#log")).toContainText("pong");
   await page.locator("#toggle-settings").click();
@@ -153,7 +163,7 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(page.locator("#announcement")).toBeEmpty();
   await addNodes(page);
   await expect(page.locator(".node")).toHaveCount(5);
-  await expect(page.locator("#log .log-row .log-latency").first()).toHaveText("50 ms");
+  await expect(page.locator("#log .log-row").first()).toHaveAttribute("title", /, 50 ms in flight/);
   await expect(page.locator('#log [data-context="refresh"]').first()).toBeAttached({ timeout: 45_000 });
   await expect(page.locator("#announcement")).toHaveText(/^Node [0-9a-f]{4} joined through [0-9a-f]{4}$/);
   await expect(page.locator(".node")).toHaveCount(5);

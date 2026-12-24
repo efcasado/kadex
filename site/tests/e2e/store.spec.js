@@ -174,7 +174,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await expect(refresh).toHaveValue("off");
   await expect(staleAfter).toHaveValue("5");
   await expect(latency).toHaveValue("0");
-  await expect(page.locator("#log .log-row .log-latency").first()).toHaveText("0 ms");
+  await expect(page.locator("#log .log-row").first()).toHaveAttribute("title", /, 0 ms in flight/);
   await expect(page.locator(".packet")).toHaveCount(0);
 
   await page.locator("#toggle-settings").click();

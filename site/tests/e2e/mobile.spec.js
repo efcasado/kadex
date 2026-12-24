@@ -15,7 +15,9 @@ test.describe("phone interactions", () => {
     await submit.tap();
     await expect(page.locator("#announcement")).toContainText("stored", { timeout: 15_000 });
     await page.getByRole("button", { name: "store", exact: true }).tap();
-    await page.locator("#log .log-row:visible .log-highlight").first().tap();
+    const message = page.locator("#log .log-row:visible").first();
+    await expect(message.locator(".log-time")).toHaveText(/^\d{2}:\d{2}:\d{2}$/, { useInnerText: true });
+    await message.locator(".log-highlight").tap();
     await expect(page.locator(".node.is-hot")).toHaveCount(2);
     await expect(page.locator("#log .is-paired")).toHaveCount(0, { timeout: 4000 });
     await expect(page.locator(".node.is-hot")).toHaveCount(0);
