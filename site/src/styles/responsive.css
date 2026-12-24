@@ -4,40 +4,14 @@
   .workspace { margin-top: 8px; gap: 16px; }
 }
 
-/* The ring sets the height. The inspector and messages scroll beside it. */
+/* The ring sets the height. The messages scroll beside it. */
 @media (min-width: 1101px) {
   .workspace {
-    --ring-size: clamp(430px, 100vh - 270px, 740px);
+    --ring-size: clamp(430px, 100vh - 306px, 740px);
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
     column-gap: 32px;
   }
-  .side {
-    display: flex;
-    flex-direction: column;
-    contain: size;
-  }
-  .inspector {
-    display: flex;
-    flex-direction: column;
-    align-items: start;
-    flex: none;
-    width: 100%;
-    max-height: 55%;
-  }
-  .inspector-header { align-self: stretch; }
-  .inspector-body {
-    align-self: stretch;
-    /* Leave room for focus outlines at the sides and under the sticky header. */
-    margin: 0 -14px;
-    padding: 0 14px;
-    scroll-padding: 32px 0 6px;
-    overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: var(--line-strong) transparent;
-  }
-  .inspector thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
-  .bucket-slots { grid-template-columns: repeat(8, minmax(0, 1fr)); }
-  .log-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .log-panel { display: flex; flex-direction: column; contain: size; }
   .log-scroller { flex: 1; height: auto; }
   .log th.log-time { width: 88px; }
   .log th.log-kind { width: 100px; }
@@ -99,7 +73,6 @@
   #run { width: 56px; padding: 0 6px; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
   #choose-action { width: var(--control-height); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
   .workspace { margin-top: 16px; gap: 16px; }
-  .contact-chip strong { font-size: var(--text-small); }
   .log-scroller { --row-height: 24px; }
   .log { font-size: var(--text-meta); }
   .log th, .log td { padding-right: var(--space-sm); }
@@ -107,7 +80,6 @@
   .log th.log-kind { width: 84px; }
   .log th.log-source, .log th.log-target { width: 46px; }
   .log th.log-latency { width: 54px; }
-  #copy-id, #close-inspector { width: 36px; height: 36px; }
   .legend { gap: 8px 12px; }
   .site-footer { text-wrap: balance; line-height: 1.6; }
 }

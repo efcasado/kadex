@@ -20,6 +20,23 @@ export function describeCopies(record) {
   ].filter(Boolean).join(" · ");
 }
 
+export function shortName(name) {
+  const letters = Array.from(name);
+  return letters.length > 10 ? letters.slice(0, 9).join("") + "…" : name;
+}
+
+// Short enough for the line below the ring, whatever a node holds.
+export function describeHoldings(records, node) {
+  const kinds = [...records].filter(({ holders }) => holders.has(node));
+  const names = kinds.filter(({ holders }) => holders.get(node) === "value").map(({ name }) => shortName(name));
+  const deleted = kinds.length - names.length;
+  if (!kinds.length) return "No keys";
+  const shown = names.slice(0, deleted ? 1 : 2);
+  const more = names.length - shown.length;
+  if (more) shown[shown.length - 1] += ` +${more}`;
+  return [...shown, deleted && (deleted === 1 ? "1 tombstone" : `${deleted} tombstones`)].filter(Boolean).join(" · ");
+}
+
 export function describeResult(action, name, result) {
   const nodes = result.count === 1 ? "1 node" : `${result.count} nodes`;
   if (result.error) return `“${name}” failed. ${result.error}`;
@@ -40,7 +57,7 @@ const TTL_HELP = {
   delete: "How long the key stays blocked. An older copy can return after a short one.",
 };
 
-export function createStore({ run, focus }) {
+export function createStore({ run }) {
   const form = document.getElementById("store-form");
   const key = document.getElementById("store-key");
   const value = document.getElementById("store-value");
@@ -117,17 +134,6 @@ export function createStore({ run, focus }) {
     run(action, key.value, args[action]);
   });
 
-  function selectKey(record) {
-    if (submit.disabled) return;
-    active = record;
-    key.value = record.name;
-    key.setCustomValidity("");
-    select("get");
-    focus();
-    form.closest(".stage-bar").scrollIntoView({ block: "nearest" });
-    submit.focus({ preventScroll: true });
-  }
-
   function start(event) {
     if (active && !active.holders.size) records.delete(active.id);
     active = records.get(event.id) ?? { name: event.name, id: event.id, holders: new Map() };
@@ -169,7 +175,7 @@ export function createStore({ run, focus }) {
   select(action);
 
   return {
-    start, entry, remove, reset, disable, selectKey,
+    start, entry, remove, reset, disable,
     get active() { return active; },
     nameOf: (id) => records.get(id)?.name,
     get records() { return records.values(); },

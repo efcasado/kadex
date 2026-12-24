@@ -5,10 +5,13 @@ export const ID_SPACE = 1n << 160n;
 
 const CENTER = 320;
 const NODE_RADIUS = 214;
-const BAND_RADIUS = 238;
-const MAX_BANDS = 8;
+// With an ID in the center, bucket 0 is the outer ring.
+const OUTER_RING = 250;
+const RING_STEP = 37;
+const INNER_RING = 5;
 const TRAIL_LENGTH = 54;
 const GHOST_MS = 25_000;
+const MOVE_MS = 650;
 
 export function normalizeId(id) {
   if (typeof id !== "string" || !/^[0-9a-fA-F]{40}$/.test(id)) {
@@ -41,10 +44,44 @@ function pointAt(fraction, radius, centerX = CENTER, centerY = CENTER) {
   };
 }
 
-export function bucketRange(id, index) {
-  const shift = 159n - BigInt(index);
-  const start = ((BigInt(`0x${normalizeId(id)}`) >> shift) ^ 1n) << shift;
-  return { start: Number(start >> 100n) / 2 ** 60, size: 2 ** -(index + 1) };
+function angleFraction(point) {
+  return (Math.atan2(point.y - CENTER, point.x - CENTER) + Math.PI / 2) / (Math.PI * 2);
+}
+
+// The number of leading bits two IDs share, which is also their bucket.
+export function bucketIndex(a, b) {
+  const distance = BigInt(`0x${normalizeId(a)}`) ^ BigInt(`0x${normalizeId(b)}`);
+  return distance === 0n ? 160 : 160 - distance.toString(2).length;
+}
+
+// The few nodes closer than the inner ring share it.
+export function ringOf(bucket) {
+  return Math.min(bucket, INNER_RING);
+}
+
+export function ringRadius(ring) {
+  return OUTER_RING - ring * RING_STEP;
+}
+
+// Put each ID on the ring of its bucket, evenly spaced and as near as that
+// allows to where it sits on the full ring. Labels go in the gap nearest the top.
+export function centeredLayout(center, ids) {
+  const members = new Map();
+  for (const id of [...ids].sort()) {
+    const ring = ringOf(bucketIndex(center, id));
+    members.set(ring, [...(members.get(ring) ?? []), id]);
+  }
+
+  const points = new Map();
+  const gaps = new Map();
+  for (const [ring, inside] of members) {
+    const count = inside.length;
+    const offset = inside.reduce((sum, id, index) => sum + idFraction(id) - index / count, 0) / count;
+    inside.forEach((id, index) => points.set(id, { ring, ...pointAt(offset + index / count, ringRadius(ring)) }));
+    const firstGap = offset + 0.5 / count;
+    gaps.set(ring, firstGap - Math.round(firstGap * count) / count);
+  }
+  return { points, gaps };
 }
 
 // In identifier order, only the adjacent IDs can share the longest prefix.
@@ -94,24 +131,13 @@ function svg(name, attributes = {}, text = null) {
   return element;
 }
 
-function arcPath(radius, from, to) {
-  const start = pointAt(from, radius);
-  const end = pointAt(to, radius);
-  const large = to - from > 0.5 ? 1 : 0;
-  return `M ${start.x} ${start.y} A ${radius} ${radius} 0 ${large} 1 ${end.x} ${end.y}`;
-}
-
-function chordPath(from, to) {
-  const controlX = CENTER + ((from.x + to.x) / 2 - CENTER) * 0.32;
-  const controlY = CENTER + ((from.y + to.y) / 2 - CENTER) * 0.32;
-  return `M ${from.x} ${from.y} Q ${controlX} ${controlY} ${to.x} ${to.y}`;
-}
-
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+const between = (from, to, t) => ({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t });
+const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-export function createRing(container, { onSelect }) {
+export function createRing(container, { onSelect, onBand }) {
   container.innerHTML = `
-    <svg class="topology" viewBox="0 0 640 640" role="group" aria-label="Kadex identifier ring">
+    <svg class="topology" viewBox="0 0 640 640" role="group" aria-label="Kadex network">
       <defs>
         <radialGradient id="ring-glow">
           <stop offset="55%" stop-color="#7c6cf2" stop-opacity="0" />
@@ -128,11 +154,12 @@ export function createRing(container, { onSelect }) {
         </filter>
       </defs>
       <circle cx="320" cy="320" r="300" fill="url(#ring-glow)" />
-      <g class="ring-scale" aria-hidden="true"></g>
-      <circle class="ring-track" cx="320" cy="320" r="${NODE_RADIUS}" />
-      <g class="band-layer" aria-hidden="true"></g>
-      <g class="route-layer" aria-hidden="true"></g>
-      <g class="ring-center" aria-hidden="true">
+      <g class="at-rest" aria-hidden="true">
+        <g class="ring-scale"></g>
+        <circle class="ring-track" cx="320" cy="320" r="${NODE_RADIUS}" />
+      </g>
+      <g class="band-layer"></g>
+      <g class="ring-center at-rest" aria-hidden="true">
         <circle cx="320" cy="320" r="92" fill="url(#center-fade)" />
         <text class="center-title" x="320" y="314" text-anchor="middle"></text>
         <text class="center-caption" x="320" y="348" text-anchor="middle"></text>
@@ -145,16 +172,30 @@ export function createRing(container, { onSelect }) {
   const layer = (name) => container.querySelector(`.${name}`);
   const nodeLayer = layer("node-layer");
   const messageLayer = layer("message-layer");
-  const routeLayer = layer("route-layer");
   const bandLayer = layer("band-layer");
   const centerTitle = layer("center-title");
   const centerCaption = layer("center-caption");
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const nodes = new Map();
-  const routes = new Map();
+  const bands = new Map();
   const packets = new Set();
   let selected = null;
+  // The key in the center, as { id, group, point }.
+  let keyMarker = null;
+  let table = null;
+  let highlighted = { keys: [], index: null };
+  let movedAt = null;
+  let plan = "";
   let frame = null;
+
+  // SVG groups don't turn Enter and Space into clicks like buttons do.
+  function clickOnKey(target) {
+    target.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  }
 
   const scale = layer("ring-scale");
   scale.append(svg("circle", { class: "ring-outline", cx: CENTER, cy: CENTER, r: 272 }));
@@ -177,22 +218,17 @@ export function createRing(container, { onSelect }) {
     scale.append(svg("text", { class: "ring-scale-label", x: point.x, y: point.y + 4, "text-anchor": "middle" }, text));
   }
 
-  function createNode(node, label) {
-    const point = pointForId(node.id);
+  function createNode(node) {
+    const label = shortId(node.id, 2);
     const group = svg("g", {
       class: "node is-entering",
-      transform: `translate(${point.x} ${point.y})`,
       role: "button",
       tabindex: "0",
       "data-key": node.key,
-      "aria-label": `Inspect node ${label}, identifier ${node.id}`,
-      "aria-expanded": "false",
-      "aria-controls": "inspector",
+      "aria-label": `Select node ${label}, identifier ${node.id}`,
+      "aria-pressed": "false",
     });
-    // Orient the wider axis radially so adjacent targets stay separate.
-    const hit = svg("ellipse", {
-      class: "node-hit", rx: 24, ry: 24, transform: `rotate(${point.angle * 180 / Math.PI})`,
-    });
+    const hit = svg("ellipse", { class: "node-hit", rx: 24, ry: 24 });
     const body = svg("g", { class: "node-body" });
     body.append(
       svg("circle", { class: "node-halo", r: 22 }),
@@ -204,15 +240,10 @@ export function createRing(container, { onSelect }) {
     badge.append(svg("circle", { r: 10 }), count);
     group.append(svg("title", {}, `Node ${label} · ${node.id}`), hit, body, badge);
     group.addEventListener("click", () => onSelect(node.key));
-    group.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        onSelect(node.key);
-      }
-    });
+    clickOnKey(group);
     group.addEventListener("animationend", () => group.classList.remove("is-entering"), { once: true });
     nodeLayer.append(group);
-    return { key: node.key, id: node.id, label, point, group, badge, count, ghostTimer: null };
+    return { key: node.key, id: node.id, label, home: pointForId(node.id), point: null, group, hit, badge, count, ghostTimer: null };
   }
 
   function retire(entry) {
@@ -220,55 +251,133 @@ export function createRing(container, { onSelect }) {
     entry.group.classList.add("is-ghost");
     entry.group.removeAttribute("role");
     entry.group.removeAttribute("tabindex");
-    entry.group.removeAttribute("aria-expanded");
-    entry.group.removeAttribute("aria-controls");
+    entry.group.removeAttribute("aria-pressed");
     entry.group.setAttribute("aria-hidden", "true");
     entry.group.querySelector("title").textContent = `Node ${entry.label} · stopped`;
     entry.ghost = true;
     // Nodes keep pinging a stopped contact, so messages must not keep it here.
     entry.ghostTimer = window.setTimeout(() => {
+      entry.expired = true;
+      arrange();
+    }, GHOST_MS);
+  }
+
+  // A stopped node stays while the selected node still lists it.
+  function restoreGhosts() {
+    for (const { key, id, online } of table?.contacts ?? []) {
+      if (online || nodes.has(key)) continue;
+      const entry = createNode({ key, id });
+      nodes.set(key, entry);
+      retire(entry);
+      window.clearTimeout(entry.ghostTimer);
+      entry.expired = true;
+    }
+  }
+
+  // At rest, a new node can also take the place of a stopped one.
+  function sweepGhosts(centered) {
+    const live = [...nodes.values()].filter((entry) => !entry.ghost);
+    const listed = new Set(table?.contacts.map((contact) => contact.key));
+    for (const entry of nodes.values()) {
+      if (!entry.ghost || listed.has(entry.key)) continue;
+      if (!entry.expired && (centered || !live.some(({ home }) => apart(home, entry.home) < 35))) continue;
+      window.clearTimeout(entry.ghostTimer);
       entry.group.remove();
       nodes.delete(entry.key);
-    }, GHOST_MS);
+    }
+  }
+
+  // A new node can share its first digits with the stopped one it replaces.
+  function relabel() {
+    const labels = nodePrefixes([...nodes.values()], 2);
+    for (const entry of nodes.values()) {
+      const label = labels.get(entry.key);
+      if (entry.label === label) continue;
+      entry.label = label;
+      entry.group.querySelector(".node-label").textContent = label;
+      if (entry.ghost) entry.group.querySelector("title").textContent = `Node ${label} · stopped`;
+    }
+  }
+
+  function centerId() {
+    return nodes.get(selected)?.id ?? keyMarker?.id ?? null;
+  }
+
+  // Find where everything belongs, then move it there.
+  function arrange() {
+    const center = centerId();
+    sweepGhosts(center !== null);
+    relabel();
+    const entries = [...nodes.values()];
+    const others = entries.filter((entry) => entry.id !== center);
+    const layout = center && centeredLayout(center, others.map(({ id }) => id));
+    container.classList.toggle("is-centered", center !== null);
+    drawBands(center, layout);
+
+    const middle = { x: CENTER, y: CENTER };
+    for (const entry of entries) {
+      const target = !layout ? entry.home : entry.id === center ? middle : layout.points.get(entry.id);
+      entry.ring = layout ? target.ring : undefined;
+      entry.target = { x: target.x, y: target.y };
+    }
+    if (keyMarker) keyMarker.target = middle;
+    drawStates();
+
+    const items = movable();
+    for (const item of items) if (!item.point) place(item, item.target);
+    const next = items.map(({ target }) => `${target.x.toFixed(1)},${target.y.toFixed(1)}`).join();
+    // A refresh in the middle of a move must not restart it.
+    if (movedAt !== null && next === plan && items.every((item) => item.from)) return;
+    plan = next;
+    for (const item of items) item.from = item.point;
+    movedAt = null;
+    if (!items.some((item) => apart(item.point, item.target) > 0.1)) return;
+    if (reducedMotion.matches) {
+      for (const item of items) place(item, item.target);
+      redrawPackets();
+    } else {
+      movedAt = performance.now();
+      requestTick();
+    }
+  }
+
+  function movable() {
+    return keyMarker ? [...nodes.values(), keyMarker] : [...nodes.values()];
+  }
+
+  function place(item, point) {
+    item.point = point;
+    item.group.setAttribute("transform", `translate(${point.x} ${point.y})`);
+    // Neighbors sit beside a node at rest, and on the next ring otherwise.
+    const turn = centerId() === null ? 0.25 : 0;
+    item.hit?.setAttribute("transform", `rotate(${(angleFraction(point) - turn) * 360})`);
   }
 
   function render(snapshot) {
     const live = new Set(snapshot.nodes.map((node) => node.key));
 
-    const labels = nodePrefixes(snapshot.nodes, 2);
     for (const node of snapshot.nodes) {
-      const label = labels.get(node.key);
-      if (!nodes.has(node.key)) nodes.set(node.key, createNode(node, label));
-      const entry = nodes.get(node.key);
-      if (entry.label !== label) {
-        entry.label = label;
-        entry.group.querySelector(".node-label").textContent = label;
-      }
-      entry.group.classList.toggle("is-joining", node.joining);
+      if (!nodes.has(node.key)) nodes.set(node.key, createNode(node));
+      nodes.get(node.key).group.classList.toggle("is-joining", node.joining);
     }
-
-    const points = snapshot.nodes.map((node) => nodes.get(node.key).point);
-    const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-    // Nodes are in identifier order, including the pair across the zero mark.
-    const dense = points.length > 1 && points.some((point, i) => distance(point, points[(i + 1) % points.length]) < 66);
-    container.classList.toggle("is-dense", dense);
-
     for (const entry of nodes.values()) {
       if (!entry.ghost && !live.has(entry.key)) retire(entry);
-      if (entry.ghost && points.some((point) => distance(point, entry.point) < 35)) {
-        window.clearTimeout(entry.ghostTimer);
-        entry.group.remove();
-        nodes.delete(entry.key);
-      }
     }
+
+    const homes = snapshot.nodes.map((node) => nodes.get(node.key).home);
+    // Nodes are in identifier order, including the pair across the zero mark.
+    const dense = homes.length > 1 && homes.some((point, i) => apart(point, homes[(i + 1) % homes.length]) < 66);
+    container.classList.toggle("is-dense", dense);
+    arrange();
   }
 
   function clear() {
     for (const entry of nodes.values()) window.clearTimeout(entry.ghostTimer);
     nodes.clear();
     nodeLayer.replaceChildren();
+    keyMarker = null;
     clearMessages();
-    setRoutes(null, []);
+    setBuckets(null);
   }
 
   function setCenter(title, caption) {
@@ -280,120 +389,116 @@ export function createRing(container, { onSelect }) {
     );
   }
 
-  function updateSelection(key) {
-    selected = key;
-
+  // Move a node or a key to the center, or everything back to the ring.
+  function setFocus(node, keyId) {
+    selected = node;
     for (const entry of nodes.values()) {
-      const isSelected = entry.key === key;
+      const isSelected = entry.key === node;
       entry.group.classList.toggle("is-selected", isSelected);
-      if (!entry.ghost) entry.group.setAttribute("aria-expanded", String(isSelected));
+      if (!entry.ghost) entry.group.setAttribute("aria-pressed", String(isSelected));
+    }
+
+    const wanted = node === null ? keyId : null;
+    if ((keyMarker?.id ?? null) !== wanted) {
+      keyMarker?.group.remove();
+      keyMarker = null;
+      if (wanted) {
+        const group = svg("g", { class: "key-marker", "aria-hidden": "true" });
+        group.append(svg("path", { d: "M 0 -17 L 17 0 L 0 17 L -17 0 Z" }));
+        nodeLayer.append(group);
+        keyMarker = { id: wanted, group, point: null };
+        place(keyMarker, pointForId(wanted));
+      }
+    }
+    arrange();
+  }
+
+  function createBand(index) {
+    const band = svg("g", { class: "band", "data-index": index });
+    band.style.setProperty("--bucket", `var(--bucket-${index})`);
+    band.append(
+      svg("circle", { class: "band-hit", cx: CENTER, cy: CENTER, r: ringRadius(index) }),
+      svg("circle", { class: "band-arc", cx: CENTER, cy: CENTER, r: ringRadius(index) }),
+    );
+    if (selected !== null) {
+      band.setAttribute("role", "button");
+      band.setAttribute("tabindex", "0");
+      band.append(svg("text", { class: "band-label", "text-anchor": "middle", dy: "0.35em" }, `#${index}`));
+      clickOnKey(band);
+      onBand(band, index);
+    }
+    bandLayer.append(band);
+    return band;
+  }
+
+  // Rings outlive a refresh, so they keep the pointer and keyboard focus.
+  function drawBands(center, layout) {
+    if (bandLayer.dataset.center !== String(center)) {
+      bandLayer.dataset.center = center;
+      bandLayer.replaceChildren();
+      bands.clear();
+    }
+    const count = layout ? Math.max(-1, ...layout.gaps.keys()) + 1 : 0;
+    for (const [index, band] of bands) {
+      if (index < count) continue;
+      band.remove();
+      bands.delete(index);
+    }
+    // A ring that goes away under the pointer sends no event.
+    if (highlighted.index !== null && highlighted.index >= count) highlight();
+    for (let index = 0; index < count; index += 1) {
+      if (!bands.has(index)) bands.set(index, createBand(index));
+      const band = bands.get(index);
+      const label = band.querySelector(".band-label");
+      if (!label) continue;
+      const inside = table?.buckets.filter((bucket) => ringOf(bucket.index) === index) ?? [];
+      band.classList.toggle("is-filled", inside.some((bucket) => bucket.contacts.length > 0));
+      band.setAttribute("aria-label", inside.map(({ description }) => description).join(". ") || `Bucket ${index}: empty`);
+      const { x, y } = pointAt(layout.gaps.get(index) ?? 0, ringRadius(index));
+      label.setAttribute("x", x);
+      label.setAttribute("y", y);
     }
   }
 
-  function setRoutes(id, buckets) {
-    const source = nodes.get(selected);
-    const seen = new Set();
-    bandLayer.replaceChildren();
-
+  // Until its routing table arrives, a selected node seems to know everyone.
+  function drawStates() {
+    const contacts = new Map(table?.contacts.map((contact) => [contact.key, contact]));
     for (const entry of nodes.values()) {
-      entry.group.classList.remove("is-contact");
-      entry.group.style.removeProperty("--bucket");
-    }
-
-    if (id && source) {
-      const deepest = Math.max(-1, ...buckets.map((bucket) => bucket.index));
-      const filled = new Set(buckets.filter((bucket) => bucket.contacts.length > 0).map((bucket) => bucket.index));
-
-      for (let index = 0; index <= Math.min(MAX_BANDS - 1, deepest + 1); index += 1) {
-        const { start, size } = bucketRange(id, index);
-        const gap = Math.min(0.0025, size / 6);
-        const arc = svg("path", {
-          d: arcPath(BAND_RADIUS, start + gap, start + size - gap),
-          class: `band ${filled.has(index) ? "is-filled" : ""}`,
-          "data-index": index,
-        });
-        arc.style.setProperty("--bucket", `var(--bucket-${Math.min(index, 5)})`);
-        bandLayer.append(arc);
-
-        if (size >= 1 / 32) {
-          const point = pointAt(start + size * (index === 0 ? 0.3 : 0.5), BAND_RADIUS + 15);
-          bandLayer.append(
-            svg("text", {
-              class: "band-label",
-              x: point.x,
-              y: point.y + 3.5,
-              "text-anchor": "middle",
-              "data-index": index,
-            }, `#${index}`),
-          );
-        }
-      }
-
-      for (const bucket of buckets) {
-        const color = `var(--bucket-${Math.min(bucket.index, 5)})`;
-        const members = [
-          ...bucket.contacts.map((contact) => ({ contact, waiting: false })),
-          ...bucket.replacements.map((contact) => ({ contact, waiting: true })),
-        ];
-
-        for (const { contact, waiting } of members) {
-          const target = nodes.get(contact.key);
-          if (!target || target === source) continue;
-          const routeKey = `${contact.key}`;
-          seen.add(routeKey);
-          if (!waiting) {
-            target.group.classList.add("is-contact");
-            target.group.style.setProperty("--bucket", color);
-          }
-
-          let route = routes.get(routeKey);
-          const d = chordPath(source.point, target.point);
-          if (!route) {
-            route = svg("path", { class: "route", pathLength: 1 });
-            routeLayer.append(route);
-            routes.set(routeKey, route);
-            if (!reducedMotion.matches) {
-              route.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], {
-                duration: 700,
-                easing: "cubic-bezier(.2,.7,.2,1)",
-              });
-            }
-          }
-          route.setAttribute("d", d);
-          route.dataset.index = bucket.index;
-          route.dataset.key = contact.key;
-          route.style.setProperty("--bucket", color);
-          route.classList.toggle("is-waiting", waiting);
-          route.classList.toggle("is-offline", !contact.online);
-        }
-      }
-    }
-
-    for (const [routeKey, route] of routes) {
-      if (seen.has(routeKey)) continue;
-      routes.delete(routeKey);
-      if (reducedMotion.matches) {
-        route.remove();
-      } else {
-        route.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400 }).onfinish = () => route.remove();
-      }
+      const contact = contacts.get(entry.key);
+      const inTable = table !== null && entry.key !== selected;
+      const states = {
+        "is-contact": contact && !contact.waiting,
+        "is-waiting": contact?.waiting,
+        "is-stale": contact?.stale && !entry.ghost,
+        "is-unknown": inTable && !contact,
+      };
+      for (const [name, on] of Object.entries(states)) entry.group.classList.toggle(name, Boolean(on));
+      if (contact) entry.group.style.setProperty("--bucket", `var(--bucket-${ringOf(contact.bucket)})`);
+      else entry.group.style.removeProperty("--bucket");
     }
   }
 
-  function highlight({ key = null, keys = key === null ? [] : [key], index = null } = {}) {
-    container.classList.toggle("is-focusing", keys.length > 0 || index !== null);
+  // Pass the selected node's buckets, or null without a routing table.
+  function setBuckets(buckets) {
+    table = buckets && {
+      buckets,
+      contacts: buckets.flatMap((bucket) => [
+        ...bucket.contacts.map((contact) => ({ ...contact, bucket: bucket.index, waiting: false })),
+        ...bucket.replacements.map((contact) => ({ ...contact, bucket: bucket.index, waiting: true })),
+      ]),
+    };
+    restoreGhosts();
+    arrange();
+    highlight(highlighted);
+  }
 
-    for (const route of routes.values()) {
-      const hot = keys.includes(Number(route.dataset.key)) || (index !== null && Number(route.dataset.index) === index);
-      route.classList.toggle("is-hot", hot);
-    }
-
-    for (const band of bandLayer.querySelectorAll("[data-index]")) {
-      band.classList.toggle("is-hot", index !== null && Number(band.dataset.index) === index);
-    }
-
+  function highlight({ keys = [], index = null } = {}) {
+    highlighted = { keys, index };
+    container.classList.toggle("is-focusing", index !== null);
+    for (const [ring, band] of bands) band.classList.toggle("is-hot", ring === index);
     for (const entry of nodes.values()) {
-      entry.group.classList.toggle("is-hot", keys.includes(entry.key));
+      const inBucket = index !== null && entry.ring === index && !entry.group.classList.contains("is-unknown");
+      entry.group.classList.toggle("is-hot", keys.includes(entry.key) || inBucket);
     }
   }
 
@@ -406,10 +511,9 @@ export function createRing(container, { onSelect }) {
       if (entry.ghost || !names) {
         entry.badge.setAttribute("display", "none");
       } else {
-        // Keep counts clear of the bucket arcs while inspecting a node.
-        const offset = (selected === null ? 27 : -27) / NODE_RADIUS;
-        const x = (entry.point.x - CENTER) * offset;
-        const y = (entry.point.y - CENTER) * offset;
+        // Rings leave no room outside a node, so the badge sits on its corner.
+        const x = centerId() ? 15 : (entry.home.x - CENTER) * 27 / NODE_RADIUS;
+        const y = centerId() ? -15 : (entry.home.y - CENTER) * 27 / NODE_RADIUS;
         entry.badge.setAttribute("transform", `translate(${x} ${y})`);
         entry.count.textContent = names.length > 99 ? "99+" : String(names.length);
         entry.badge.removeAttribute("display");
@@ -420,7 +524,7 @@ export function createRing(container, { onSelect }) {
       entry.group.querySelector("title").textContent = hint;
       const count = names?.length ?? 0;
       const status = kind === "value" ? ", holds selected key" : kind === "tombstone" ? ", deletion marker" : "";
-      entry.group.setAttribute("aria-label", `Inspect node ${entry.label}${joining}, ${count} ${count === 1 ? "key" : "keys"}${status}`);
+      entry.group.setAttribute("aria-label", `Select node ${entry.label}${joining}, ${count} ${count === 1 ? "key" : "keys"}${status}`);
     }
   }
 
@@ -463,29 +567,54 @@ export function createRing(container, { onSelect }) {
       return;
     }
 
-    const d = curvePath(from.point, to.point, event.kind);
     const group = svg("g", { class: `packet ${kindClass}${to.ghost ? " is-lost" : ""}` });
-    const wire = svg("path", { class: "packet-wire", d });
-    const trail = svg("path", { class: "packet-trail", d });
+    const wire = svg("path", { class: "packet-wire" });
+    const trail = svg("path", { class: "packet-trail" });
     const head = svg("circle", { class: "packet-head", r: 3.6, filter: "url(#packet-glow)" });
     group.append(wire, trail, head);
     messageLayer.append(group);
 
-    const length = trail.getTotalLength();
-    packets.add({ group, trail, head, length, duration, start: performance.now(), to, kindClass });
+    const packet = { group, wire, trail, head, kind: event.kind, duration, start: performance.now(), from, to, kindClass };
+    route(packet);
+    packets.add(packet);
 
     while (packets.size > 48) {
       const oldest = packets.values().next().value;
       oldest.group.remove();
       packets.delete(oldest);
     }
+    requestTick();
+  }
 
+  function route(packet) {
+    // Two nodes can cross while they move.
+    if (packet.length && apart(packet.from.point, packet.to.point) < 1) return;
+    const d = curvePath(packet.from.point, packet.to.point, packet.kind);
+    packet.wire.setAttribute("d", d);
+    packet.trail.setAttribute("d", d);
+    packet.length = packet.trail.getTotalLength();
+  }
+
+  function redrawPackets() {
+    for (const packet of packets) route(packet);
+  }
+
+  function requestTick() {
     if (frame === null) frame = requestAnimationFrame(tick);
   }
 
   function tick(now) {
+    if (movedAt !== null) {
+      const progress = Math.min(1, Math.max(0, now - movedAt) / MOVE_MS);
+      for (const item of movable()) {
+        place(item, between(item.from, item.target, ease(progress)));
+      }
+      redrawPackets();
+      if (progress === 1) movedAt = null;
+    }
+
     for (const packet of packets) {
-      const progress = Math.min(1, (now - packet.start) / packet.duration);
+      const progress = Math.min(1, Math.max(0, now - packet.start) / packet.duration);
       const head = ease(progress) * packet.length;
       const tail = Math.max(0, head - TRAIL_LENGTH);
       const point = packet.trail.getPointAtLength(head);
@@ -505,15 +634,13 @@ export function createRing(container, { onSelect }) {
       }
     }
 
-    frame = packets.size > 0 ? requestAnimationFrame(tick) : null;
+    frame = packets.size > 0 || movedAt !== null ? requestAnimationFrame(tick) : null;
   }
 
   function clearMessages() {
     packets.clear();
     messageLayer.replaceChildren();
-    if (frame !== null) cancelAnimationFrame(frame);
-    frame = null;
   }
 
-  return { render, clear, setCenter, updateSelection, setRoutes, highlight, setData, showOperation, showMessage, clearMessages };
+  return { render, clear, setCenter, setFocus, setBuckets, highlight, setData, showOperation, showMessage, clearMessages };
 }

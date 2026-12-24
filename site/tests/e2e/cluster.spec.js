@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, run } from "./helpers.js";
+import { boot, bootSettled, nodeId, run } from "./helpers.js";
 
 test("add node joins the ring and receives copies", async ({ page }) => {
   await bootSettled(page);
@@ -7,19 +7,16 @@ test("add node joins the ring and receives copies", async ({ page }) => {
 
   const firstNode = page.locator('.node[data-key="1"]');
   await firstNode.click();
-  await expect(page.getByRole("table", { name: "Live routing table" })).toBeVisible();
-  const inspectorId = page.locator("#inspector-id");
-  const id = await inspectorId.getAttribute("title");
 
   await page.locator("#add-node").click();
   await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(6);
-  const sixthId = (await page.locator('.node[data-key="6"] title').textContent()).split(" · ")[1];
-  await expect(page.locator("#routing-table .contact-chip").getByText(sixthId.slice(0, 4), { exact: true })).toBeVisible();
+  await expect(page.locator('.node.is-contact[data-key="6"]')).toBeVisible();
+  await expect(page.locator("#routing-summary")).toContainText((await nodeId(page, 6)).slice(0, 4));
   const message = page.locator("#log .log-row").first();
   await expect(message.locator(".log-source")).toHaveText(/^[0-9a-f]{4}$/);
   await expect(message.locator(".log-target")).toHaveText(/^[0-9a-f]{4}$/);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
-  await expect(inspectorId).toHaveAttribute("title", id);
+  await expect(firstNode).toHaveAttribute("aria-pressed", "true");
 });
 
 test("removing nodes down to one causes operation timeouts", async ({ page }) => {
@@ -35,15 +32,15 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
   await expect(page.locator(".node.has-copy")).toHaveCount(3);
 
   await page.locator(".node.has-copy").first().click();
-  await page.locator("#remove-node").click();
+  await page.locator("#stop-node").click();
   await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(4);
-  await expect(page.locator("#inspector")).toBeHidden();
-  await expect(page.locator(".node:not(.is-ghost):focus")).toHaveCount(1);
+  await expect(page.locator(".band")).toHaveCount(0);
+  await expect(page.locator("#stop-node")).toBeFocused();
 
   for (let remaining = 4; remaining > 1; remaining--) {
     await page.locator(".node:not(.is-ghost)").last().click();
-    await page.locator("#remove-node").click();
-    await expect(page.locator("#inspector")).toBeHidden();
+    await page.locator("#stop-node").click();
+    await expect(page.locator(".band")).toHaveCount(0);
   }
   await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(1);
   await page.locator("#store-key").fill("unknown");
@@ -71,7 +68,7 @@ test("repair replaces the copy of a stopped node", async ({ page }) => {
   const copies = page.locator(".node.has-copy:not(.is-ghost)");
   await expect(copies).toHaveCount(3);
   await copies.first().click();
-  await page.locator("#remove-node").click();
+  await page.locator("#stop-node").click();
   await expect(copies).toHaveCount(2);
   await expect(page.locator(".node.is-ghost")).toHaveCount(1);
   await expect(copies).toHaveCount(3, { timeout: 40_000 });
@@ -102,8 +99,12 @@ test("stop node picks random nodes until the ring is empty", async ({ page }) =>
   await expect(live).toHaveCount(1);
   await runButton.click();
   await expect(page.locator("#announcement")).toContainText("“city” stored on 1 node.");
+  await expect(page.locator("#ring")).toHaveClass(/is-centered/);
   await stop.click();
   await expect(live).toHaveCount(0);
+  // The hint to add a node takes the place of the key.
+  await expect(page.locator("#ring")).not.toHaveClass(/is-centered/);
+  await expect(page.locator(".center-caption")).toHaveText("Add a node to start");
   await page.locator("#toggle-settings").click();
   await page.locator("#reset").click();
   await expect(live).toHaveCount(5);
@@ -147,7 +148,7 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   await expect(page.locator("#ring")).toHaveClass(/is-dense/);
   await expect(joining.first()).toBeVisible();
   await page.locator('.node[data-key="32"]').click();
-  await page.locator("#remove-node").click();
+  await page.locator("#stop-node").click();
   await expect(live).toHaveCount(31);
   await expect(add).toBeEnabled();
   await page.locator("#toggle-settings").click();

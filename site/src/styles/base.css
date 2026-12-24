@@ -39,7 +39,6 @@
   --radius-sm: 8px;
   --radius-control: 10px;
   --radius-popover: 14px;
-  --radius: 18px;
   --shadow-popover: 0 1px 0 rgb(255 255 255 / 4%) inset, 0 8px 24px -6px rgb(0 0 0 / 55%);
   --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
   font-family: var(--sans);
@@ -79,7 +78,7 @@ a {
   text-decoration: none;
 }
 
-.log-highlight, .bucket-index {
+.log-highlight {
   padding: 0;
   border: none;
   background: transparent;
@@ -196,22 +195,12 @@ code {
 
 .workspace {
   /* Keep the newest event in view on shorter desktop screens. */
-  --ring-size: clamp(430px, 100vh - 322px, 740px);
+  --ring-size: clamp(430px, 100vh - 358px, 740px);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 24px;
   margin: 16px auto 0;
-}
-
-/* The inspector and the messages. */
-.side {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  gap: inherit;
-  width: 100%;
-  min-width: 0;
 }
 
 .stage {

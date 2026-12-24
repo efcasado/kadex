@@ -194,32 +194,6 @@
   background: rgb(255 255 255 / 7%);
 }
 
-.icon-button {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--faint);
-  cursor: pointer;
-}
-
-.icon-button:hover {
-  color: var(--text);
-  background: rgb(255 255 255 / 6%);
-}
-
-.icon-button svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-}
-
 /* Operations */
 
 .store-form {
