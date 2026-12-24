@@ -102,7 +102,8 @@ defmodule Kadex.Server.HandoffTest do
         exit(reason)
       end)
 
-      assert_receive {:DOWN, ^ref, :process, ^node, ^reason}
+      # A node that crashes logs its state before it exits.
+      assert_receive {:DOWN, ^ref, :process, ^node, ^reason}, 1_000
       refute_received {LocalProcess, ^node, {_request_id, _node_id, {:find_node, _target}}}
     end
   end
