@@ -9,6 +9,8 @@ const NODE_RADIUS = 214;
 const OUTER_RING = 250;
 const RING_STEP = 37;
 const INNER_RING = 5;
+// Between a bucket's number and the nodes beside it.
+const LABEL_SPACE = 40;
 const TRAIL_LENGTH = 54;
 const GHOST_MS = 25_000;
 const MOVE_MS = 650;
@@ -64,7 +66,7 @@ export function ringRadius(ring) {
 }
 
 // Put each ID on the ring of its bucket, evenly spaced and as near as that
-// allows to where it sits on the full ring. Labels go in the gap nearest the top.
+// allows to where it sits on the full ring. The top is free for the bucket's number.
 export function centeredLayout(center, ids) {
   const members = new Map();
   for (const id of [...ids].sort()) {
@@ -73,15 +75,15 @@ export function centeredLayout(center, ids) {
   }
 
   const points = new Map();
-  const gaps = new Map();
   for (const [ring, inside] of members) {
     const count = inside.length;
-    const offset = inside.reduce((sum, id, index) => sum + idFraction(id) - index / count, 0) / count;
+    let offset = inside.reduce((sum, id, index) => sum + idFraction(id) - index / count, 0) / count;
+    const space = Math.min(LABEL_SPACE / (2 * Math.PI * ringRadius(ring)), 0.5 / count);
+    const nearest = offset - Math.round(offset * count) / count;
+    if (Math.abs(nearest) < space) offset += (nearest < 0 ? -space : space) - nearest;
     inside.forEach((id, index) => points.set(id, { ring, ...pointAt(offset + index / count, ringRadius(ring)) }));
-    const firstGap = offset + 0.5 / count;
-    gaps.set(ring, firstGap - Math.round(firstGap * count) / count);
   }
-  return { points, gaps };
+  return { points, rings: Math.max(-1, ...members.keys()) + 1 };
 }
 
 // In identifier order, only the adjacent IDs can share the longest prefix.
@@ -423,7 +425,8 @@ export function createRing(container, { onSelect, onBand }) {
     if (selected !== null) {
       band.setAttribute("role", "button");
       band.setAttribute("tabindex", "0");
-      band.append(svg("text", { class: "band-label", "text-anchor": "middle", dy: "0.35em" }, `#${index}`));
+      const { x, y } = pointAt(0, ringRadius(index));
+      band.append(svg("text", { class: "band-label", x, y, "text-anchor": "middle", dy: "0.35em" }, `#${index}`));
       clickOnKey(band);
       onBand(band, index);
     }
@@ -438,7 +441,7 @@ export function createRing(container, { onSelect, onBand }) {
       bandLayer.replaceChildren();
       bands.clear();
     }
-    const count = layout ? Math.max(-1, ...layout.gaps.keys()) + 1 : 0;
+    const count = layout?.rings ?? 0;
     for (const [index, band] of bands) {
       if (index < count) continue;
       band.remove();
@@ -449,14 +452,10 @@ export function createRing(container, { onSelect, onBand }) {
     for (let index = 0; index < count; index += 1) {
       if (!bands.has(index)) bands.set(index, createBand(index));
       const band = bands.get(index);
-      const label = band.querySelector(".band-label");
-      if (!label) continue;
+      if (selected === null) continue;
       const inside = table?.buckets.filter((bucket) => ringOf(bucket.index) === index) ?? [];
       band.classList.toggle("is-filled", inside.some((bucket) => bucket.contacts.length > 0));
       band.setAttribute("aria-label", inside.map(({ description }) => description).join(". ") || `Bucket ${index}: empty`);
-      const { x, y } = pointAt(layout.gaps.get(index) ?? 0, ringRadius(index));
-      label.setAttribute("x", x);
-      label.setAttribute("y", y);
     }
   }
 

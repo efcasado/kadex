@@ -141,10 +141,14 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
       Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2) < (a.width + b.width) / 2,
     ));
   });
-  const covered = () => live.evaluateAll((nodes) => nodes.filter((node) => {
-    const { x, y, width, height } = node.querySelector(".node-core").getBoundingClientRect();
-    return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".node") !== node;
-  }).map((node) => node.dataset.key));
+  const covered = () => live.evaluateAll((nodes) => {
+    // A click can scroll the top of the ring out of view.
+    window.scrollTo(0, 0);
+    return nodes.filter((node) => {
+      const { x, y, width, height } = node.querySelector(".node-core").getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".node") !== node;
+    }).map((node) => node.dataset.key);
+  });
 
   await page.keyboard.press("Escape");
   await settled(page);

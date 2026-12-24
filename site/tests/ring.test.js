@@ -82,13 +82,27 @@ test("the closest buckets share the inner ring", () => {
   assert.equal(points.get(id("001")).ring, 5);
 });
 
-test("nodes on a ring are evenly spaced, with the label between two of them", () => {
-  const { points, gaps } = centeredLayout(ZERO_ID, ["80", "81", "82", "f0"].map(id));
+test("nodes on a ring are evenly spaced", () => {
+  const { points } = centeredLayout(ZERO_ID, ["80", "81", "82", "f0"].map(id));
   const angles = [...points.values()].map(({ angle }) => angle);
   for (let i = 1; i < angles.length; i += 1) {
     assert.ok(Math.abs(angles[i] - angles[i - 1] - Math.PI / 2) < 1e-9);
   }
-  const label = gaps.get(0) * Math.PI * 2 - Math.PI / 2;
-  for (const angle of angles) assert.ok(Math.cos(label - angle) < Math.cos(Math.PI / 4) + 1e-9);
-  assert.ok(Math.abs(gaps.get(0)) <= 1 / 8 + 1e-9);
+});
+
+test("nodes leave the top of their ring free for the bucket's number", () => {
+  const fromTop = ({ x, y, ring }) => Math.hypot(x - 320, y - (320 - ringRadius(ring)));
+  for (const count of [1, 2, 4, 16]) {
+    // Bucket 0 is the other half of the ring, which ends or starts at the top.
+    for (const [center, first] of [[ZERO_ID, 256 - count], [MAX_ID, 0]]) {
+      const ids = Array.from({ length: count }, (_, i) => id((first + i).toString(16).padStart(2, "0")));
+      const { points } = centeredLayout(center, ids);
+      for (const point of points.values()) assert.ok(fromTop(point) > 39, `${count} nodes`);
+    }
+  }
+  const top = centeredLayout(MAX_ID, [id("0")]).points.get(id("0"));
+  assert.ok(Math.abs(fromTop(top) - 40) < 0.2);
+  // Far from the top, a node keeps its place.
+  const { x, y } = centeredLayout(ZERO_ID, [id("c0")]).points.get(id("c0"));
+  assert.ok(Math.hypot(x - 70, y - 320) < 0.01);
 });
