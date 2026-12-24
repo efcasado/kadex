@@ -119,9 +119,9 @@ a ping is `:ping`, and its reason is one of:
 the node's `:request_timeout`.
 
 - **Measurements** include `:duration`, the elapsed time since the send.
-- **Metadata** includes `:contact`, `:type` and `:request_id`. `Kadex.ping/3`
-  and `Kadex.join/3` ping an endpoint, even when you pass a contact, so
-  `:contact` is `nil` for those pings.
+- **Metadata** includes the peer's `:endpoint` and `:contact`, `:type` and
+  `:request_id`. `Kadex.ping/3` and `Kadex.join/3` ping an endpoint, even when
+  you pass a contact, so `:contact` is `nil` for those pings.
 
 ## Routing table
 

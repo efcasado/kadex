@@ -256,7 +256,7 @@ outstanding copies.
 
 Peers are not authenticated, and nothing limits the deadline they send. A
 hostile peer can fill a node up to its `:max_values` with entries that last
-until it restarts: tombstones, which are never evicted, or values under keys
+until it restarts, or longer if its store outlives it: tombstones, which are never evicted, or values under keys
 near the node's identifier, which give way only to nearer keys. Setting
 `:accept_deletes` to `false` stops the tombstones, but then peers cannot
 delete a value either. With [repair](#repairing-replicas) on, hostile peers

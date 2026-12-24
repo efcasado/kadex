@@ -573,6 +573,16 @@ defmodule Kadex.RoutingTableTest do
     end
   end
 
+  test "contacts/1 returns the contacts of every bucket, without replacements" do
+    near = contact(<<0::159, 1::1>>)
+    far = contact(<<1::1, 0::159>>)
+    waiting = contact(<<1::1, 1::159>>)
+    table = Enum.reduce([near, far, waiting], new_table(@local_id, k: 1), &RoutingTable.upsert(&2, &1))
+
+    assert RoutingTable.replacements(table, waiting.id) == [waiting]
+    assert MapSet.new(RoutingTable.contacts(table)) == MapSet.new([near, far])
+  end
+
   describe "bucket/2 and replacements/2" do
     test "list a bucket's contacts from least to most recently seen" do
       [first, second] = for n <- [2, 3], do: Contact.new(<<n::160>>, n)

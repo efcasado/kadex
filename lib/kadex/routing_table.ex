@@ -195,6 +195,17 @@ defmodule Kadex.RoutingTable do
   end
 
   @doc """
+  Returns the contacts in every bucket, in no particular order. Replacement
+  caches are excluded.
+
+  ## Examples
+
+      Kadex.RoutingTable.contacts(table)
+  """
+  @spec contacts(t()) :: [Contact.t()]
+  def contacts(%__MODULE__{} = table), do: table.buckets |> Map.values() |> Enum.concat()
+
+  @doc """
   Returns the contacts in the bucket that `id` belongs to, from least to
   most recently seen. The local identifier belongs to no bucket, so it gets
   `[]`.
@@ -240,8 +251,6 @@ defmodule Kadex.RoutingTable do
     # The local identifier has no bucket index, and no contacts under it.
     Map.get(contacts, ID.bucket_index(table.local_id, ID.validate!(id)), [])
   end
-
-  defp contacts(table), do: table.buckets |> Map.values() |> Enum.concat()
 
   defp closest(contacts, target_id, count) do
     contacts

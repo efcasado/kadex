@@ -9,6 +9,8 @@ defmodule Kadex.StoreTest do
   alias Kadex.Store.Expiry
   alias Kadex.Store.Map, as: MapBackend
 
+  doctest Expiry
+
   defp expiry(time), do: %Expiry{monotonic_ms: time, unix_ms: 1_900_000_000_000 + time}
 
   @local_id <<0::160>>
@@ -137,6 +139,21 @@ defmodule Kadex.StoreTest do
 
       assert store.size == 1
       assert Store.get(store, key, 0) == {:ok, "value"}
+    end
+
+    test "takes entries a backend saved, and drops the ones that expired meanwhile" do
+      deadline = System.system_time(:millisecond)
+      live = {{:value, "value"}, Expiry.from_unix(deadline + 60_000)}
+      expired = {{:value, "value"}, Expiry.from_unix(deadline - 60_000)}
+      saved = %{<<1::160>> => live, <<2::160>> => expired}
+      now = System.monotonic_time(:millisecond)
+
+      store = Store.new(@local_id, {MapBackend, saved}, max_values: 10_000)
+
+      assert Store.entry(store, <<1::160>>, now) == {:ok, live}
+      assert Store.entry(store, <<1::160>>, now + 61_000) == :error
+      assert Store.entry(store, <<2::160>>, now) == :error
+      assert store |> Store.expire(now) |> Store.keys() == [<<1::160>>]
     end
   end
 

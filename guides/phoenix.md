@@ -95,7 +95,7 @@ defmodule MyAppWeb.Ready do
     joined?() or uptime > @alone_after
   end
 
-  defp joined?, do: MyApp.DHT |> Kadex.routing_table() |> Kadex.RoutingTable.buckets() != []
+  defp joined?, do: MyApp.DHT |> Kadex.routing_table() |> Kadex.RoutingTable.contacts() != []
 end
 ```
 

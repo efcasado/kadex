@@ -92,8 +92,9 @@ defmodule Kadex do
   several unnamed nodes under one supervisor, set their ids with
   `Supervisor.child_spec/2`.
 
-  A restarted node starts with an empty routing table and an empty store, so
-  it must join again, which `:bootstrap` does for it. It also gets a new
+  A restarted node starts with an empty routing table, so it must join again,
+  which `:bootstrap` does for it. Its store is empty too, unless the `:store`
+  backend keeps entries across restarts. It also gets a new
   random identifier unless `:id` is set. A `Kadex.Transport.LocalProcess`
   node gets a new PID, and a `Kadex.Transport.UDP` node a new ephemeral port
   unless `:port` is set.
@@ -384,10 +385,10 @@ defmodule Kadex do
   defdelegate contact(node), to: Server
 
   @doc """
-  Returns a snapshot of the node's routing table. Use
-  `Kadex.RoutingTable.buckets/1` to read it and the
-  [routing table event](telemetry.md#routing-table) to follow changes
-  in membership and failure counts.
+  Returns a snapshot of the node's routing table. Read it with
+  `Kadex.RoutingTable.contacts/1` or `Kadex.RoutingTable.buckets/1`, and use the
+  [routing table event](telemetry.md#routing-table) to follow changes in
+  membership and failure counts.
   """
   @spec routing_table(GenServer.server()) :: Kadex.RoutingTable.t()
   defdelegate routing_table(node), to: Server

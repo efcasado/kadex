@@ -129,9 +129,7 @@ defmodule Kadex.ClusterTest do
 
   defp stale_count(node) do
     table = Kadex.routing_table(node)
-
-    for_result = for({_, contacts, _} <- RoutingTable.buckets(table), contact <- contacts, do: contact)
-    Enum.count(for_result, &RoutingTable.stale?(table, &1))
+    table |> RoutingTable.contacts() |> Enum.count(&RoutingTable.stale?(table, &1))
   end
 
   describe "replacing every holder of a value after its writer left" do
