@@ -6,7 +6,11 @@ export const ID_SPACE = 1n << 160n;
 
 const CENTER = 320;
 const NODE_RADIUS = 214;
+// Stopped nodes are see-through, so their branches end at the outline.
+const GHOST_EDGE = NODE_RADIUS - 16;
 const BAND_RADIUS = 238;
+// The arcs are thin, so their hit areas extend outwards, clear of the nodes.
+const BAND_HIT_RADIUS = 256;
 // The title sits inside the root of the prefix tree.
 const ROOT_RADIUS = 92;
 const LEVEL_HEIGHT = 18;
@@ -109,12 +113,6 @@ function arcPath(radius, from, to) {
   return `M ${start.x} ${start.y} A ${radius} ${radius} 0 ${large} 1 ${end.x} ${end.y}`;
 }
 
-function chordPath(from, to) {
-  const controlX = CENTER + ((from.x + to.x) / 2 - CENTER) * 0.32;
-  const controlY = CENTER + ((from.y + to.y) / 2 - CENTER) * 0.32;
-  return `M ${from.x} ${from.y} Q ${controlX} ${controlY} ${to.x} ${to.y}`;
-}
-
 function branchRadius(depth) {
   return Math.min(ROOT_RADIUS + depth * LEVEL_HEIGHT, DEEPEST_RADIUS);
 }
@@ -144,9 +142,18 @@ export function wrapCaption(caption, width = CAPTION_WIDTH) {
   return lines;
 }
 
+function contactState({ online, stale, waiting }) {
+  if (!online || stale) return "lost";
+  return waiting ? "waiting" : "contact";
+}
+
+function bucketColor(index) {
+  return `var(--bucket-${Math.min(index, 5)})`;
+}
+
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
-export function createRing(container, { onSelect }) {
+export function createRing(container, { onSelect, onBand, onCopy }) {
   container.innerHTML = `
     <svg class="topology" viewBox="0 0 640 640" role="group" aria-label="Kadex identifier ring">
       <defs>
@@ -163,13 +170,16 @@ export function createRing(container, { onSelect }) {
       <circle cx="320" cy="320" r="300" fill="url(#ring-glow)" />
       <g class="ring-scale" aria-hidden="true"></g>
       <circle class="ring-track" cx="320" cy="320" r="${NODE_RADIUS}" />
-      <g class="band-layer" aria-hidden="true"></g>
+      <g class="band-layer"></g>
       <g class="tree-layer" aria-hidden="true"></g>
-      <g class="route-layer" aria-hidden="true"></g>
-      <g class="ring-center" aria-hidden="true">
+      <g class="ring-center">
         <circle class="tree-root" cx="320" cy="320" r="${ROOT_RADIUS}" />
-        <text class="center-title" x="320" y="314" text-anchor="middle"></text>
-        <text class="center-caption" x="320" y="348" text-anchor="middle"></text>
+        <text class="center-title" x="320" text-anchor="middle" aria-hidden="true"></text>
+        <text class="center-caption" x="320" text-anchor="middle" aria-hidden="true"></text>
+        <g class="center-copy" role="button" tabindex="0" display="none">
+          <rect x="250" y="354" width="140" height="46" rx="10" />
+          <text x="320" y="381" text-anchor="middle">Copy ID</text>
+        </g>
       </g>
       <g class="message-layer" aria-hidden="true"></g>
       <g class="node-layer"></g>
@@ -179,23 +189,41 @@ export function createRing(container, { onSelect }) {
   const layer = (name) => container.querySelector(`.${name}`);
   const nodeLayer = layer("node-layer");
   const messageLayer = layer("message-layer");
-  const routeLayer = layer("route-layer");
   const bandLayer = layer("band-layer");
   const treeLayer = layer("tree-layer");
   const centerTitle = layer("center-title");
   const centerCaption = layer("center-caption");
+  const centerCopy = layer("center-copy");
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const nodes = new Map();
-  const routes = new Map();
+  const bands = new Map();
   const packets = new Set();
   const branches = new Map();
   const keyMarker = svg("path", { class: "key-marker", d: "M 0 -8 L 8 0 L 0 8 L -8 0 Z", display: "none" });
   treeLayer.append(keyMarker);
   let liveIds = [];
+  let livePoints = [];
   let activeRecord = null;
-  let contactBits = [];
+  let contacts = [];
+  let center = { title: "", caption: "", copyLabel: null };
+  let highlighted = {};
   let selected = null;
   let frame = null;
+
+  // SVG groups don't turn Enter and Space into clicks like buttons do.
+  function clickOnKey(target) {
+    target.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  }
+
+  clickOnKey(centerCopy);
+  centerCopy.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onCopy();
+  });
 
   const scale = layer("ring-scale");
   scale.append(svg("circle", { class: "ring-outline", cx: CENTER, cy: CENTER, r: 272 }));
@@ -227,8 +255,7 @@ export function createRing(container, { onSelect }) {
       tabindex: "0",
       "data-key": node.key,
       "aria-label": `Inspect node ${label}, identifier ${node.id}`,
-      "aria-expanded": "false",
-      "aria-controls": "inspector",
+      "aria-pressed": "false",
     });
     // Orient the wider axis radially so adjacent targets stay separate.
     const hit = svg("ellipse", {
@@ -245,12 +272,7 @@ export function createRing(container, { onSelect }) {
     badge.append(svg("circle", { r: 10 }), count);
     group.append(svg("title", {}, `Node ${label} · ${node.id}`), hit, body, badge);
     group.addEventListener("click", () => onSelect(node.key));
-    group.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        onSelect(node.key);
-      }
-    });
+    clickOnKey(group);
     group.addEventListener("animationend", () => group.classList.remove("is-entering"), { once: true });
     nodeLayer.append(group);
     return { key: node.key, id: node.id, label, point, group, badge, count, ghostTimer: null };
@@ -261,16 +283,44 @@ export function createRing(container, { onSelect }) {
     entry.group.classList.add("is-ghost");
     entry.group.removeAttribute("role");
     entry.group.removeAttribute("tabindex");
-    entry.group.removeAttribute("aria-expanded");
-    entry.group.removeAttribute("aria-controls");
+    entry.group.removeAttribute("aria-pressed");
     entry.group.setAttribute("aria-hidden", "true");
     entry.group.querySelector("title").textContent = `Node ${entry.label} · stopped`;
     entry.ghost = true;
     // Nodes keep pinging a stopped contact, so messages must not keep it here.
     entry.ghostTimer = window.setTimeout(() => {
-      entry.group.remove();
-      nodes.delete(entry.key);
+      entry.expired = true;
+      sweepGhosts();
     }, GHOST_MS);
+  }
+
+  function removeGhost(entry) {
+    window.clearTimeout(entry.ghostTimer);
+    entry.group.remove();
+    nodes.delete(entry.key);
+  }
+
+  // A stopped node stays on the ring while the selected node still lists it.
+  function sweepGhosts() {
+    const listed = new Set(contacts.map((contact) => contact.key));
+    for (const entry of nodes.values()) {
+      if (entry.expired && !listed.has(entry.key)) removeGhost(entry);
+    }
+  }
+
+  function isCovered(point) {
+    return livePoints.some((live) => Math.hypot(live.x - point.x, live.y - point.y) < 35);
+  }
+
+  function restoreGhosts() {
+    for (const { key, id, online } of contacts) {
+      if (online || nodes.has(key) || isCovered(pointForId(id))) continue;
+      const entry = createNode({ key, id }, shortId(id, 2));
+      nodes.set(key, entry);
+      retire(entry);
+      window.clearTimeout(entry.ghostTimer);
+      entry.expired = true;
+    }
   }
 
   // With a node selected, color the branches to its contacts by bucket.
@@ -282,9 +332,11 @@ export function createRing(container, { onSelect }) {
     const keyBits = key && toBits(key);
     const holders = key ? [...activeRecord.holders.keys()].map((node) => nodes.get(node)).filter(Boolean) : [];
     const holderBits = holders.map((entry) => toBits(entry.id));
+    const listed = contacts.map((contact) => ({ ...contact, bits: toBits(contact.id) }));
+    const stopped = contacts.filter(({ key, online }) => !online && nodes.has(key)).map(({ id }) => id);
     const seen = new Set();
 
-    for (const { prefix, leaf } of prefixTree(key ? [...liveIds, key] : liveIds)) {
+    for (const { prefix, leaf } of prefixTree([...liveIds, ...stopped, ...(key ? [key] : [])])) {
       seen.add(prefix);
       let branch = branches.get(prefix);
       if (!branch) {
@@ -294,9 +346,14 @@ export function createRing(container, { onSelect }) {
         branches.set(prefix, branch);
       }
       const bucket = source ? branchBucket(prefix, sourceBits) : null;
-      branch.setAttribute("d", branchPath(prefix, leaf, leaf === key ? KEY_RADIUS : NODE_RADIUS));
+      const leafRadius = leaf === key ? KEY_RADIUS : stopped.includes(leaf) ? GHOST_EDGE : NODE_RADIUS;
+      branch.setAttribute("d", branchPath(prefix, leaf, leafRadius));
       branch.classList.toggle("is-path", Boolean(source) && bucket === null);
-      branch.classList.toggle("is-contact", bucket !== null && contactBits.some((bits) => bits.startsWith(prefix)));
+      // A branch shared by several contacts takes the state of the healthiest.
+      const below = bucket === null ? [] : listed.filter(({ bits }) => bits.startsWith(prefix));
+      const states = below.map(contactState);
+      const branchState = ["contact", "waiting", "lost"].find((state) => states.includes(state));
+      for (const state of ["contact", "waiting", "lost"]) branch.classList.toggle(`is-${state}`, state === branchState);
       branch.classList.toggle("is-key", Boolean(key) && keyBits.startsWith(prefix));
       branch.classList.toggle("is-copy", holderBits.some((bits) => bits.startsWith(prefix)));
       if (bucket === null) {
@@ -304,7 +361,7 @@ export function createRing(container, { onSelect }) {
         branch.style.removeProperty("--bucket");
       } else {
         branch.dataset.index = bucket;
-        branch.style.setProperty("--bucket", `var(--bucket-${Math.min(bucket, 5)})`);
+        branch.style.setProperty("--bucket", bucketColor(bucket));
       }
     }
 
@@ -339,7 +396,7 @@ export function createRing(container, { onSelect }) {
       entry.group.classList.toggle("is-joining", node.joining);
     }
 
-    const points = snapshot.nodes.map((node) => nodes.get(node.key).point);
+    const points = livePoints = snapshot.nodes.map((node) => nodes.get(node.key).point);
     const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     // Nodes are in identifier order, including the pair across the zero mark.
     const dense = points.length > 1 && points.some((point, i) => distance(point, points[(i + 1) % points.length]) < 66);
@@ -347,11 +404,7 @@ export function createRing(container, { onSelect }) {
 
     for (const entry of nodes.values()) {
       if (!entry.ghost && !live.has(entry.key)) retire(entry);
-      if (entry.ghost && points.some((point) => distance(point, entry.point) < 35)) {
-        window.clearTimeout(entry.ghostTimer);
-        entry.group.remove();
-        nodes.delete(entry.key);
-      }
+      if (entry.ghost && isCovered(entry.point)) removeGhost(entry);
     }
     drawTree();
   }
@@ -361,20 +414,31 @@ export function createRing(container, { onSelect }) {
     nodes.clear();
     nodeLayer.replaceChildren();
     liveIds = [];
+    livePoints = [];
     activeRecord = null;
     clearMessages();
-    setRoutes(null, []);
+    setBuckets(null, []);
   }
 
-  function setCenter(title, caption) {
+  // Pass a copy label to offer the ID of the selected node.
+  function setCenter(title, caption, copyLabel = null) {
+    center = { title, caption, copyLabel };
+    drawCenter();
+  }
+
+  function drawCenter() {
+    const band = bands.get(highlighted.index);
+    const { title, caption, copyLabel } = band ? band.center : center;
     const lines = wrapCaption(caption);
-    const rise = (lines.length - 1) * 9;
+    const rise = (lines.length - 1) * 9 + (copyLabel ? 12 : 0);
     centerTitle.textContent = title;
     centerTitle.setAttribute("y", 314 - rise);
     centerCaption.setAttribute("y", 344 - rise);
     centerCaption.replaceChildren(
       ...lines.map((line, index) => svg("tspan", { x: CENTER, dy: index ? "1.35em" : 0 }, line)),
     );
+    centerCopy.setAttribute("display", copyLabel ? "inline" : "none");
+    if (copyLabel) centerCopy.setAttribute("aria-label", copyLabel);
   }
 
   function updateSelection(key) {
@@ -383,121 +447,77 @@ export function createRing(container, { onSelect }) {
     for (const entry of nodes.values()) {
       const isSelected = entry.key === key;
       entry.group.classList.toggle("is-selected", isSelected);
-      if (!entry.ghost) entry.group.setAttribute("aria-expanded", String(isSelected));
+      if (!entry.ghost) entry.group.setAttribute("aria-pressed", String(isSelected));
     }
   }
 
-  function setRoutes(id, buckets) {
-    const source = nodes.get(selected);
-    const seen = new Set();
-    bandLayer.replaceChildren();
-    contactBits = [];
+  function createBand(id, index) {
+    const { start, size } = bucketRange(id, index);
+    const gap = Math.min(0.0025, size / 6);
+    const group = svg("g", { class: "band", role: "button", tabindex: "0", "data-index": index });
+    group.style.setProperty("--bucket", bucketColor(index));
+    group.append(
+      svg("path", { class: "band-hit", d: arcPath(BAND_HIT_RADIUS, start, start + size) }),
+      svg("path", { class: "band-arc", d: arcPath(BAND_RADIUS, start + gap, start + size - gap) }),
+    );
+    if (size >= 1 / 32) {
+      const point = pointAt(start + size * (index === 0 ? 0.3 : 0.5), BAND_RADIUS + 15);
+      group.append(svg("text", { class: "band-label", x: point.x, y: point.y + 3.5, "text-anchor": "middle" }, `#${index}`));
+    }
+    clickOnKey(group);
+    onBand(group, index);
+    bandLayer.append(group);
+    return { group, center: null };
+  }
 
+  // Bands outlive a refresh, so they keep the pointer and keyboard focus.
+  function setBuckets(id, buckets) {
+    const deepest = Math.max(-1, ...buckets.map((bucket) => bucket.index));
+    const count = id ? Math.min(MAX_BANDS, deepest + 2) : 0;
+
+    for (const [index, band] of bands) {
+      if (index < count) continue;
+      band.group.remove();
+      bands.delete(index);
+    }
+    for (let index = 0; index < count; index += 1) {
+      if (!bands.has(index)) bands.set(index, createBand(id, index));
+      const band = bands.get(index);
+      const bucket = buckets.find((other) => other.index === index);
+      band.group.classList.toggle("is-filled", Boolean(bucket?.contacts.length));
+      band.group.setAttribute("aria-label", bucket?.description ?? `Bucket ${index}, empty`);
+      band.center = { title: `Bucket ${index}`, caption: bucket?.summary ?? "Empty", copyLabel: null };
+    }
+
+    contacts = buckets.flatMap((bucket) => [
+      ...bucket.contacts.map((contact) => ({ ...contact, bucket: bucket.index, waiting: false })),
+      ...bucket.replacements.map((contact) => ({ ...contact, bucket: bucket.index, waiting: true })),
+    ]);
+    restoreGhosts();
+    sweepGhosts();
+
+    const known = new Map(contacts.filter(({ waiting }) => !waiting).map(({ key, bucket }) => [key, bucket]));
     for (const entry of nodes.values()) {
-      entry.group.classList.remove("is-contact");
-      entry.group.style.removeProperty("--bucket");
-    }
-
-    if (id && source) {
-      const deepest = Math.max(-1, ...buckets.map((bucket) => bucket.index));
-      const filled = new Set(buckets.filter((bucket) => bucket.contacts.length > 0).map((bucket) => bucket.index));
-
-      contactBits = buckets.flatMap((bucket) => bucket.contacts)
-        .filter((contact) => contact.online)
-        .map((contact) => toBits(contact.id));
-
-      for (let index = 0; index <= Math.min(MAX_BANDS - 1, deepest + 1); index += 1) {
-        const { start, size } = bucketRange(id, index);
-        const gap = Math.min(0.0025, size / 6);
-        const arc = svg("path", {
-          d: arcPath(BAND_RADIUS, start + gap, start + size - gap),
-          class: `band ${filled.has(index) ? "is-filled" : ""}`,
-          "data-index": index,
-        });
-        arc.style.setProperty("--bucket", `var(--bucket-${Math.min(index, 5)})`);
-        bandLayer.append(arc);
-
-        if (size >= 1 / 32) {
-          const point = pointAt(start + size * (index === 0 ? 0.3 : 0.5), BAND_RADIUS + 15);
-          bandLayer.append(
-            svg("text", {
-              class: "band-label",
-              x: point.x,
-              y: point.y + 3.5,
-              "text-anchor": "middle",
-              "data-index": index,
-            }, `#${index}`),
-          );
-        }
-      }
-
-      for (const bucket of buckets) {
-        const color = `var(--bucket-${Math.min(bucket.index, 5)})`;
-        const members = [
-          ...bucket.contacts.map((contact) => ({ contact, waiting: false })),
-          ...bucket.replacements.map((contact) => ({ contact, waiting: true })),
-        ];
-
-        for (const { contact, waiting } of members) {
-          const target = nodes.get(contact.key);
-          if (!target || target === source) continue;
-          const routeKey = `${contact.key}`;
-          seen.add(routeKey);
-          if (!waiting) {
-            target.group.classList.add("is-contact");
-            target.group.style.setProperty("--bucket", color);
-          }
-
-          let route = routes.get(routeKey);
-          const d = chordPath(source.point, target.point);
-          if (!route) {
-            route = svg("path", { class: "route", pathLength: 1 });
-            routeLayer.append(route);
-            routes.set(routeKey, route);
-            if (!reducedMotion.matches) {
-              route.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], {
-                duration: 700,
-                easing: "cubic-bezier(.2,.7,.2,1)",
-              });
-            }
-          }
-          route.setAttribute("d", d);
-          route.dataset.index = bucket.index;
-          route.dataset.key = contact.key;
-          route.style.setProperty("--bucket", color);
-          route.classList.toggle("is-waiting", waiting);
-          route.classList.toggle("is-offline", !contact.online);
-        }
-      }
-    }
-
-    for (const [routeKey, route] of routes) {
-      if (seen.has(routeKey)) continue;
-      routes.delete(routeKey);
-      if (reducedMotion.matches) {
-        route.remove();
-      } else {
-        route.animate({ opacity: 0 }, { duration: 400 }).onfinish = () => route.remove();
-      }
+      const bucket = known.get(entry.key);
+      entry.bucket = bucket;
+      entry.group.classList.toggle("is-contact", bucket !== undefined);
+      if (bucket === undefined) entry.group.style.removeProperty("--bucket");
+      else entry.group.style.setProperty("--bucket", bucketColor(bucket));
     }
     drawTree();
+    highlight(highlighted);
   }
 
-  function highlight({ key = null, keys = key === null ? [] : [key], index = null } = {}) {
+  function highlight({ keys = [], index = null } = {}) {
+    highlighted = { keys, index };
     container.classList.toggle("is-focusing", keys.length > 0 || index !== null);
-
-    for (const route of routes.values()) {
-      const hot = keys.includes(Number(route.dataset.key)) || (index !== null && Number(route.dataset.index) === index);
-      route.classList.toggle("is-hot", hot);
-    }
-
-    for (const mark of container.querySelectorAll(".band-layer [data-index], .branch")) {
+    for (const mark of container.querySelectorAll(".band, .branch")) {
       mark.classList.toggle("is-hot", index !== null && Number(mark.dataset.index) === index);
     }
-
     for (const entry of nodes.values()) {
-      entry.group.classList.toggle("is-hot", keys.includes(entry.key));
+      entry.group.classList.toggle("is-hot", keys.includes(entry.key) || (index !== null && entry.bucket === index));
     }
+    drawCenter();
   }
 
   function setData(active, liveKeys) {
@@ -620,5 +640,5 @@ export function createRing(container, { onSelect }) {
     frame = null;
   }
 
-  return { render, clear, setCenter, updateSelection, setRoutes, highlight, setData, showOperation, showMessage, clearMessages };
+  return { render, clear, setCenter, updateSelection, setBuckets, highlight, setData, showOperation, showMessage, clearMessages };
 }

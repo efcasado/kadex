@@ -154,6 +154,17 @@
 }
 
 .band {
+  cursor: pointer;
+  outline: none;
+}
+
+.band-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 44;
+}
+
+.band-arc {
   fill: none;
   stroke: var(--bucket);
   stroke-width: 5;
@@ -162,23 +173,30 @@
   transition: opacity 240ms, stroke-width 240ms;
 }
 
-.band.is-filled {
+.band.is-filled .band-arc {
   opacity: 0.7;
 }
 
-.band.is-hot {
+.band.is-hot .band-arc,
+.band:focus-visible .band-arc {
   opacity: 1;
   stroke-width: 8;
+}
+
+.band:focus-visible .band-arc {
+  stroke: var(--text);
 }
 
 .band-label {
   fill: var(--faint);
   font-family: var(--mono);
   font-size: 9.5px;
+  pointer-events: none;
   transition: fill 200ms;
 }
 
-.band-label.is-hot {
+.band.is-hot .band-label,
+.band:focus-visible .band-label {
   fill: var(--text);
 }
 
@@ -198,9 +216,21 @@
   transition: stroke 240ms, stroke-width 240ms, opacity 240ms;
 }
 
-.branch.is-contact {
+.branch.is-contact,
+.branch.is-waiting {
   stroke: var(--bucket);
   stroke-width: 1.8;
+  opacity: 0.75;
+}
+
+.branch.is-waiting {
+  stroke-dasharray: 3 4;
+}
+
+.branch.is-lost {
+  stroke: var(--danger);
+  stroke-width: 1.6;
+  stroke-dasharray: 3 4;
   opacity: 0.75;
 }
 
@@ -219,11 +249,11 @@
   stroke-width: 2.6;
 }
 
-.is-focusing .branch.is-contact {
+.is-focusing .branch:is(.is-contact, .is-waiting, .is-lost) {
   opacity: 0.25;
 }
 
-.is-focusing .branch.is-contact.is-hot {
+.is-focusing .branch:is(.is-contact, .is-waiting, .is-lost).is-hot {
   opacity: 1;
   stroke-width: 2.8;
 }
@@ -234,28 +264,28 @@
   stroke-width: 2;
 }
 
-/* The branch colors show the buckets, so chords only appear on demand. */
-.route {
-  fill: none;
-  stroke: var(--bucket);
-  stroke-width: 1.4;
-  stroke-dasharray: 1;
-  opacity: 0;
-  transition: opacity 240ms, stroke-width 240ms;
+.center-copy {
+  cursor: pointer;
+  outline: none;
 }
 
-.route.is-waiting {
-  stroke-dasharray: 0.012 0.012;
+.center-copy rect {
+  fill: transparent;
+  stroke: transparent;
 }
 
-.route.is-offline {
-  stroke: var(--danger);
-  stroke-dasharray: 0.01 0.014;
+.center-copy text {
+  fill: var(--accent-bright);
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.is-focusing .route.is-hot {
-  opacity: 1;
-  stroke-width: 2.4;
+.center-copy:hover text {
+  fill: var(--text);
+}
+
+.center-copy:focus-visible rect {
+  stroke: var(--accent-bright);
 }
 
 .center-title {
@@ -454,7 +484,7 @@
   .node-halo { r: 24px; }
   .node-count circle { r: 12px; }
   .node-count text { font-size: 14px; }
-  .center-caption { font-size: 15px; }
+  .center-caption, .center-copy text { font-size: 15px; }
   .ring-scale-label, .band-label { font-size: var(--text-control); }
 }
 
@@ -467,6 +497,7 @@
   .node-count text { font-size: 18px; }
   .center-title { font-size: 32px; }
   .center-caption { font-size: 18px; letter-spacing: 0; }
+  .center-copy text { font-size: 18px; }
   .ring-scale-label, .band-label { font-size: 17px; }
 }
 

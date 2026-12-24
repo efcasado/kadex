@@ -22,6 +22,19 @@ export async function run(page, action, value) {
   await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
 }
 
+export async function nodeId(page, key) {
+  const title = await page.locator(`.node[data-key="${key}"] title`).textContent();
+  return title.match(/[0-9a-f]{40}/)[0];
+}
+
+// The middle of a curved band is not the middle of its bounding box.
+export function pointOnBand(page, index) {
+  return page.locator(`.band[data-index="${index}"] .band-hit`).evaluate((path) => {
+    const { x, y } = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return { x, y };
+  });
+}
+
 export function collectErrors(page) {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));

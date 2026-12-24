@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled } from "./helpers.js";
+import { boot, bootSettled, nodeId, pointOnBand } from "./helpers.js";
 
 test("boots with the default cluster and layout", async ({ page }) => {
   await boot(page);
@@ -102,19 +102,12 @@ test("layout holds across viewport sizes", async ({ page }) => {
       expect(field.y).toBeGreaterThan(actions.y + actions.height);
     }
     await firstNode.click();
-    const table = await page.locator("#inspector").boundingBox();
-    const inspectedCanvas = await page.locator(".stage-canvas").boundingBox();
+    await expect(page.locator(".band").first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    if (width > 1100) {
-      expect(inspectedCanvas).toEqual(canvas);
-      expect(table.x).toBe(events.x);
-      const messages = await page.locator(".log-panel").boundingBox();
-      expect(messages.y).toBeGreaterThan(table.y + table.height);
-      expect(messages.y + messages.height).toBeCloseTo(events.y + events.height, 0);
-    } else {
-      expect(table.y, `inspector at ${width}px`).toBeGreaterThanOrEqual(inspectedCanvas.y + inspectedCanvas.height);
-    }
-    await page.locator("#close-inspector").click();
+    // Selecting a node changes the ring and nothing around it.
+    expect(await page.locator(".stage-canvas").boundingBox()).toEqual(canvas);
+    expect(await page.locator(".log-panel").boundingBox()).toEqual(events);
+    await firstNode.click();
   }
 });
 
@@ -159,22 +152,21 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
       await page.waitForTimeout(800);
       const view = width === 1440 ? "desktop" : "mobile";
       await page.screenshot({ path: `docs/playground-32-${view}.png`, fullPage: true });
-      if (width === 1440) await page.locator("#close-inspector").click();
+      if (width === 1440) await page.locator('.node[data-key="1"]').click();
     }
   }
 
-  // Only the buckets scroll, so the header and the stop button stay in reach.
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.locator('.node[data-key="1"]').click();
-  const buckets = page.locator(".inspector-body");
-  await expect(page.locator("#routing-table .bucket-row").last()).toBeAttached();
-  await expect.poll(() => buckets.evaluate((body) => body.scrollHeight - body.clientHeight)).toBeGreaterThan(0);
-  await buckets.evaluate((body) => body.scrollTo(0, body.scrollHeight));
-  await expect(page.locator("#routing-table .bucket-row").last()).toBeInViewport();
-  for (const control of ["#close-inspector", "#remove-node", "#log-filter"]) {
-    await expect(page.locator(control)).toBeInViewport({ ratio: 1 });
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.locator('.node[data-key="1"]').click();
+    await expect(page.locator(".band.is-filled").first()).toBeVisible();
+    for (let index = 0; index < await page.locator(".band").count(); index += 1) {
+      const { x, y } = await pointOnBand(page, index);
+      const hit = await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest(".band")?.dataset.index, [x, y]);
+      expect(hit, `bucket ${index} at ${width}px`).toBe(String(index));
+    }
+    await page.locator('.node[data-key="1"]').click();
   }
-  await page.locator("#close-inspector").click();
 
   for (const width of [320, 430, 480]) {
     await page.setViewportSize({ width, height: 800 });
@@ -189,17 +181,16 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
 
   await page.setViewportSize({ width: 320, height: 800 });
   const first = page.locator('.node[data-key="1"]');
-  const original = (await first.locator("title").textContent()).split(" · ")[1];
+  const original = await nodeId(page, 1);
   for (const key of [1, 2, 3]) {
     await page.locator(`.node[data-key="${key}"]`).click();
-    await page.locator("#remove-node").click();
+    await page.locator("#stop-node").click();
     await add.click();
   }
   await expect(joining).toHaveCount(0, { timeout: 30_000 });
   await expect(first).toHaveCount(0);
   await expect(live).toHaveCount(32);
-  await page.locator('.node[data-key="35"]').click();
-  const replacement = await page.locator("#inspector-id").getAttribute("title");
+  const replacement = await nodeId(page, 35);
   expect(replacement.slice(0, 2)).toBe(original.slice(0, 2));
   expect(replacement).not.toBe(original);
   await expect(page.locator("#playground")).not.toContainText("undefined");

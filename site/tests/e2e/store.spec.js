@@ -20,26 +20,20 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
   await expect(page.locator(".center-title")).toHaveText("5 nodes");
   await expect(page.locator(".center-caption")).toHaveText("city · 3 copies");
   await expect(page.locator(".node-count:visible")).toHaveCount(3);
-  await expect(page.locator("#inspector")).toBeHidden();
+  await expect(page.locator(".node.is-selected")).toHaveCount(0);
 
   const holder = page.locator(`.node[data-key="${cityHolders[0]}"]`);
   await holder.click();
-  await expect(page.locator("#node-keys .value")).toHaveText("city");
-  await expect(page.locator("#inspector")).toBeVisible();
+  await expect(page.locator(".center-caption")).toHaveText("city");
   // The branches now show the node's buckets instead of the key.
   await expect(page.locator(".key-marker")).toBeHidden();
   await expect(page.locator(".branch.is-key, .branch.is-copy")).toHaveCount(0);
   await expect(page.locator(".branch.is-path")).not.toHaveCount(0);
   if (process.env.CAPTURE === "1") {
-    await expect(page.locator("#routing-table .bucket-row").first()).toBeVisible();
+    await expect(page.locator(".band.is-filled").first()).toBeVisible();
     await page.waitForTimeout(800);
-    await page.screenshot({ path: "docs/playground-inspector.png", fullPage: true });
+    await page.screenshot({ path: "docs/playground-selected.png", fullPage: true });
   }
-  await page.locator("#node-keys .value").click();
-  await expect(page.locator("#run")).toHaveText("Get");
-  await expect(page.locator("#store-key")).toHaveValue("city");
-  await expect(page.locator("#inspector")).toBeHidden();
-
   await page.locator("#store-key").fill("language");
   await run(page, "put", "Elixir");
   await expect(page.locator(".key-marker")).toBeVisible();
@@ -85,7 +79,7 @@ test("delete leaves tombstones and get reports not found", async ({ page }) => {
   await run(page, "get");
   await expect(result).toContainText("not found");
   await holder.click();
-  await expect(page.locator("#node-keys .tombstone")).toHaveText("city · deleted");
+  await expect(page.locator(".center-caption")).toHaveText("1 tombstone");
 });
 
 test("a local read sends no messages", async ({ page }) => {

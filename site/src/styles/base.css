@@ -79,7 +79,7 @@ a {
   text-decoration: none;
 }
 
-.log-highlight, .bucket-index {
+.log-highlight {
   padding: 0;
   border: none;
   background: transparent;
@@ -202,16 +202,6 @@ code {
   justify-items: center;
   gap: 24px;
   margin: 16px auto 0;
-}
-
-/* The inspector and the messages. */
-.side {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  gap: inherit;
-  width: 100%;
-  min-width: 0;
 }
 
 .stage {

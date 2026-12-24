@@ -43,7 +43,7 @@ test("settings stay pending until reset applies them", async ({ page }) => {
   await expect(toggleSettings).not.toHaveClass(/is-pending/);
 });
 
-test("settings open over the page without moving the ring or closing the inspector", async ({ page }) => {
+test("settings open over the page without moving the ring or deselecting the node", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await boot(page);
   const toggle = page.locator("#toggle-settings");
@@ -77,7 +77,7 @@ test("settings open over the page without moving the ring or closing the inspect
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   await expect(toggle).toBeFocused();
-  await expect(page.locator("#inspector")).toBeVisible();
+  await expect(page.locator(".node.is-selected")).toHaveCount(1);
   await page.setViewportSize({ width: 390, height: 844 });
   await toggle.click();
   await page.locator("#cluster-replicas").selectOption("1");

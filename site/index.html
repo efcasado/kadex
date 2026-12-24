@@ -112,7 +112,7 @@
             </button>
           </div>
           <div class="stage-actions">
-            <button class="button button-quiet" id="stop-node" type="button" title="Stop a random node" disabled><span aria-hidden="true">−</span> Stop node</button>
+            <button class="button button-quiet" id="stop-node" type="button" title="Stop a random node" disabled><span aria-hidden="true">−</span> <span id="stop-label">Stop node</span></button>
             <button class="button button-quiet" id="add-node" type="button" disabled><span aria-hidden="true">+</span> Add node</button>
           </div>
           <form class="store-form" id="store-form" autocomplete="off">
@@ -161,6 +161,8 @@
                 <span>Booting the BEAM on WebAssembly…</span>
               </div>
             </div>
+            <ul class="sr-only" id="routing-summary" aria-label="Contacts of the selected node" hidden></ul>
+            <span class="sr-only" id="copy-status" role="status"></span>
             <ul class="legend" aria-label="Legend">
               <li class="kind-ping"><i></i>ping</li>
               <li class="kind-find_node"><i></i>find_node</li>
@@ -172,74 +174,42 @@
             </ul>
           </section>
 
-          <div class="side">
-            <aside class="inspector" id="inspector" aria-label="Node inspector" hidden>
-              <header class="inspector-header">
-                <h2>Node <code id="inspector-id"></code></h2>
-                <button class="icon-button" id="copy-id" type="button" aria-label="Copy full node ID" title="Copy full node ID">
-                  <svg viewBox="0 0 16 16" aria-hidden="true">
-                    <g><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M10 3V2H2v8h1"/></g>
-                    <path class="checkmark" d="m2 8 4 4 8-8"/>
-                  </svg>
-                </button>
-                <span class="sr-only" id="copy-status" role="status"></span>
-                <button class="icon-button" id="close-inspector" type="button" aria-label="Close inspector" title="Close (Esc)">
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" /></svg>
-                </button>
-              </header>
-              <input id="full-id" aria-label="Full node ID" readonly hidden />
-              <div class="inspector-body">
-                <div id="node-keys" aria-label="Keys on this node"></div>
-                <table aria-label="Live routing table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Bucket</th>
-                      <th scope="col">Contacts <span id="stat-contacts"></span></th>
-                    </tr>
-                  </thead>
-                  <tbody id="routing-table"></tbody>
-                </table>
-              </div>
-              <button class="remove-button" id="remove-node" type="button" disabled>Stop node</button>
-            </aside>
-
-            <section class="log-panel" aria-label="Recent messages">
-              <div class="section-head">
-                <h2>Messages</h2>
-                <span class="sr-only" id="announcement" role="status"></span>
-                <span class="section-note">newest first</span>
-                <label class="log-filter">
-                  <span>Context</span>
-                  <select id="log-filter" aria-label="Filter messages by context">
-                    <option value="" selected>All</option>
-                    <option>join</option>
-                    <option>refresh</option>
-                    <option>probe</option>
-                    <option>put</option>
-                    <option>get</option>
-                    <option>delete</option>
-                    <option>repair</option>
-                  </select>
-                </label>
-              </div>
-              <div class="log-scroller" id="log-scroller">
-                <table class="log" aria-label="Messages between nodes">
-                  <thead>
-                    <tr>
-                      <th class="log-time" scope="col">Time</th>
-                      <th class="log-kind" scope="col">Message</th>
-                      <th class="log-source" scope="col">Source</th>
-                      <th class="log-target" scope="col">Target</th>
-                      <th class="log-context" scope="col">Context</th>
-                      <th class="log-detail" scope="col">Detail</th>
-                      <th class="log-latency" scope="col">Latency</th>
-                    </tr>
-                  </thead>
-                  <tbody id="log"></tbody>
-                </table>
-              </div>
-            </section>
-          </div>
+          <section class="log-panel" aria-label="Recent messages">
+            <div class="section-head">
+              <h2>Messages</h2>
+              <span class="sr-only" id="announcement" role="status"></span>
+              <span class="section-note">newest first</span>
+              <label class="log-filter">
+                <span>Context</span>
+                <select id="log-filter" aria-label="Filter messages by context">
+                  <option value="" selected>All</option>
+                  <option>join</option>
+                  <option>refresh</option>
+                  <option>probe</option>
+                  <option>put</option>
+                  <option>get</option>
+                  <option>delete</option>
+                  <option>repair</option>
+                </select>
+              </label>
+            </div>
+            <div class="log-scroller" id="log-scroller">
+              <table class="log" aria-label="Messages between nodes">
+                <thead>
+                  <tr>
+                    <th class="log-time" scope="col">Time</th>
+                    <th class="log-kind" scope="col">Message</th>
+                    <th class="log-source" scope="col">Source</th>
+                    <th class="log-target" scope="col">Target</th>
+                    <th class="log-context" scope="col">Context</th>
+                    <th class="log-detail" scope="col">Detail</th>
+                    <th class="log-latency" scope="col">Latency</th>
+                  </tr>
+                </thead>
+                <tbody id="log"></tbody>
+              </table>
+            </div>
+          </section>
         </div>
       </main>
 
