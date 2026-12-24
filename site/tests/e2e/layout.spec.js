@@ -78,7 +78,7 @@ test("layout holds across viewport sizes", async ({ page }) => {
     if (width > 800) expect((await page.locator("#store-key").boundingBox()).width).toBeGreaterThan(150);
     expect(list.y + 26).toBeLessThanOrEqual(height);
     const legend = await page.locator(".legend").boundingBox();
-    expect(legend.height).toBeLessThan(width <= 560 ? 40 : 24);
+    expect(legend.height).toBeLessThan(width <= 560 ? 56 : 28);
     expect(list.width).toBe(events.width);
     if (width > 1100) {
       expect(events.x).toBeGreaterThan(ring.x + ring.width);

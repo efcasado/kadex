@@ -80,7 +80,7 @@
   .log th.log-kind { width: 84px; }
   .log th.log-source, .log th.log-target { width: 46px; }
   .log th.log-latency { width: 54px; }
-  .legend { gap: 8px 12px; }
+  .legend { gap: 0 4px; }
   .site-footer { text-wrap: balance; line-height: 1.6; }
 }
 
@@ -97,7 +97,7 @@
 
 @media (max-width: 380px) {
   .site-shell { width: calc(100% - 24px); }
-  .legend { column-gap: var(--space-md); }
+  .legend { column-gap: 0; }
   .legend li { gap: var(--space-xs); }
 }
 
