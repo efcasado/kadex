@@ -5,12 +5,15 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   release-please:
     runs-on: ubuntu-latest
+
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
 
     steps:
       - name: Update the release pull request or create the release
@@ -21,24 +24,29 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-      - name: Check out code
-        if: ${{ steps.release.outputs.release_created }}
+  # A separate job, so that a failed publish can be rerun on its own.
+  publish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the release
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
 
       - name: Install mise
-        if: ${{ steps.release.outputs.release_created }}
         uses: jdx/mise-action@v5.6.2
         with:
           experimental: true
 
       - name: Set up project
-        if: ${{ steps.release.outputs.release_created }}
         run: |
           mise install
           mise setup
 
       - name: Publish package to Hex
-        if: ${{ steps.release.outputs.release_created }}
         shell: 'script -q -e -c "bash --noprofile --norc -eo pipefail {0}"'
         run: mise exec -- mix hex.publish --yes
         env:

@@ -12,9 +12,8 @@ Kadex is a distributed hash table for Elixir, based on the
 It spreads expiring values across a network of nodes, with no central server.
 See [how it works](guides/how-kadex-works.md).
 
-> [!WARNING]
-> Kadex is a work in progress. Its public API is likely to break before it
-> reaches 1.0.0.
+> **Warning:** Kadex is a work in progress. Its public API is likely to break
+> before it reaches 1.0.0.
 
 ## Installation
 

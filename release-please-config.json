@@ -8,6 +8,7 @@
     ".": {
       "package-name": "kadex",
       "include-component-in-tag": false,
+      "exclude-paths": ["site"],
       "extra-files": [
         { "type": "generic", "path": "README.md" }
       ],
