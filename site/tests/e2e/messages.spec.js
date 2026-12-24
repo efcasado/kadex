@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, nodeId, openKey, ready, run, settled } from "./helpers.js";
+import { bootSettled, nodeId, openKey, run, settled } from "./helpers.js";
 
 test("a reply shares its request's color and context", async ({ page }) => {
   await bootSettled(page);
@@ -24,15 +24,8 @@ test("a reply shares its request's color and context", async ({ page }) => {
 });
 
 test("a sending node flashes in its message's color and keeps its label readable", async ({ page }) => {
-  await boot(page);
   // Without maintenance, the put is the last thing its node sends.
-  await page.locator("#toggle-settings").click();
-  await page.locator("#cluster-latency").selectOption("50");
-  await page.locator("#cluster-refresh").selectOption("off");
-  await page.locator("#cluster-repair").selectOption("off");
-  await page.locator("#reset").click();
-  await ready(page);
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await bootSettled(page, { latency: "50", refresh: "off", repair: "off" });
 
   await run(page, "put");
   const source = await page.locator("#log .log-row", { hasText: "store" }).first().locator(".log-source").textContent();
@@ -158,14 +151,7 @@ test("the legend filters by kind, together with the center", async ({ page }) =>
 });
 
 test("new messages do not move the rows someone is reading", async ({ page }) => {
-  await boot(page);
-  await page.locator("#toggle-settings").click();
-  await page.locator("#cluster-latency").selectOption("50");
-  await page.locator("#cluster-refresh").selectOption("off");
-  await page.locator("#cluster-repair").selectOption("off");
-  await page.locator("#reset").click();
-  await ready(page);
-  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
+  await bootSettled(page, { latency: "50", refresh: "off", repair: "off" });
 
   const scroller = page.locator("#log-scroller");
   const row = page.locator("#log tr").nth(12);

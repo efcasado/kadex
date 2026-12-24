@@ -141,7 +141,8 @@ Install [mise](https://mise.jdx.dev/), then run these from `site/`:
 | --- | --- |
 | `mise install` | Installs the tools |
 | `mise run dev` | Builds the playground and serves it at <http://127.0.0.1:5173/kadex/> |
-| `mise run check` | Checks formatting, compiles, runs the unit tests and builds |
+| `mise run test` | Checks formatting, compiles and runs the unit tests |
+| `mise run check` | Does the same, then builds |
 | `mise run test:e2e` | Builds, installs the test browsers and runs the browser tests |
 | `npm run capture` | Regenerates the screenshots in `docs/`. Needs a current build and the test browsers |
 
@@ -176,6 +177,11 @@ playground too, so CI also checks it when `lib/` changes.
 | Elixir | `wasm/test/` | The cluster, commands and events, with Kadex nodes on a regular Erlang VM |
 | JavaScript | `tests/*.test.js` | Layout, filtering and text, without a browser |
 | Browser | `tests/e2e/` | The built page. Chromium runs every test, Firefox and WebKit only the startup ones |
+
+Browser tests boot with a latency of 50 ms, because joins and operations take ten
+times as long at the default of 500 ms. Pass other settings to `boot` instead of
+resetting the cluster, and skip long timers with Playwright's clock instead of
+waiting for them.
 
 To run one browser test file against the current build, with the browsers installed:
 
