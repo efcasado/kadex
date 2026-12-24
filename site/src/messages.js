@@ -22,3 +22,14 @@ export function createRequestTracker() {
 export function messageClass({ kind, request }) {
   return `kind-${request?.kind.toLowerCase() ?? "other"}${isReply(kind) ? " is-reply" : ""}`;
 }
+
+// Whether a message is about the node or key in the center, if there is one,
+// and of the kind picked in the legend. A reply counts as its request. A node's
+// change only shows without a filter, or with that node in the center.
+export function isShown(event, { node = null, key = null, kind = null }) {
+  if (event.change) return node === null ? key === null && kind === null : event.node.key === node;
+  const { from, to, request } = event;
+  if (kind !== null && request?.kind.toLowerCase() !== kind) return false;
+  if (node !== null) return from === node || to === node;
+  return key === null || request?.target_id === key;
+}

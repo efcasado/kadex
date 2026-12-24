@@ -9,11 +9,12 @@ test.describe("phone interactions", () => {
     const run = page.locator("#run");
     await run.tap();
     await expect(page.locator("#announcement")).toContainText("stored", { timeout: 15_000 });
-    await page.locator("#log-filter").selectOption("put");
+    await page.getByRole("button", { name: "store", exact: true }).tap();
     await page.locator("#log .log-row:visible .log-highlight").first().tap();
     await expect(page.locator(".node.is-hot")).toHaveCount(2);
     await expect(page.locator("#log .is-paired")).toHaveCount(0, { timeout: 4000 });
     await expect(page.locator(".node.is-hot")).toHaveCount(0);
+    await page.getByRole("button", { name: "store", exact: true }).tap();
 
     await settled(page);
     await page.locator(".node.has-copy").first().tap();

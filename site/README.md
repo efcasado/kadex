@@ -137,18 +137,26 @@ expire. **Get** will then report a miss.
   **Reset** and add nodes until a selected node has one waiting. Then stop a
   contact in that bucket: once enough pings fail, the waiting node takes its
   slot.
-- **Messages.** The table shows the last 200 rows, newest first, with one
+- **Messages.** The table shows up to 200 rows, newest first, with one
   row per request or reply. **Source** sent it and **Target** receives it.
   **Latency** is the one-way delay, or `timeout` when a request got no reply.
   Only tablets have room for the detail column. Elsewhere, hover over a row
   to see details such as the ID a request looks for. Phones also hide the time.
   - **Context** tells why a request was sent: `join`, `refresh`, `probe`,
     `put`, `get`, `delete` or `repair`, with the key where there is one. A
-    reply has the context of its request. Use the menu above the table to show
-    a single context.
-  - Shaded rows aren't messages. They show the result of your store operations
-    and the nodes that started, joined or stopped. A node keeps its own copy
-    without sending a message, so a put on 3 nodes can show two `store` rows.
+    reply has the context of its request.
+  - With a node in the center, the ring and the table only show the messages it
+    sends or receives. With a key in the center, they only show the messages
+    about that key.
+  - Click a kind of message in the legend, such as `ping`, to show only that
+    kind and its replies. Click it again to show them all.
+  - The page remembers the last 2,000 rows, so a filter can bring back older
+    ones.
+  - Shaded rows aren't messages. They show the result of your store operations,
+    and the nodes that started, joined or stopped. Filters always keep the
+    results, but hide the node changes unless they are about the node in the
+    center. A node keeps its own copy without sending a message, so a put on 3
+    nodes can show two `store` rows.
   - Hover, tap or use the keyboard on a row to highlight both nodes and the
     matching request or reply.
 
@@ -219,7 +227,7 @@ cluster settings across these spec files:
 - `layout.spec.js` — default layout, responsive viewports, full ring
 - `selection.spec.js` — selected node, buckets, copy ID, keyboard navigation
 - `store.spec.js` — put/get/delete, copies, tombstones, TTL, reset
-- `messages.spec.js` — message table, contexts, filter, scrolling
+- `messages.spec.js` — message table, contexts, filters, scrolling
 - `settings.spec.js` — cluster settings, pending changes, popover
 - `cluster.spec.js` — add/remove/stop nodes, joins, repair, ring cap
 - `mobile.spec.js` — touch and phone interactions

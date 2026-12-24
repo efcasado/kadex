@@ -574,7 +574,7 @@ export function createRing(container, { onSelect, onBand }) {
     group.append(wire, trail, head);
     messageLayer.append(group);
 
-    const packet = { group, wire, trail, head, kind: event.kind, duration, start: performance.now(), from, to, kindClass };
+    const packet = { group, wire, trail, head, event, kind: event.kind, duration, start: performance.now(), from, to, kindClass };
     route(packet);
     packets.add(packet);
 
@@ -637,10 +637,19 @@ export function createRing(container, { onSelect, onBand }) {
     frame = packets.size > 0 || movedAt !== null ? requestAnimationFrame(tick) : null;
   }
 
+  // Drop the messages in flight that no longer matter.
+  function filterMessages(shows) {
+    for (const packet of packets) {
+      if (shows(packet.event)) continue;
+      packet.group.remove();
+      packets.delete(packet);
+    }
+  }
+
   function clearMessages() {
     packets.clear();
     messageLayer.replaceChildren();
   }
 
-  return { render, clear, setCenter, setFocus, setBuckets, highlight, setData, showOperation, showMessage, clearMessages };
+  return { render, clear, setCenter, setFocus, setBuckets, highlight, setData, showOperation, showMessage, filterMessages, clearMessages };
 }

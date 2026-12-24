@@ -169,12 +169,12 @@
             </div>
             <ul class="sr-only" id="routing-summary" aria-label="Contacts of the selected node" hidden></ul>
             <span class="sr-only" id="copy-status" role="status"></span>
-            <ul class="legend" aria-label="Legend">
-              <li class="kind-ping"><i></i>ping</li>
-              <li class="kind-find_node"><i></i>find_node</li>
-              <li class="kind-find_value"><i></i>find_value</li>
-              <li class="kind-store"><i></i>store</li>
-              <li class="kind-delete"><i></i>delete</li>
+            <ul class="legend" aria-label="Legend and message filter">
+              <li class="kind-ping"><button type="button" data-kind="ping" aria-pressed="false" title="Show only ping messages"><i></i>ping</button></li>
+              <li class="kind-find_node"><button type="button" data-kind="find_node" aria-pressed="false" title="Show only find_node messages"><i></i>find_node</button></li>
+              <li class="kind-find_value"><button type="button" data-kind="find_value" aria-pressed="false" title="Show only find_value messages"><i></i>find_value</button></li>
+              <li class="kind-store"><button type="button" data-kind="store" aria-pressed="false" title="Show only store messages"><i></i>store</button></li>
+              <li class="kind-delete"><button type="button" data-kind="delete" aria-pressed="false" title="Show only delete messages"><i></i>delete</button></li>
               <li class="kind-data"><b aria-hidden="true">#</b>keys</li>
               <li class="kind-route"><i></i>bucket</li>
             </ul>
@@ -184,20 +184,8 @@
             <div class="section-head">
               <h2>Messages</h2>
               <span class="sr-only" id="announcement" role="status"></span>
+              <span id="message-scope"></span>
               <span class="section-note">newest first</span>
-              <label class="log-filter">
-                <span>Context</span>
-                <select id="log-filter" aria-label="Filter messages by context">
-                  <option value="" selected>All</option>
-                  <option>join</option>
-                  <option>refresh</option>
-                  <option>probe</option>
-                  <option>put</option>
-                  <option>get</option>
-                  <option>delete</option>
-                  <option>repair</option>
-                </select>
-              </label>
             </div>
             <div class="log-scroller" id="log-scroller">
               <table class="log" aria-label="Messages between nodes">

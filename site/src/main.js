@@ -1,7 +1,7 @@
 import { createStore, describeCopies, describeHoldings, liveKeysByNode, shortName } from "./store.js";
 import { element } from "./dom.js";
 import { createEventLog } from "./events.js";
-import { createRequestTracker } from "./messages.js";
+import { createRequestTracker, isShown } from "./messages.js";
 import { Popcorn } from "@swmansion/popcorn";
 import { enableIsolation } from "./pages.js";
 import { createRing, nodePrefixes, ringOf } from "./ring.js";
@@ -24,6 +24,7 @@ const elements = {
   focusCaption: byId("focus-caption"),
   copyId: byId("copy-id"),
   showRing: byId("show-ring"),
+  messageScope: byId("message-scope"),
   copyStatus: byId("copy-status"),
 };
 
@@ -45,6 +46,8 @@ const state = {
   // The last operation's key stays in the center until dismissed.
   keyCentered: false,
   buckets: [],
+  // The kind of message picked in the legend, or null for all.
+  kind: null,
   identities: [],
   labels: new Map(),
   busy: true,
@@ -64,7 +67,6 @@ const store = createStore({ run: runStore });
 const events = createEventLog({
   list: byId("log"),
   scroller: byId("log-scroller"),
-  filter: byId("log-filter"),
   announcement: byId("announcement"),
   labelForKey,
   nameOf: store.nameOf,
@@ -134,14 +136,39 @@ function updateSelection() {
   const record = store.active;
   ring.setFocus(state.selected, state.keyCentered ? record.id : null);
   ring.setData(record, liveKeysByNode(store.records));
-  // A bucket's ring goes away with its node.
-  if (highlighted && !highlighted.isConnected) clearHighlight();
   const count = state.snapshot.count;
   ring.setCenter(
     count === 0 ? "No nodes" : count === 1 ? "1 node" : `${count} nodes`,
     count === 0 ? "Add a node to start" : record ? describeKey(record) : "Kademlia ID space",
   );
   updateFocus(node, record);
+  updateFilter();
+}
+
+let filtered = "";
+
+function shows(message) {
+  return isShown(message, {
+    node: state.selected,
+    key: state.keyCentered ? store.active.id : null,
+    kind: state.kind,
+  });
+}
+
+// The ring and the table show the same messages.
+function updateFilter() {
+  const about = state.selected !== null ? labelForKey(state.selected)
+    : state.keyCentered ? shortName(store.active.name) : null;
+  elements.messageScope.textContent = [about, state.kind].filter(Boolean).join(" · ");
+
+  const filter = JSON.stringify([state.selected, state.keyCentered && store.active.id, state.kind]);
+  if (filter !== filtered) {
+    filtered = filter;
+    events.filter(shows);
+    ring.filterMessages(shows);
+  }
+  // A filter can remove a highlighted row, and a bucket goes with its node.
+  if (highlighted && !highlighted.isConnected) clearHighlight();
 }
 
 // The line below the ring describes what is in the center.
@@ -348,7 +375,7 @@ function handleProtocolEvent(event) {
   }
   if (event?.type === "message") {
     const message = withRequest(event);
-    ring.showMessage(message);
+    if (shows(message)) ring.showMessage(message);
     events.message(message);
   }
   if (event?.type === "timeout") events.timeout(event);
@@ -495,6 +522,14 @@ function setSettingsOpen(open) {
   elements.toggleSettings.setAttribute("aria-expanded", String(open));
 }
 
+const kinds = [...document.querySelectorAll(".legend button")];
+for (const button of kinds) {
+  button.addEventListener("click", () => {
+    state.kind = state.kind === button.dataset.kind ? null : button.dataset.kind;
+    for (const other of kinds) other.setAttribute("aria-pressed", String(other.dataset.kind === state.kind));
+    updateFilter();
+  });
+}
 elements.addNode.addEventListener("click", addNode);
 setRange(bucketSize, 20);
 setRange(replicas, Number(bucketSize.value));

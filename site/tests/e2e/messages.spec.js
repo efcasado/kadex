@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, choose, run } from "./helpers.js";
+import { boot, bootSettled, nodeId, run } from "./helpers.js";
 
 test("a reply shares its request's color and context", async ({ page }) => {
   await bootSettled(page);
@@ -73,25 +73,85 @@ test("a sending node flashes in its message's color and keeps its label readable
   for (const { kind, contrast } of flashes) expect(contrast, kind).toBeGreaterThan(4.5);
 });
 
-test("the filter keeps one context and the notes", async ({ page }) => {
+test("the table and the ring only show messages about the node or key in the center", async ({ page }) => {
   await bootSettled(page);
+  const visible = page.locator("#log .log-row:visible");
+  const cells = (name) => visible.locator(`.log-${name}`).allTextContents();
+  const scope = page.locator("#message-scope");
+  const notes = page.locator("#log .log-note:visible");
+  const changes = notes.filter({ hasText: /^[\d:.]+Node / });
+  const result = notes.filter({ hasText: "“city” stored" });
+  const allChanges = await changes.count();
+  expect(allChanges).toBeGreaterThan(1);
+
   await run(page, "put");
+  await expect(scope).toHaveText("city");
+  await expect(visible.first()).toBeVisible();
+  for (const context of await cells("context")) expect(context).toMatch(/ city$/);
+  await expect(changes).toHaveCount(0);
+  await expect(result).toHaveCount(1);
+
+  const label = (await nodeId(page, 1)).slice(0, 4);
+  await page.locator('.node[data-key="1"]').click();
+  await expect(scope).toHaveText(label);
+  // Count both at once, since messages keep arriving.
+  const others = () => visible.evaluateAll((rows, own) => rows.filter((row) =>
+    ![".log-source", ".log-target"].some((cell) => row.querySelector(cell).textContent === own)).length, label);
+  await expect(visible.first()).toBeVisible();
+  expect(await others()).toBe(0);
+  // Of the notes, only its own changes and the results stay.
+  for (const change of await changes.allTextContents()) expect(change).toContain(`Node ${label}`);
+  expect(await changes.count()).toBeLessThan(allChanges);
+  await expect(result).toHaveCount(1);
+  // Record the ends of every message drawn for the next few seconds.
+  await page.evaluate(() => {
+    window.strays = 0;
+    window.drawn = 0;
+    new MutationObserver((changes) => {
+      for (const packet of changes.flatMap(({ addedNodes }) => [...addedNodes])) {
+        const [x1, y1, , , x2, y2] = packet.querySelector(".packet-wire").getAttribute("d").match(/-?[\d.]+/g).map(Number);
+        const near = Math.min(Math.hypot(x1 - 320, y1 - 320), Math.hypot(x2 - 320, y2 - 320));
+        window.drawn += 1;
+        if (near > 25) window.strays += 1;
+      }
+    }).observe(document.querySelector(".message-layer"), { childList: true });
+  });
+  // A repair sends messages between all of the nodes.
+  await expect.poll(() => page.evaluate(() => window.drawn), { timeout: 40_000 }).toBeGreaterThan(3);
+  expect(await page.evaluate(() => window.strays)).toBe(0);
+  expect(await others()).toBe(0);
+
+  await page.locator("#show-ring").click();
+  await expect(scope).toBeEmpty();
+  await expect(changes).toHaveCount(allChanges);
+  // The other messages were only hidden.
+  expect(await others()).toBeGreaterThan(0);
+});
+
+test("the legend filters by kind, together with the center", async ({ page }) => {
+  await bootSettled(page);
   const visible = page.locator("#log .log-row:visible");
   const notes = page.locator("#log .log-note:visible");
+  await run(page, "put");
   const noted = await notes.count();
+  const store = page.getByRole("button", { name: "store", exact: true });
 
-  await page.locator("#log-filter").selectOption("put");
-  await expect(visible.first()).toBeVisible();
-  const contexts = await visible.locator(".log-context").allTextContents();
-  expect(new Set(contexts)).toEqual(new Set(["put city"]));
+  await store.click();
+  await expect(store).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#message-scope")).toHaveText("city · store");
+  // Replies count as the request they answer, and the result stays.
+  await expect(visible.filter({ hasText: "accepted" }).first()).toBeVisible();
+  await expect(page.locator("#log .log-row:visible:not(.kind-store)")).toHaveCount(0);
   await expect(notes).toHaveCount(noted);
 
-  // New messages respect the filter too.
-  await choose(page, "delete");
-  await run(page, "delete");
-  expect(new Set(await visible.locator(".log-context").allTextContents())).toEqual(new Set(["put city"]));
-  await page.locator("#log-filter").selectOption("delete");
-  await expect(visible.first().locator(".log-context")).toHaveText("delete city");
+  await page.getByRole("button", { name: "find_node", exact: true }).click();
+  await expect(store).toHaveAttribute("aria-pressed", "false");
+  await expect(visible.first()).toHaveClass(/kind-find_node/);
+  await expect(page.locator("#log .log-row:visible:not(.kind-find_node)")).toHaveCount(0);
+
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#message-scope")).toHaveText("city");
+  await expect(visible.filter({ hasText: "accepted" }).first()).toBeVisible();
 });
 
 test("new messages do not move the rows someone is reading", async ({ page }) => {
@@ -111,7 +171,9 @@ test("new messages do not move the rows someone is reading", async ({ page }) =>
   const top = () => handle.evaluate((el) => Math.round(el.getBoundingClientRect().top));
   const before = await top();
   const count = await page.locator("#log tr").count();
-  await run(page, "put");
+  await page.locator("#add-node").click();
+  await expect(page.locator(".node")).toHaveCount(6);
+  await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   expect(await page.locator("#log tr").count()).toBeGreaterThan(count);
   expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
 });
