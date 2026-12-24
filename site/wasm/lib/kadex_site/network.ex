@@ -225,8 +225,7 @@ defmodule KadexSite.Network do
 
     opts = [
       store: KadexSite.Store,
-      transport: Transport,
-      transport_opts: [key: key, latency: latency],
+      transport: {Transport, key: key, latency: latency},
       id: id,
       k: state.k,
       replication_factor: state.replication_factor,

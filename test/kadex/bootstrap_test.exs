@@ -222,8 +222,7 @@ defmodule Kadex.BootstrapTest do
     nodes =
       for seed <- 1..6 do
         start_node(
-          transport: LossyTransport,
-          transport_opts: [loss: 0.1, seed: seed],
+          transport: {LossyTransport, loss: 0.1, seed: seed},
           bootstrap: fn -> pick([list(peers)]) end
         )
       end

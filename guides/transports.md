@@ -87,8 +87,7 @@ ip = {192, 168, 1, 10}
 children = [
   {Kadex,
    name: MyApp.DHT,
-   transport: Kadex.Transport.UDP,
-   transport_opts: [host: ip, port: 4040],
+   transport: {Kadex.Transport.UDP, host: ip, port: 4040},
    bootstrap: {MyApp.Peers, :endpoints, [ip]}}
 ]
 ```
@@ -226,8 +225,7 @@ Pass the module and its options to the node:
 ```elixir
 {Kadex,
  name: MyApp.DHT,
- transport: MyApp.SignedUDP,
- transport_opts: [host: {192, 168, 1, 10}, port: 4040, key: key],
+ transport: {MyApp.SignedUDP, host: {192, 168, 1, 10}, port: 4040, key: key},
  bootstrap: {MyApp.Peers, :endpoints, [{192, 168, 1, 10}]}}
 ```
 
@@ -305,7 +303,7 @@ direction, and that it learned the endpoint the second one advertises:
 
 ```elixir
 test "nodes join and share values" do
-  opts = [transport: SignedUDP, transport_opts: [host: {127, 0, 0, 1}, key: "secret"]]
+  opts = [transport: {SignedUDP, host: {127, 0, 0, 1}, key: "secret"}]
   first = start_supervised!({Kadex, opts}, id: :first)
   second = start_supervised!({Kadex, opts}, id: :second)
 

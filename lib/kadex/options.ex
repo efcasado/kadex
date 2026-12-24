@@ -12,15 +12,13 @@ defmodule Kadex.Options do
 
   @schema NimbleOptions.new!(
             transport: [
-              type: {:custom, __MODULE__, :validate_transport, []},
-              type_doc: "`t:module/0`",
+              type: {:custom, __MODULE__, :validate_module, [:transport, Kadex.Transport]},
+              type_doc: "`t:module/0` or `{module, opts}`",
               default: Kadex.Transport.DistributedErlang,
-              doc: "The `Kadex.Transport` module. The default requires `:name`."
-            ],
-            transport_opts: [
-              type: :keyword_list,
-              default: [],
-              doc: "Options passed to the transport's `open/1`."
+              doc: """
+              The `Kadex.Transport` module, with the options for its `open/1`. The
+              default requires `:name`.
+              """
             ],
             id: [
               type: {:custom, __MODULE__, :validate_id, []},
@@ -100,7 +98,7 @@ defmodule Kadex.Options do
               """
             ],
             store: [
-              type: {:custom, __MODULE__, :validate_store, []},
+              type: {:custom, __MODULE__, :validate_module, [:store, Kadex.Store]},
               type_doc: "`t:module/0` or `{module, opts}`",
               default: Kadex.Store.Map,
               doc: "The `Kadex.Store` backend, with the options for its `init/1`."
@@ -213,19 +211,15 @@ defmodule Kadex.Options do
       else: {:error, "expected :id to be a 20-byte identifier"}
   end
 
-  def validate_transport(module) do
-    if implements?(module, Kadex.Transport),
-      do: {:ok, module},
-      else: {:error, "expected :transport to be a module that implements Kadex.Transport"}
-  end
-
-  def validate_store({module, opts}) do
-    if implements?(module, Kadex.Store) and Keyword.keyword?(opts),
+  # A module that implements the behaviour, alone or with its options.
+  def validate_module({module, opts}, key, behaviour) do
+    if implements?(module, behaviour) and Keyword.keyword?(opts),
       do: {:ok, {module, opts}},
-      else: {:error, "expected :store to be a Kadex.Store backend module or {module, opts}"}
+      else:
+        {:error, "expected #{inspect(key)} to be a #{inspect(behaviour)} module, or {module, opts} with a keyword list"}
   end
 
-  def validate_store(module), do: validate_store({module, []})
+  def validate_module(module, key, behaviour), do: validate_module({module, []}, key, behaviour)
 
   defp implements?(module, behaviour) do
     required = behaviour.behaviour_info(:callbacks) -- behaviour.behaviour_info(:optional_callbacks)

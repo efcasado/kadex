@@ -72,7 +72,8 @@ defmodule Kadex.ServerTest do
       for opts <- [
             [transport: ID],
             [transport: nil],
-            [transport: LocalProcess, transport_opts: :none],
+            [transport: {LocalProcess, :none}],
+            [transport: {ID, []}],
             [transport: LocalProcess, telemetry: false],
             [transport: LocalProcess, k: 0],
             [transport: LocalProcess, k: 2, k: 3],

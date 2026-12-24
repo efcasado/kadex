@@ -49,7 +49,8 @@ while they live, but putting the same value again extends its life.
 
 ### Configuration
 
-Pass options next to `:name`. These are the main ones:
+Pass options next to `:name`. These are the main ones. `:transport` and `:store`
+take a module, or `{module, opts}` to set its options:
 
 | Option | Default | Description |
 | --- | --- | --- |

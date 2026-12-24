@@ -58,7 +58,7 @@ defmodule Kadex.Transport.UDPIntegrationTest do
 
     test "a node bound to the #{family} wildcard address joins and can be joined" do
       start = fn name, transport_opts ->
-        start_supervised!({Kadex, name: name, transport: UDP, transport_opts: transport_opts})
+        start_supervised!({Kadex, name: name, transport: {UDP, transport_opts}})
       end
 
       peer = start.(:"#{__MODULE__}.Peer", host: @loopback)

@@ -210,8 +210,7 @@ defmodule Kadex.ClusterTest do
 
     node_opts = fn id ->
       [
-        transport: SplitTransport,
-        transport_opts: [network: network, side: sides[id]],
+        transport: {SplitTransport, network: network, side: sides[id]},
         k: 20,
         replication_factor: 3,
         request_timeout: 50,
@@ -387,8 +386,7 @@ defmodule Kadex.ClusterTest do
 
     node_opts = fn id ->
       [
-        transport: LossyTransport,
-        transport_opts: [loss: 0.2, seed: {:erlang.phash2(id), 1, 2}],
+        transport: {LossyTransport, loss: 0.2, seed: {:erlang.phash2(id), 1, 2}},
         k: 2,
         request_timeout: 50,
         stale_after: 2

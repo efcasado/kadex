@@ -19,13 +19,19 @@ defmodule Kadex.OptionsTest do
              request_timeout: 1_000,
              stale_after: 5,
              store: {Kadex.Store.Map, []},
-             transport: LocalProcess,
-             transport_opts: []
+             transport: {LocalProcess, []}
            ]
   end
 
   test "the default transport is distributed Erlang" do
-    assert Options.validate!([])[:transport] == Kadex.Transport.DistributedErlang
+    assert Options.validate!([])[:transport] == {Kadex.Transport.DistributedErlang, []}
+  end
+
+  test "the transport and the store take their options in a tuple" do
+    opts = [transport: {Kadex.Transport.UDP, port: 4040}, store: {Kadex.Store.Map, []}]
+    validated = Options.validate!(opts)
+
+    assert validated |> Keyword.take([:transport, :store]) |> Enum.sort() == Enum.sort(opts)
   end
 
   test "an explicit nil bootstrap is kept, to turn off the transport's own" do
