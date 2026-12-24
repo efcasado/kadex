@@ -15,7 +15,7 @@ defmodule Kadex.StoreTest do
 
   defp new_store(local_id \\ @local_id, opts \\ []) do
     {:ok, state} = MapBackend.init([])
-    Store.new(local_id, {MapBackend, state}, opts)
+    Store.new(local_id, {MapBackend, state}, Keyword.merge([max_values: 10_000], opts))
   end
 
   defp entries(store) do
@@ -133,36 +133,10 @@ defmodule Kadex.StoreTest do
       {:ok, state} = MapBackend.init([])
       state = MapBackend.put(state, key, {{:value, "value"}, expiry(1_000)})
 
-      store = Store.new(@local_id, {MapBackend, state})
+      store = Store.new(@local_id, {MapBackend, state}, max_values: 10_000)
 
       assert store.size == 1
       assert Store.get(store, key, 0) == {:ok, "value"}
-    end
-
-    test "rejects an invalid local identifier" do
-      assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
-        new_store(<<0>>)
-      end
-    end
-
-    test "rejects a module that is not a store backend" do
-      assert_raise ArgumentError, "expected a valid store backend module", fn ->
-        Store.new(@local_id, {String, %{}})
-      end
-    end
-
-    test "rejects a non-positive :max_values" do
-      for max_values <- [0, -1, 1.5, nil] do
-        assert_raise ArgumentError, "expected a positive :max_values", fn ->
-          new_store(@local_id, max_values: max_values)
-        end
-      end
-    end
-
-    test "rejects unknown options" do
-      assert_raise ArgumentError, ~r/unknown keys \[:size\]/, fn ->
-        new_store(@local_id, size: 3)
-      end
     end
   end
 

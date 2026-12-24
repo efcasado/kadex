@@ -16,9 +16,6 @@ defmodule Kadex.Lookup do
   alias Kadex.Contact
   alias Kadex.ID
 
-  @default_k 20
-  @default_alpha 3
-
   @enforce_keys [:local_id, :target, :k, :alpha]
   defstruct [:local_id, :target, :k, :alpha, contacts: %{}]
 
@@ -35,27 +32,8 @@ defmodule Kadex.Lookup do
   # Keeps only the `k` given contacts closest to the target, without the local
   # identifier.
   @spec new(ID.t(), ID.t(), [Contact.t()], k: pos_integer(), alpha: pos_integer()) :: t()
-  def new(local_id, target, contacts, opts \\ []) when is_list(contacts) and is_list(opts) do
-    ID.validate!(local_id)
-    ID.validate!(target)
-
-    if !Enum.all?(contacts, &valid_contact?/1) do
-      raise ArgumentError, "expected contacts with 20-byte identifiers"
-    end
-
-    opts = Keyword.validate!(opts, k: @default_k, alpha: @default_alpha)
-    k = Keyword.fetch!(opts, :k)
-    alpha = Keyword.fetch!(opts, :alpha)
-
-    if !(is_integer(k) and k > 0) do
-      raise ArgumentError, "expected a positive k"
-    end
-
-    if !(is_integer(alpha) and alpha > 0) do
-      raise ArgumentError, "expected a positive alpha"
-    end
-
-    merge(%__MODULE__{local_id: local_id, target: target, k: k, alpha: alpha}, contacts)
+  def new(local_id, target, contacts, opts) do
+    __MODULE__ |> struct!([local_id: local_id, target: target] ++ opts) |> merge(contacts)
   end
 
   # Returns the contacts to ask now, nearest first, and marks them as waiting.

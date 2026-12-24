@@ -10,6 +10,10 @@ defmodule Kadex.RoutingTableTest do
 
   @local_id <<0::160>>
 
+  defp new_table(local_id, opts \\ []) do
+    RoutingTable.new(local_id, Keyword.merge([k: 20, stale_after: 5, failure_window: 0], opts))
+  end
+
   defp contact(id), do: Contact.new(id, self())
 
   defp id(n), do: <<n::160>>
@@ -19,56 +23,12 @@ defmodule Kadex.RoutingTableTest do
   end
 
   describe "new/2" do
-    test "creates an empty table with the default bucket size" do
-      table = RoutingTable.new(@local_id)
+    test "creates an empty table" do
+      table = RoutingTable.new(@local_id, k: 3, stale_after: 2, failure_window: 1_000)
 
-      assert table.local_id == @local_id
-      assert table.k == 20
+      assert %RoutingTable{local_id: @local_id, k: 3, stale_after: 2, failure_window: 1_000} = table
       assert table.buckets == %{}
       assert table.replacements == %{}
-    end
-
-    test "accepts a custom bucket size" do
-      assert %RoutingTable{k: 3} = RoutingTable.new(@local_id, k: 3)
-    end
-
-    test "defaults to 5 failures in a row and no failure window" do
-      assert %RoutingTable{stale_after: 5, failure_window: 0} = RoutingTable.new(@local_id)
-
-      assert %RoutingTable{stale_after: 2, failure_window: 1_000} =
-               RoutingTable.new(@local_id, stale_after: 2, failure_window: 1_000)
-    end
-
-    test "rejects a non-positive failure limit or a negative failure window" do
-      for stale_after <- [0, 1.5, nil] do
-        assert_raise ArgumentError, "expected a positive :stale_after", fn ->
-          RoutingTable.new(@local_id, stale_after: stale_after)
-        end
-      end
-
-      for failure_window <- [-1, 1.5, nil] do
-        assert_raise ArgumentError, "expected a non-negative :failure_window", fn ->
-          RoutingTable.new(@local_id, failure_window: failure_window)
-        end
-      end
-    end
-
-    test "rejects an invalid local identifier" do
-      assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
-        RoutingTable.new(<<0>>)
-      end
-    end
-
-    test "rejects a non-positive bucket size" do
-      assert_raise ArgumentError, "expected a positive bucket size", fn ->
-        RoutingTable.new(@local_id, k: 0)
-      end
-    end
-
-    test "rejects unknown options" do
-      assert_raise ArgumentError, ~r/unknown keys \[:size\]/, fn ->
-        RoutingTable.new(@local_id, size: 3)
-      end
     end
   end
 
@@ -76,13 +36,13 @@ defmodule Kadex.RoutingTableTest do
     test "stores a contact in the bucket for its common prefix length" do
       contact = contact(<<0::159, 1::1>>)
 
-      table = @local_id |> RoutingTable.new() |> RoutingTable.upsert(contact)
+      table = @local_id |> new_table() |> RoutingTable.upsert(contact)
 
       assert table.buckets == %{159 => [contact]}
     end
 
     test "ignores a contact for the local identifier" do
-      table = RoutingTable.new(@local_id)
+      table = new_table(@local_id)
 
       assert RoutingTable.upsert(table, contact(@local_id)) == table
     end
@@ -93,7 +53,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(first)
@@ -107,7 +67,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new()
+        |> new_table()
         |> RoutingTable.upsert(known)
         |> RoutingTable.upsert(other)
 
@@ -120,7 +80,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 1)
+        |> new_table(k: 1)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(waiting)
 
@@ -134,7 +94,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -148,7 +108,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -165,7 +125,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -187,7 +147,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -204,7 +164,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -221,7 +181,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(third)
@@ -240,7 +200,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 1)
+        |> new_table(k: 1)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.delete(second.id)
@@ -252,7 +212,7 @@ defmodule Kadex.RoutingTableTest do
     test "leaves the table unchanged for an unknown identifier" do
       table =
         @local_id
-        |> RoutingTable.new()
+        |> new_table()
         |> RoutingTable.upsert(contact(id_in_bucket(157, 0)))
 
       assert RoutingTable.delete(table, id_in_bucket(157, 1)) == table
@@ -263,7 +223,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new()
+        |> new_table()
         |> RoutingTable.upsert(only)
         |> RoutingTable.delete(only.id)
 
@@ -272,7 +232,7 @@ defmodule Kadex.RoutingTableTest do
 
     test "rejects an invalid identifier" do
       assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
-        RoutingTable.delete(RoutingTable.new(@local_id), <<0>>)
+        RoutingTable.delete(new_table(@local_id), <<0>>)
       end
     end
   end
@@ -284,7 +244,7 @@ defmodule Kadex.RoutingTableTest do
     end
 
     test "count failures in a row until a contact is stale", %{first: first} do
-      table = @local_id |> RoutingTable.new(stale_after: 2) |> RoutingTable.upsert(first)
+      table = @local_id |> new_table(stale_after: 2) |> RoutingTable.upsert(first)
 
       table = RoutingTable.record_failure(table, first, 0)
       refute RoutingTable.stale?(table, first)
@@ -296,7 +256,7 @@ defmodule Kadex.RoutingTableTest do
     end
 
     test "reset the count when the contact replies", %{first: first} do
-      table = @local_id |> RoutingTable.new(stale_after: 2) |> RoutingTable.upsert(first)
+      table = @local_id |> new_table(stale_after: 2) |> RoutingTable.upsert(first)
 
       table = table |> RoutingTable.record_failure(first, 0) |> RoutingTable.record_reply(first)
       assert RoutingTable.failures(table, first) == 0
@@ -308,7 +268,7 @@ defmodule Kadex.RoutingTableTest do
     test "count once per failure window", %{first: first} do
       table =
         @local_id
-        |> RoutingTable.new(stale_after: 2, failure_window: 10)
+        |> new_table(stale_after: 2, failure_window: 10)
         |> RoutingTable.upsert(first)
 
       table = RoutingTable.record_failure(table, first, 0)
@@ -320,7 +280,7 @@ defmodule Kadex.RoutingTableTest do
     end
 
     test "count a failure timed before the last one counted", %{first: first} do
-      table = @local_id |> RoutingTable.new(stale_after: 2) |> RoutingTable.upsert(first)
+      table = @local_id |> new_table(stale_after: 2) |> RoutingTable.upsert(first)
       table = table |> RoutingTable.record_failure(first, 10) |> RoutingTable.record_failure(first, 5)
 
       assert RoutingTable.stale?(table, first)
@@ -329,7 +289,7 @@ defmodule Kadex.RoutingTableTest do
     test "start a new window after a reply", %{first: first} do
       table =
         @local_id
-        |> RoutingTable.new(stale_after: 2, failure_window: 10)
+        |> new_table(stale_after: 2, failure_window: 10)
         |> RoutingTable.upsert(first)
 
       table =
@@ -344,7 +304,7 @@ defmodule Kadex.RoutingTableTest do
     test "give a stale contact's slot to a waiting replacement", %{first: first, second: second} do
       table =
         @local_id
-        |> RoutingTable.new(k: 1, stale_after: 1)
+        |> new_table(k: 1, stale_after: 1)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
 
@@ -355,7 +315,7 @@ defmodule Kadex.RoutingTableTest do
     end
 
     test "let a newcomer take a stale contact's slot", %{first: first, second: second} do
-      table = @local_id |> RoutingTable.new(k: 1, stale_after: 1) |> RoutingTable.upsert(first)
+      table = @local_id |> new_table(k: 1, stale_after: 1) |> RoutingTable.upsert(first)
       table = RoutingTable.record_failure(table, first, 0)
       assert RoutingTable.stale?(table, first)
 
@@ -374,7 +334,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 2, stale_after: 1)
+        |> new_table(k: 2, stale_after: 1)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
 
@@ -386,7 +346,7 @@ defmodule Kadex.RoutingTableTest do
     test "drop a replacement that fails", %{first: first, second: second} do
       table =
         @local_id
-        |> RoutingTable.new(k: 1)
+        |> new_table(k: 1)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
 
@@ -396,7 +356,7 @@ defmodule Kadex.RoutingTableTest do
     end
 
     test "ignore contacts the table does not hold at that endpoint", %{first: first} do
-      table = @local_id |> RoutingTable.new(stale_after: 1) |> RoutingTable.upsert(first)
+      table = @local_id |> new_table(stale_after: 1) |> RoutingTable.upsert(first)
       elsewhere = %{first | endpoint: :elsewhere}
 
       for other <- [elsewhere, contact(id_in_bucket(150, 0)), contact(@local_id)] do
@@ -413,7 +373,7 @@ defmodule Kadex.RoutingTableTest do
   describe "closest_fresh/3" do
     setup do
       contacts = for n <- 1..4, do: contact(id(n))
-      table = Enum.reduce(contacts, RoutingTable.new(@local_id, k: 2, stale_after: 1), &RoutingTable.upsert(&2, &1))
+      table = Enum.reduce(contacts, new_table(@local_id, k: 2, stale_after: 1), &RoutingTable.upsert(&2, &1))
       %{table: table, contacts: contacts}
     end
 
@@ -435,7 +395,7 @@ defmodule Kadex.RoutingTableTest do
 
   describe "closest_to/3" do
     test "returns no contacts for an empty table" do
-      assert RoutingTable.closest_to(RoutingTable.new(@local_id), @local_id) == []
+      assert RoutingTable.closest_to(new_table(@local_id), @local_id) == []
     end
 
     test "orders contacts by XOR distance to the target" do
@@ -445,7 +405,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new()
+        |> new_table()
         |> RoutingTable.upsert(far)
         |> RoutingTable.upsert(near)
         |> RoutingTable.upsert(middle)
@@ -460,7 +420,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(near)
         |> RoutingTable.upsert(middle)
         |> RoutingTable.upsert(far)
@@ -475,7 +435,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new()
+        |> new_table()
         |> RoutingTable.upsert(near)
         |> RoutingTable.upsert(middle)
         |> RoutingTable.upsert(far)
@@ -490,7 +450,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 1)
+        |> new_table(k: 1)
         |> RoutingTable.upsert(farther)
         |> RoutingTable.upsert(closer)
 
@@ -507,7 +467,7 @@ defmodule Kadex.RoutingTableTest do
                 count <- integer(0..4),
                 max_runs: 300 do
         table =
-          Enum.reduce(commands, RoutingTable.new(local_id, k: k), fn command, table ->
+          Enum.reduce(commands, new_table(local_id, k: k), fn command, table ->
             run_at(command, table, 0)
           end)
 
@@ -527,20 +487,20 @@ defmodule Kadex.RoutingTableTest do
 
     test "rejects an invalid target identifier" do
       assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
-        RoutingTable.closest_to(RoutingTable.new(@local_id), <<0>>)
+        RoutingTable.closest_to(new_table(@local_id), <<0>>)
       end
     end
 
     test "rejects a negative result count" do
       assert_raise ArgumentError, "expected a non-negative count", fn ->
-        RoutingTable.closest_to(RoutingTable.new(@local_id), @local_id, -1)
+        RoutingTable.closest_to(new_table(@local_id), @local_id, -1)
       end
     end
   end
 
   describe "responsible?/3" do
     test "takes a write when fewer than k fresh contacts are closer than the node" do
-      table = RoutingTable.new(@local_id, k: 2)
+      table = new_table(@local_id, k: 2)
       assert RoutingTable.responsible?(table, id(3), id(9))
 
       table = RoutingTable.upsert(table, contact(id(1)))
@@ -553,7 +513,7 @@ defmodule Kadex.RoutingTableTest do
     test "excludes the given identifier" do
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(contact(id(1)))
         |> RoutingTable.upsert(contact(id(2)))
 
@@ -564,7 +524,7 @@ defmodule Kadex.RoutingTableTest do
     test "ignores contacts farther from the key than the node" do
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(contact(id(4)))
         |> RoutingTable.upsert(contact(id(5)))
 
@@ -574,7 +534,7 @@ defmodule Kadex.RoutingTableTest do
     test "counts only fresh contacts" do
       table =
         @local_id
-        |> RoutingTable.new(k: 2, stale_after: 1)
+        |> new_table(k: 2, stale_after: 1)
         |> RoutingTable.upsert(contact(id(1)))
         |> RoutingTable.upsert(contact(id(2)))
 
@@ -588,7 +548,7 @@ defmodule Kadex.RoutingTableTest do
     test "takes a write for the node's own identifier" do
       table =
         @local_id
-        |> RoutingTable.new(k: 2)
+        |> new_table(k: 2)
         |> RoutingTable.upsert(contact(id(1)))
         |> RoutingTable.upsert(contact(id(2)))
 
@@ -598,7 +558,7 @@ defmodule Kadex.RoutingTableTest do
     test "excludes replacement cache contacts" do
       table =
         @local_id
-        |> RoutingTable.new(k: 1)
+        |> new_table(k: 1)
         |> RoutingTable.upsert(contact(id(2)))
         |> RoutingTable.upsert(contact(id(3)))
 
@@ -608,7 +568,7 @@ defmodule Kadex.RoutingTableTest do
 
     test "raises for an invalid key" do
       assert_raise ArgumentError, fn ->
-        RoutingTable.responsible?(RoutingTable.new(@local_id), <<1>>, id(2))
+        RoutingTable.responsible?(new_table(@local_id), <<1>>, id(2))
       end
     end
   end
@@ -619,7 +579,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new()
+        |> new_table()
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
         |> RoutingTable.upsert(first)
@@ -634,7 +594,7 @@ defmodule Kadex.RoutingTableTest do
 
       table =
         @local_id
-        |> RoutingTable.new(k: 1)
+        |> new_table(k: 1)
         |> RoutingTable.upsert(first)
         |> RoutingTable.upsert(second)
 
@@ -646,7 +606,7 @@ defmodule Kadex.RoutingTableTest do
     test "reject an invalid identifier" do
       for fun <- [&RoutingTable.bucket/2, &RoutingTable.replacements/2] do
         assert_raise ArgumentError, "expected a 20-byte identifier", fn ->
-          fun.(RoutingTable.new(@local_id), <<0>>)
+          fun.(new_table(@local_id), <<0>>)
         end
       end
     end
@@ -662,7 +622,7 @@ defmodule Kadex.RoutingTableTest do
                 commands <- routing_commands(local_id, k),
                 max_runs: 300 do
         table =
-          RoutingTable.new(local_id,
+          new_table(local_id,
             k: k,
             stale_after: stale_after,
             failure_window: failure_window

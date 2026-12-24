@@ -1,4 +1,4 @@
-defmodule Kadex.NodeClusterTest do
+defmodule Kadex.ClusterTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
@@ -38,9 +38,6 @@ defmodule Kadex.NodeClusterTest do
     @impl true
     def handle_message(info, {owner, network}) do
       case LocalProcess.handle_message(info, owner) do
-        # Kademlia promises no exact routing tables, but with no loss and nodes
-        # joining one at a time, one refresh round leaves buckets nearly full and
-        # lookups exact. Small buckets make lookups take several hops.
         {:ok, sender, message, owner} -> {:ok, sender, message, {owner, network}}
         {:ignore, owner} -> {:ignore, {owner, network}}
       end
@@ -50,6 +47,9 @@ defmodule Kadex.NodeClusterTest do
   # Failed nodes make their supervisor log errors.
   @moduletag :capture_log
 
+  # Kademlia promises no exact routing tables, but with no loss and nodes
+  # joining one at a time, one refresh round leaves buckets nearly full and
+  # lookups exact. Small buckets make lookups take several hops.
   property "joining and one refresh nearly fill buckets and make lookups exact" do
     check all k <- integer(2..8),
               ids <- cluster_ids(),
