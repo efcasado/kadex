@@ -25,16 +25,12 @@ export function shortName(name) {
   return letters.length > 10 ? letters.slice(0, 9).join("") + "…" : name;
 }
 
-// Short enough for the line below the ring, whatever a node holds.
-export function describeHoldings(records, node) {
-  const kinds = [...records].filter(({ holders }) => holders.has(node));
-  const names = kinds.filter(({ holders }) => holders.get(node) === "value").map(({ name }) => shortName(name));
-  const deleted = kinds.length - names.length;
-  if (!kinds.length) return "No keys";
-  const shown = names.slice(0, deleted ? 1 : 2);
-  const more = names.length - shown.length;
-  if (more) shown[shown.length - 1] += ` +${more}`;
-  return [...shown, deleted && (deleted === 1 ? "1 tombstone" : `${deleted} tombstones`)].filter(Boolean).join(" · ");
+// The keys a node holds, starting with the newest.
+export function heldKeys(records, node) {
+  return [...records]
+    .filter(({ holders }) => holders.has(node))
+    .map(({ id, name, holders }) => ({ id, name, deleted: holders.get(node) === "tombstone" }))
+    .reverse();
 }
 
 export function describeResult(action, name, result) {
@@ -57,82 +53,96 @@ const TTL_HELP = {
   delete: "How long the key stays blocked. An older copy can return after a short one.",
 };
 
+// Each operation opens the same form under its button, with the fields it needs.
 export function createStore({ run }) {
   const form = document.getElementById("store-form");
+  const actions = document.getElementById("node-actions");
+  const buttons = [...actions.querySelectorAll("[data-action]")];
   const key = document.getElementById("store-key");
   const value = document.getElementById("store-value");
   const ttl = document.getElementById("store-ttl");
+  const valueField = document.getElementById("value-field");
   const ttlField = document.getElementById("ttl-field");
   const submit = document.getElementById("run");
-  const choose = document.getElementById("choose-action");
-  const menu = document.getElementById("operations");
   const records = new Map();
   // Each action keeps its own TTL, so a short put never shortens a delete.
   const ttls = { put: DEFAULT_TTL, delete: DEFAULT_TTL };
-  let action = "put";
   let active = null;
+  let source = null;
+  // The button whose form is open.
+  let opened = null;
 
-  function setMenu(open) {
-    menu.hidden = !open;
-    choose.setAttribute("aria-expanded", String(open));
-    if (open) menu.querySelector('[aria-pressed="true"]').focus();
-  }
-
-  function select(next) {
-    action = next;
-    submit.textContent = action[0].toUpperCase() + action.slice(1);
-    document.getElementById("value-field").hidden = action !== "put";
-    value.required = action === "put";
+  function open(button) {
+    const { action } = button.dataset;
+    opened = button;
+    for (const other of buttons) other.setAttribute("aria-expanded", String(other === button));
+    submit.textContent = `${button.textContent} through ${source}`;
+    form.setAttribute("aria-label", `${button.textContent} through node ${source}`);
+    // A hidden field must not block the form.
+    valueField.hidden = value.disabled = action !== "put";
     ttlField.hidden = action === "get";
     if (action !== "get") {
       ttl.value = ttls[action];
       ttlField.title = TTL_HELP[action];
       ttl.setAttribute("aria-label", `TTL. ${TTL_HELP[action]}`);
     }
-    for (const option of menu.children) option.setAttribute("aria-pressed", String(option.dataset.action === next));
-    setMenu(false);
+    form.hidden = false;
+    form.scrollIntoView({ block: "nearest" });
+    // Focusing a field on a phone opens the keyboard over the ring.
+    if (window.matchMedia("(pointer: fine)").matches) key.select();
+    else submit.focus({ preventScroll: true });
   }
 
-  choose.addEventListener("click", () => setMenu(menu.hidden));
-  menu.addEventListener("click", (event) => {
-    const option = event.target.closest("button");
-    if (option) {
-      select(option.dataset.action);
-      submit.focus();
-    }
-  });
+  function close() {
+    opened?.setAttribute("aria-expanded", "false");
+    opened = null;
+    form.hidden = true;
+  }
+
+  for (const button of buttons) {
+    button.addEventListener("click", () => (opened === button ? close() : open(button)));
+  }
   document.addEventListener("keydown", (event) => {
-    if (menu.hidden) return;
-    if (event.key === "Escape") {
-      event.stopImmediatePropagation();
-      setMenu(false);
-      choose.focus();
-    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-      event.preventDefault();
-      const options = [...menu.children];
-      const index = options.indexOf(document.activeElement);
-      options[(index + (event.key === "ArrowUp" ? -1 : 1) + options.length) % options.length].focus();
-    }
+    if (!opened || event.key !== "Escape") return;
+    event.stopImmediatePropagation();
+    const button = opened;
+    close();
+    button.focus({ preventScroll: true });
   });
   for (const event of ["pointerdown", "focusin"]) {
     document.addEventListener(event, ({ target }) => {
-      if (!menu.hidden && !choose.contains(target) && !menu.contains(target)) setMenu(false);
+      if (opened && !actions.contains(target)) close();
     });
   }
 
   ttl.addEventListener("change", () => {
-    ttls[action] = ttl.value;
+    ttls[opened.dataset.action] = ttl.value;
   });
   key.addEventListener("input", () => {
     key.setCustomValidity(key.value.trim() ? "" : "Enter a key.");
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (submit.disabled || !key.value.trim()) return;
+    if (!opened || !key.value.trim()) return;
     key.value = key.value.trim();
+    const button = opened;
+    const { action } = button.dataset;
     const args = { put: [value.value, Number(ttl.value)], get: [], delete: [Number(ttl.value)] };
-    run(action, key.value, args[action]);
+    close();
+    run(action, key.value, args[action], button);
   });
+
+  // The node that starts the operations, or null without one.
+  function setSource(label, disabled) {
+    if (label !== source || disabled) close();
+    source = label;
+    actions.hidden = label === null;
+    for (const button of buttons) button.disabled = disabled;
+  }
+
+  function show(id) {
+    active = records.get(id);
+  }
 
   function start(event) {
     if (active && !active.holders.size) records.delete(active.id);
@@ -164,18 +174,11 @@ export function createStore({ run }) {
     form.reset();
     key.setCustomValidity("");
     ttls.put = ttls.delete = DEFAULT_TTL;
-    select("put");
   }
-
-  function disable(disabled) {
-    submit.disabled = choose.disabled = key.disabled = value.disabled = ttl.disabled = disabled;
-    if (disabled) setMenu(false);
-  }
-
-  select(action);
 
   return {
-    start, entry, remove, reset, disable,
+    start, entry, remove, reset, setSource, show,
+    get isOpen() { return opened !== null; },
     get active() { return active; },
     nameOf: (id) => records.get(id)?.name,
     get records() { return records.values(); },

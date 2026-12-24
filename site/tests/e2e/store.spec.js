@@ -1,5 +1,9 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, choose, run, collectErrors, mockClipboard } from "./helpers.js";
+import { boot, bootSettled, choose, openKey, ready, run, collectErrors, mockClipboard } from "./helpers.js";
+
+const totalCopies = (page) => page.locator(".node-count:visible").evaluateAll((badges) =>
+  badges.reduce((sum, badge) => sum + Number(badge.querySelector("text").textContent), 0),
+);
 
 test("put stores copies on the closest nodes and get retrieves them", async ({ page }) => {
   const errors = collectErrors(page);
@@ -7,46 +11,43 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
   await bootSettled(page);
   await expect(page.locator(".node")).toHaveCount(5);
   await expect(page.locator("#boot-message")).toBeHidden();
+  // Operations belong to a node.
+  await expect(page.locator("#node-actions")).toBeHidden();
+  await expect(page.locator("#focus-caption")).toHaveText("Select a node to store or read a value");
 
-  const firstNode = page.locator('.node[data-key="1"]');
+  const node = page.locator('.node[data-key="1"]');
   const result = page.locator("#log .log-note").first();
-  await expect(page.locator("#action-status")).toHaveCount(0);
-
+  await node.click();
+  const title = await page.locator("#focus-title").textContent();
   await run(page, "put");
-  await expect(result).toHaveText(/put via Node [0-9a-f]{4} · “city” stored on 3 nodes\.$/);
-  await expect(page.locator(".node.has-copy")).toHaveCount(3);
-  const holderIds = () => page.locator(".node.has-copy").evaluateAll((nodes) => nodes.map((node) => node.dataset.key));
-  const cityHolders = await holderIds();
-  await expect(page.locator("#focus-title")).toHaveText("city");
-  await expect(page.locator("#focus-caption")).toHaveText("3 copies");
+  await expect(result).toContainText(`put via ${title} · “city” stored on 3 nodes.`);
   await expect(page.locator(".node-count:visible")).toHaveCount(3);
-  await expect(page.locator(".node.is-selected")).toHaveCount(0);
-
-  const holder = page.locator(`.node[data-key="${cityHolders[0]}"]`);
-  await holder.click();
-  await expect(page.locator("#focus-caption")).toHaveText("city");
-  // The node takes the place of the key.
+  // The node stays, and none of its keys open by themselves.
+  await expect(node).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".key-marker")).toHaveCount(0);
+
+  await run(page, "put", { key: "language", value: "Elixir" });
+  expect(await totalCopies(page)).toBe(6);
+  await run(page, "get");
+  await expect(result).toContainText("language = Elixir");
+  await expect(page.locator("#announcement")).toContainText("language = Elixir");
+
+  // The page fills a node's line with the keys it holds.
+  const holder = page.locator(".node", { hasText: "city, language" }).first();
+  if (await holder.getAttribute("aria-pressed") === "false") await holder.click();
+  await expect(page.locator(".key-badge")).toHaveText(["language", "city"]);
   if (process.env.CAPTURE === "1") {
     await expect(page.locator(".band.is-filled").first()).toBeVisible();
     await page.waitForTimeout(800);
     await page.screenshot({ path: "docs/playground-selected.png", fullPage: true });
   }
-  await page.locator("#store-key").fill("language");
-  await run(page, "put", "Elixir");
-  await expect(page.locator(".key-marker")).toBeVisible();
-  const totalCopies = () => page.locator(".node-count:visible").evaluateAll((badges) =>
-    badges.reduce((sum, badge) => sum + Number(badge.textContent), 0),
-  );
-  expect(await totalCopies()).toBe(6);
-  await expect(page.locator("#keys-panel")).toHaveCount(0);
 
-  await run(page, "get");
-  await expect(result).toContainText("language = Elixir");
-  await expect(page.locator("#announcement")).toContainText("language = Elixir");
+  await openKey(page, "language");
+  await expect(page.locator("#focus-caption")).toHaveText("3 copies");
   await expect(page.locator(".node.has-copy")).toHaveCount(3);
+  await expect(page.locator("#node-actions")).toBeHidden();
   if (process.env.CAPTURE === "1") {
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(800);
     await page.screenshot({ path: "docs/playground.png", fullPage: true });
   }
 
@@ -58,31 +59,29 @@ test("delete leaves tombstones and get reports not found", async ({ page }) => {
   const result = page.locator("#log .log-note").first();
 
   await run(page, "put");
-  await expect(page.locator(".node.has-copy")).toHaveCount(3);
-  const holderIds = await page.locator(".node.has-copy").evaluateAll((nodes) => nodes.map((node) => node.dataset.key));
-  const holder = page.locator(`.node[data-key="${holderIds[0]}"]`);
-  const totalCopies = () => page.locator(".node-count:visible").evaluateAll((badges) =>
-    badges.reduce((sum, badge) => sum + Number(badge.textContent), 0),
-  );
+  await expect(page.locator(".node-count:visible")).toHaveCount(3);
+  const holder = await page.locator(".node", { hasText: "city" }).first().getAttribute("data-key");
 
-  await run(page, "put", "London");
+  await run(page, "put", { value: "London" });
   await expect(result).toContainText("“city” already has another value");
-  const held = await totalCopies();
+  const held = await totalCopies(page);
 
   await run(page, "delete");
   await expect(result).toHaveText(/delete via Node [0-9a-f]{4} · “city” marked as deleted on 3 nodes\.$/);
-  expect(await totalCopies()).toBe(held - 3);
-  await expect(page.locator(".node.has-tombstone")).toHaveCount(3);
-
+  expect(await totalCopies(page)).toBe(held - 3);
   await run(page, "get");
   await expect(result).toContainText("not found");
-  await holder.click();
-  await expect(page.locator("#focus-caption")).toHaveText("1 tombstone");
+
+  await page.locator(`.node[data-key="${holder}"]`).click();
+  const deleted = page.getByRole("button", { name: "Show key city · deleted" });
+  await expect(deleted).toHaveClass(/is-deleted/);
+  await deleted.click();
+  await expect(page.locator(".node.has-tombstone")).toHaveCount(3);
+  await expect(page.locator("#focus-caption")).toContainText("3 tombstones");
 });
 
 test("a local read sends no messages", async ({ page }) => {
   await boot(page);
-  const runButton = page.locator("#run");
   await page.locator("#toggle-settings").click();
   await page.locator("#cluster-k").selectOption("5");
   await page.locator("#cluster-replicas").selectOption("5");
@@ -90,19 +89,17 @@ test("a local read sends no messages", async ({ page }) => {
   await page.locator("#cluster-repair").selectOption("off");
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();
-  await expect(runButton).toBeEnabled();
+  await ready(page);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
-  await runButton.click();
-  await expect(page.locator(".node.has-copy")).toHaveCount(5);
+  await run(page, "put");
+  await expect(page.locator(".node-count:visible")).toHaveCount(5);
   const result = page.locator("#log .log-note").first();
   const rows = page.locator("#log .log-row");
   // The writer keeps the fifth copy without sending a message.
   await expect(result).toContainText("stored on 5 nodes");
   await expect(rows.filter({ has: page.getByRole("button", { name: /^Highlight STORE / }) })).toHaveCount(4);
   const sent = await rows.count();
-  await page.locator("#choose-action").click();
-  await page.locator('[data-action="get"]').click();
-  await runButton.click();
+  await run(page, "get");
   await expect(result).toHaveText(/get via Node [0-9a-f]{4} · city = Madrid$/);
   await expect(rows).toHaveCount(sent);
 });
@@ -118,18 +115,19 @@ test("TTL expires values and unblocks keys", async ({ page }) => {
   await page.locator("#cluster-refresh").selectOption("off");
   await page.locator("#cluster-latency").selectOption("0");
   await page.locator("#reset").click();
-  await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
+  await ready(page);
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
 
+  await choose(page, "put");
   await ttl.selectOption("5");
   await choose(page, "delete");
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#ttl-field")).toHaveAttribute("title", /key stays blocked/);
   await choose(page, "put");
   await expect(ttl).toHaveValue("5");
-  await run(page, "put", "Lisbon");
-  await expect(page.locator(".node.has-copy")).toHaveCount(2);
+  await run(page, "put", { value: "Lisbon" });
+  await expect(page.locator(".node-count:visible")).toHaveCount(2);
   await expect(page.locator(".node-count:visible")).toHaveCount(0, { timeout: 8_000 });
   await run(page, "get");
   await expect(result).toContainText("not found");
@@ -139,8 +137,7 @@ test("long values fit in the log without overflow", async ({ page }) => {
   await bootSettled(page);
   const result = page.locator("#log .log-note").first();
   const longValue = "a".repeat(250);
-  await page.locator("#store-key").fill("long");
-  await run(page, "put", longValue);
+  await run(page, "put", { key: "long", value: longValue });
   await run(page, "get");
   await expect(result).toContainText(longValue);
   expect(await result.locator("button").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
@@ -171,7 +168,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await ttl.selectOption("15");
   await page.locator("#toggle-settings").click();
   await page.locator("#reset").click();
-  await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
+  await ready(page);
   await expect(ttl).toHaveValue("86400");
   await choose(page, "delete");
   await expect(ttl).toHaveValue("86400");

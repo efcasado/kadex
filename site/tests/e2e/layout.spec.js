@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, nodeId, pointOnBand, settled } from "./helpers.js";
+import { boot, bootSettled, nodeId, pointOnBand, run, settled } from "./helpers.js";
 
 test("boots with the default cluster and layout", async ({ page }) => {
   await boot(page);
@@ -57,10 +57,6 @@ test("layout holds across viewport sizes", async ({ page }) => {
   const firstNode = page.locator('.node[data-key="1"]');
   const toggleSettings = page.locator("#toggle-settings");
 
-  await page.locator("#choose-action").click();
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#operations")).toBeHidden();
-
   const viewports = [
     [320, 640], [360, 800], [375, 740], [390, 844], [581, 940], [621, 960], [768, 1024],
     [1024, 768], [1152, 864], [1280, 800], [1440, 1000],
@@ -75,7 +71,6 @@ test("layout holds across viewport sizes", async ({ page }) => {
     const list = await page.locator("#log").boundingBox();
     const canvas = await placeOnPage(".stage-canvas");
     if (width === 1440) expect(canvas.width).toBeGreaterThan(600);
-    if (width > 800) expect((await page.locator("#store-key").boundingBox()).width).toBeGreaterThan(150);
     expect(list.y + 26).toBeLessThanOrEqual(height);
     const legend = await page.locator(".legend").boundingBox();
     expect(legend.height).toBeLessThan(width <= 560 ? 56 : 28);
@@ -98,13 +93,10 @@ test("layout holds across viewport sizes", async ({ page }) => {
     if (width <= 720) {
       const actions = await page.locator(".stage-actions").boundingBox();
       const toggle = await toggleSettings.boundingBox();
-      const field = await page.locator(".field").first().boundingBox();
       expect(heights[0]).toBe(34);
-      expect(field.height).toBe(heights[0]);
       expect(toggle.x + toggle.width, `settings button at ${width}px`).toBeLessThan(actions.x);
       await expect(page.locator("#stop-node")).toBeVisible();
       expect(Math.abs(toggle.y + toggle.height / 2 - actions.y - actions.height / 2)).toBeLessThan(1);
-      expect(field.y).toBeGreaterThan(actions.y + actions.height);
     }
     await firstNode.click();
     await expect(page.locator(".band").first()).toBeVisible();
@@ -112,6 +104,15 @@ test("layout holds across viewport sizes", async ({ page }) => {
     // Selecting a node changes the ring and nothing around it.
     expect(await placeOnPage(".stage-canvas")).toEqual(canvas);
     expect(await placeOnPage(".log-panel")).toEqual(events);
+    // The operations open below the ring, inside the page.
+    await page.locator('#node-actions [data-action="put"]').click();
+    const form = await placeOnPage("#store-form");
+    expect(form.y, `form at ${width}px`).toBeGreaterThan(canvas.y + canvas.height);
+    expect(form.x).toBeGreaterThanOrEqual(ring.x);
+    expect(form.x + form.width).toBeLessThanOrEqual(ring.x + ring.width);
+    await expect(page.locator("#run")).toBeInViewport({ ratio: 1 });
+    expect(await placeOnPage(".log-panel")).toEqual(events);
+    await page.keyboard.press("Escape");
     await settled(page);
     await firstNode.click();
     await settled(page);
@@ -132,8 +133,7 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
   for (let i = 5; i < 32; i++) await add.click();
   await expect(joining).toHaveCount(0, { timeout: 30_000 });
   await expect(live).toHaveCount(32);
-  await page.locator("#run").click();
-  await expect(page.locator("#announcement")).toContainText("stored", { timeout: 15_000 });
+  await run(page, "put");
 
   const overlaps = () => live.locator(".node-core").evaluateAll((cores) => {
     const circles = cores.map((core) => core.getBoundingClientRect());
@@ -146,7 +146,7 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
     return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".node") !== node;
   }).map((node) => node.dataset.key));
 
-  await page.locator("#show-ring").click();
+  await page.keyboard.press("Escape");
   await settled(page);
 
   for (const width of [320, 390, 1440]) {
@@ -189,18 +189,6 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
       await page.locator(`.node[data-key="${key}"]`).click();
     }
     await settled(page);
-  }
-
-  for (const width of [320, 430, 480]) {
-    await page.setViewportSize({ width, height: 800 });
-    await settled(page);
-    await page.locator("#toggle-settings").click();
-    const panel = await page.locator("#cluster-settings").boundingBox();
-    const top = await live.locator(".node-core").evaluateAll((cores) =>
-      Math.min(...cores.map((core) => core.getBoundingClientRect().top)),
-    );
-    expect(panel.y + panel.height, `settings over the ring at ${width}px`).toBeLessThan(top);
-    await page.locator("#toggle-settings").click();
   }
 
   await page.setViewportSize({ width: 320, height: 800 });

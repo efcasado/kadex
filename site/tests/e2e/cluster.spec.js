@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, nodeId, run } from "./helpers.js";
+import { boot, bootSettled, nodeId, ready, run } from "./helpers.js";
 
 test("add node joins the ring and receives copies", async ({ page }) => {
   await bootSettled(page);
@@ -25,10 +25,11 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#cluster-refresh").selectOption("off");
   await page.locator("#reset").click();
-  await expect(page.locator("#run")).toBeEnabled();
+  await ready(page);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
 
   await run(page, "put");
+  await page.keyboard.press("Escape");
   await expect(page.locator(".node.has-copy")).toHaveCount(3);
 
   await page.locator(".node.has-copy").first().click();
@@ -43,8 +44,7 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
     await expect(page.locator(".band")).toHaveCount(0);
   }
   await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(1);
-  await page.locator("#store-key").fill("unknown");
-  await run(page, "get");
+  await run(page, "get", { key: "unknown" });
   const result = page.locator("#log .log-note").first();
   await expect(result).toContainText("“unknown” failed. No other node answered.");
   const timeout = page.locator("#log .is-lost").first();
@@ -54,17 +54,17 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
 
 test("repair replaces the copy of a stopped node", async ({ page }) => {
   await boot(page);
-  const runButton = page.locator("#run");
   await page.locator("#toggle-settings").click();
   await page.locator("#cluster-refresh").selectOption("15000");
   await page.locator("#cluster-stale-after").selectOption("1");
   await expect(page.locator("#settings-note")).toContainText("Active Refresh 30s · Stale after 2");
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();
-  await expect(runButton).toBeEnabled();
+  await ready(page);
   await expect(page.locator("#cluster-repair")).toHaveValue("15000");
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
-  await runButton.click();
+  await run(page, "put");
+  await page.keyboard.press("Escape");
   const copies = page.locator(".node.has-copy:not(.is-ghost)");
   await expect(copies).toHaveCount(3);
   await copies.first().click();
@@ -80,7 +80,6 @@ test("stop node picks random nodes until the ring is empty", async ({ page }) =>
   await boot(page);
   const stop = page.locator("#stop-node");
   const add = page.locator("#add-node");
-  const runButton = page.locator("#run");
   const live = page.locator(".node:not(.is-ghost)");
   await expect(stop).toBeEnabled({ timeout: 90_000 });
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
@@ -92,13 +91,14 @@ test("stop node picks random nodes until the ring is empty", async ({ page }) =>
     await expect(remaining > 0 ? stop : add).toBeFocused();
   }
   await expect(stop).toBeDisabled();
-  await expect(runButton).toBeDisabled();
+  await expect(page.locator("#node-actions")).toBeHidden();
   await expect(page.locator(".center-title")).toHaveText("No nodes");
 
   await add.click();
   await expect(live).toHaveCount(1);
-  await runButton.click();
+  await run(page, "put");
   await expect(page.locator("#announcement")).toContainText("“city” stored on 1 node.");
+  await page.getByRole("button", { name: "Show key city" }).click();
   await expect(page.locator("#ring")).toHaveClass(/is-centered/);
   await stop.click();
   await expect(live).toHaveCount(0);
@@ -116,24 +116,23 @@ test("joins overlap, respect the cap and cannot leak across reset", async ({ pag
   const add = page.locator("#add-node");
   const live = page.locator(".node:not(.is-ghost)");
   const joining = page.locator(".node.is-joining");
-  const runButton = page.locator("#run");
   const reset = page.locator("#reset");
   await expect(add).toBeEnabled({ timeout: 90_000 });
   await expect(joining).toHaveCount(0, { timeout: 30_000 });
-  const sources = await page.locator(".node title").evaluateAll((titles) =>
-    titles.map((title) => title.textContent.split(" · ")[1].slice(0, 4)),
-  );
   await add.click();
   await add.click();
   await expect(live).toHaveCount(7);
   await expect(joining).toHaveCount(2);
   await expect(reset).toBeEnabled();
   await expect(page.locator("#cluster-k")).toBeEnabled();
-  await expect(runButton).toBeEnabled();
-  await runButton.click();
-  await expect(page.locator("#announcement")).toContainText(
-    new RegExp(`put via Node (${sources.join("|")}) · “city” stored`), { timeout: 20_000 },
-  );
+  // Only a node that has joined can start an operation.
+  await joining.first().click();
+  await expect(page.locator("#focus-caption")).toHaveText("Joining…");
+  await expect(page.locator('#node-actions [data-action="put"]')).toBeDisabled();
+  await page.locator('.node[data-key="1"]').click();
+  await run(page, "put");
+  await expect(page.locator("#announcement")).toContainText("“city” stored");
+  await page.keyboard.press("Escape");
 
   await page.setViewportSize({ width: 390, height: 844 });
   for (let n = 8; n <= 32; n += 1) {

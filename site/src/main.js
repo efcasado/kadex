@@ -1,4 +1,4 @@
-import { createStore, describeCopies, describeHoldings, liveKeysByNode, shortName } from "./store.js";
+import { createStore, describeCopies, heldKeys, liveKeysByNode, shortName } from "./store.js";
 import { element } from "./dom.js";
 import { createEventLog } from "./events.js";
 import { createRequestTracker, isShown } from "./messages.js";
@@ -20,8 +20,11 @@ const elements = {
   settingsNote: byId("settings-note"),
   bootMessage: byId("boot-message"),
   routingSummary: byId("routing-summary"),
+  focusLine: byId("focus-line"),
   focusTitle: byId("focus-title"),
   focusCaption: byId("focus-caption"),
+  focusHint: byId("focus-hint"),
+  focusKeys: byId("focus-keys"),
   copyId: byId("copy-id"),
   showRing: byId("show-ring"),
   messageScope: byId("message-scope"),
@@ -43,8 +46,9 @@ const state = {
   popcorn: null,
   snapshot: { nodes: [], count: 0, max_nodes: 0 },
   selected: null,
-  // The last operation's key stays in the center until dismissed.
+  // Whether the store's active key is in the center, and the node it was opened from.
   keyCentered: false,
+  openedFrom: null,
   buckets: [],
   // The kind of message picked in the legend, or null for all.
   kind: null,
@@ -101,7 +105,8 @@ function updateControls() {
   elements.stopNode.disabled = unavailable || (noneReady && !hasSelection);
   elements.stopLabel.textContent = hasSelection ? `Stop ${labelForKey(state.selected)}` : "Stop node";
   elements.stopNode.title = hasSelection ? "Stop the selected node" : "Stop a random node";
-  store.disable(unavailable || noneReady);
+  const node = nodeByKey(state.selected);
+  store.setSource(node ? labelForKey(node.key) : null, unavailable || !node || node.joining);
 }
 
 function setRange(select, max) {
@@ -171,23 +176,72 @@ function updateFilter() {
   if (highlighted && !highlighted.isConnected) clearHighlight();
 }
 
-// The line below the ring describes what is in the center.
+const BACK_HINT = window.matchMedia("(pointer: coarse)").matches
+  ? "Tap outside to go back"
+  : "Press Esc or click outside to go back";
+
+// The lines below the ring describe what is in the center.
 function updateFocus(node, record) {
   const bucket = highlighted?.dataset.index;
-  const [title, caption] = node && bucket !== undefined ? describeRing(Number(bucket))
-    : node ? [`Node ${labelForKey(node.key)}`, describeNode(node)]
+  const keys = node ? heldKeys(store.records, node.key) : [];
+  const [title, caption] = node && bucket !== undefined
+    ? [`Node ${labelForKey(node.key)}`, describeRing(Number(bucket)).join(" · ")]
+    : node ? [`Node ${labelForKey(node.key)}`, describeNode(node, keys)]
     : state.keyCentered ? [shortName(record.name), describeCopies(record)]
-    : ["", state.snapshot.count ? "Select a node to see its contacts" : ""];
+    : ["", state.snapshot.count ? "Select a node to store or read a value" : ""];
   elements.focusTitle.textContent = title;
   elements.focusCaption.textContent = caption;
+  elements.focusHint.textContent = state.keyCentered ? BACK_HINT : "";
+  updateKeys(keys);
+  elements.focusKeys.hidden = caption !== "";
   elements.copyId.hidden = !node;
   if (node) elements.copyId.setAttribute("aria-label", `Copy ID of node ${labelForKey(node.key)}`);
   elements.showRing.hidden = !node && !state.keyCentered;
+  const origin = state.keyCentered && nodeByKey(state.openedFrom);
+  elements.showRing.setAttribute("aria-label", origin ? `Back to node ${labelForKey(origin.key)}` : "Back to the ring");
 }
 
-function describeNode(node) {
+// The key badges say the rest.
+function describeNode(node, keys) {
   if (state.copied) return "ID copied";
-  return node.joining ? "Joining…" : describeHoldings(store.records, node.key);
+  if (node.joining) return "Joining…";
+  return keys.length ? "" : "No keys";
+}
+
+let shownKeys = "";
+
+function updateKeys(keys) {
+  const next = JSON.stringify(keys);
+  if (next === shownKeys) return;
+  shownKeys = next;
+  const list = elements.focusKeys;
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  list.replaceChildren(...keys.map(({ id, name, deleted }) => {
+    const badge = element("button", `key-badge${deleted ? " is-deleted" : ""}`, shortName(name));
+    badge.type = "button";
+    badge.dataset.id = id;
+    badge.title = deleted ? `${name} · deleted` : name;
+    badge.setAttribute("aria-label", `Show key ${badge.title}`);
+    badge.addEventListener("click", () => openKey(id));
+    const item = element("li");
+    item.append(badge);
+    return item;
+  }));
+  if (focused) keyBadge(focused)?.focus({ preventScroll: true });
+}
+
+function keyBadge(id) {
+  return elements.focusKeys.querySelector(`[data-id="${id}"]`);
+}
+
+// Move a key to the center, with the nodes around it by distance.
+function openKey(id) {
+  const origin = state.selected;
+  store.show(id);
+  clearSelection({ keyCentered: true });
+  state.openedFrom = origin;
+  updateSelection();
+  elements.showRing.focus({ preventScroll: true });
 }
 
 // The inner ring can hold more than one bucket.
@@ -318,8 +372,7 @@ async function callNetwork(request) {
     throw new Error(response.error?.message ?? "The VM request failed.");
   }
   if (!response.data?.ok) {
-    const { error = "Kadex rejected the request.", source } = response.data ?? {};
-    throw Object.assign(new Error(error), { source });
+    throw new Error(response.data?.error ?? "Kadex rejected the request.");
   }
   return response.data;
 }
@@ -366,7 +419,7 @@ function handleNodeEvent({ change, node, bootstrap }) {
 function handleProtocolEvent(event) {
   if (event?.type === "operation") {
     store.start(event);
-    clearSelection({ keyCentered: true });
+    updateSelection();
     ring.showOperation(event.key);
   }
   if (event?.type === "entry") {
@@ -469,12 +522,12 @@ function resetNetwork() {
   return runAction(() => buildNetwork(INITIAL_NODES), elements.toggleSettings);
 }
 
-function runStore(action, name, args) {
+function runStore(action, name, args, button) {
+  const source = state.selected;
   return runAction(async () => {
-    const result = await callNetwork([action, name, ...args])
-      .catch(({ message, source }) => ({ error: message, source }));
-    events.result(action, name, result);
-  });
+    const result = await callNetwork([action, source, name, ...args]).catch(({ message }) => ({ error: message }));
+    events.result(action, source, name, result);
+  }, button);
 }
 
 async function boot() {
@@ -502,16 +555,22 @@ function isCentered() {
   return state.selected !== null || state.keyCentered;
 }
 
+// A key opened from a node goes back to that node.
 function dismissSelection() {
-  const node = byId("ring").querySelector(".node.is-selected");
   const active = document.activeElement;
-  const losesFocus = byId("ring").contains(active) || active === elements.showRing || active === elements.copyId;
-  clearSelection();
-  // Leave focus alone elsewhere, such as in the key field.
-  if (losesFocus) {
-    const target = node ?? [byId("run"), elements.addNode, elements.toggleSettings].find((button) => !button.disabled);
-    target.focus({ preventScroll: true });
+  // Leave focus alone elsewhere.
+  const losesFocus = byId("ring").contains(active) || elements.focusLine.contains(active);
+  const origin = state.keyCentered && nodeByKey(state.openedFrom);
+  let target;
+  if (origin) {
+    selectNode(origin.key);
+    target = keyBadge(store.active.id) ?? elements.showRing;
+  } else {
+    target = byId("ring").querySelector(".node.is-selected")
+      ?? [elements.stopNode, elements.addNode, elements.toggleSettings].find((button) => !button.disabled);
+    clearSelection();
   }
+  if (losesFocus) target?.focus({ preventScroll: true });
 }
 
 function settingsOpen() {
@@ -546,6 +605,10 @@ for (const event of ["pointerdown", "focusin"]) {
 elements.stopNode.addEventListener("click", stopNode);
 elements.reset.addEventListener("click", resetNetwork);
 let pressedNode = null;
+let closesPopover = false;
+document.addEventListener("pointerdown", () => {
+  closesPopover = store.isOpen || settingsOpen();
+}, { capture: true });
 byId("ring").addEventListener("pointerdown", (event) => {
   pressedNode = event.target.closest(".node");
 });
@@ -553,8 +616,20 @@ byId("ring").addEventListener("click", (event) => {
   if (event.target.closest(".node")) return;
   // A node can move away between the press and the release.
   if (pressedNode?.isConnected) selectNode(Number(pressedNode.dataset.key));
-  else if (isCentered()) dismissSelection();
+  else if (isCentered() && !closesPopover) dismissSelection();
 });
+// The empty page around the ring goes back too, but not text or controls.
+document.addEventListener("click", ({ target }) => {
+  if (target.matches("html, body, .site-shell, main, .workspace, .stage, .stage-canvas, .focus-line, .focus-row")
+    && isCentered() && !closesPopover) dismissSelection();
+});
+elements.focusKeys.addEventListener("wheel", (event) => {
+  const list = elements.focusKeys;
+  if (list.scrollWidth <= list.clientWidth || event.deltaX !== 0) return;
+  // A mouse can only scroll vertically.
+  event.preventDefault();
+  list.scrollLeft += event.deltaY;
+}, { passive: false });
 elements.copyId.addEventListener("click", copyNodeId);
 elements.showRing.addEventListener("click", dismissSelection);
 document.addEventListener("keydown", (event) => {

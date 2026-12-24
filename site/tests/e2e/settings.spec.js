@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled } from "./helpers.js";
+import { boot, bootSettled, choose, run } from "./helpers.js";
 
 test("settings stay pending until reset applies them", async ({ page }) => {
   await bootSettled(page);
@@ -49,13 +49,10 @@ test("settings open over the page without moving the ring or deselecting the nod
   const toggle = page.locator("#toggle-settings");
   const panel = page.locator("#cluster-settings");
   const ring = page.locator(".stage-canvas");
-  const form = page.locator("#store-form");
   for (const width of [320, 390, 560, 561, 800, 1100, 1101, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     const before = await ring.boundingBox();
     await toggle.click();
-    // The popover covers the store row only where it sits below the settings.
-    await expect(form).toBeVisible({ visible: width > 1100 });
     await expect(panel.locator("select:visible")).toHaveCount(6);
     const heights = await page.locator("#toggle-settings, .metrics select").evaluateAll((controls) =>
       controls.map((control) => control.offsetHeight),
@@ -69,7 +66,6 @@ test("settings open over the page without moving the ring or deselecting the nod
     await expect(page.locator("#cluster-k")).toBeFocused();
     await page.locator("#add-node").focus();
     await expect(panel).toBeHidden();
-    await expect(form).toBeVisible();
   }
 
   await page.locator('.node[data-key="1"]').click();
@@ -93,8 +89,8 @@ test("settings open over the page without moving the ring or deselecting the nod
   await page.locator("#add-node").click();
   await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(6);
   await expect(page.locator(".node.is-joining")).toHaveCount(0);
-  await page.locator("#run").click();
-  await expect(page.locator(".node.has-copy")).toHaveCount(1);
+  await run(page, "put");
+  await expect(page.locator(".node-count:visible")).toHaveCount(1);
   await expect(page.locator("#log .log-note").first()).toContainText("“city” stored on 1 node.");
 });
 
@@ -113,7 +109,12 @@ test("mobile settings font sizes match across fields", async ({ page }) => {
     await page.waitForTimeout(800);
     await page.screenshot({ path: "docs/playground-settings.png", fullPage: true });
   }
-  await toggleSettings.click();
+  await choose(page, "put");
+  await expect(page.locator("#cluster-settings")).toBeHidden();
+  if (process.env.CAPTURE === "1") {
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: "docs/playground-put.png", fullPage: true });
+  }
   for (const input of [page.locator("#store-key"), page.locator("#store-value")]) {
     await input.focus();
     const size = await input.evaluate((field) => {
@@ -124,6 +125,11 @@ test("mobile settings font sizes match across fields", async ({ page }) => {
     await input.blur();
   }
   if (process.env.CAPTURE === "1") {
+    // Close the form, then go back to the ring.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".node.is-selected")).toHaveCount(0);
+    await page.waitForTimeout(800);
     await page.screenshot({ path: "docs/playground-mobile.png", fullPage: true });
   }
   await page.setViewportSize(desktop);

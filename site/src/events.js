@@ -147,12 +147,9 @@ export function createEventLog({ list, scroller, announcement, labelForKey, name
     (change === "stopped" ? announce : note)(text, { keys: [key], event });
   }
 
-  function result(action, name, outcome) {
-    // An operation can fail before a node starts it.
-    const keys = outcome.source ? [outcome.source] : [];
-    const via = keys.map((key) => ` via Node ${labelForKey(key)}`).join("");
+  function result(action, source, name, outcome) {
     const failed = Boolean(outcome.error || outcome.conflict);
-    announce(`${action}${via} · ${describeResult(action, name, outcome)}`, { keys, failed });
+    announce(`${action} via Node ${labelForKey(source)} · ${describeResult(action, name, outcome)}`, { keys: [source], failed });
   }
 
   function error(text) {

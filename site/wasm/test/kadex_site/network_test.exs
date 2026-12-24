@@ -43,7 +43,7 @@ defmodule KadexSite.NetworkTest do
     assert %{"FIND_NODE" => ["put"], "STORE" => ["put"]} = contexts()
 
     # A missing key makes the lookup ask other nodes.
-    assert %{missing: true} = call(["get", "missing"])
+    assert %{missing: true} = call(["get", 1, "missing"])
     assert %{"FIND_VALUE" => ["get"]} = contexts()
 
     assert %{ok: true} = delete("city")
@@ -64,8 +64,8 @@ defmodule KadexSite.NetworkTest do
     assert_receive {:kadex_trace, %{kind: "FIND_NODE", context: "refresh"}}, 1_000
 
     assert %{ok: true} = call(["remove_node", target.key])
-    # One of the two nodes left starts twice, and pings the contact that failed.
-    for _ <- 1..3, do: assert(%{missing: true} = call(["get", "missing"]))
+    # The first get fails to reach the stopped node, so the next one pings it.
+    for _ <- 1..2, do: assert(%{missing: true} = call(["get", source.key, "missing"]))
     assert_receive {:kadex_trace, %{kind: "PING", context: "probe"}}, 1_000
   end
 
@@ -95,13 +95,29 @@ defmodule KadexSite.NetworkTest do
     assert Enum.count(nodes, & &1.joining) == 2
 
     for _ <- 1..10 do
-      assert %{source: 1, missing: true} = call(["get", "missing"])
+      assert %{missing: true} = call(["get", 1, "missing"])
     end
 
     for key <- [2, 3] do
       assert_receive {:kadex_trace, %{change: "joined", node: %{key: ^key, joining: false}, bootstrap: 1}},
                      3_000
     end
+  end
+
+  test "a store operation starts at the chosen node, once it has joined" do
+    assert %{ok: true} = reset(3)
+    flush_traces()
+
+    assert %{ok: true} = call(["put", 3, "city", "Madrid", 60])
+    assert_receive {:kadex_trace, %{type: "operation", name: "city", key: 3}}
+    assert_receive {:kadex_trace, %{kind: "STORE", from: 3}}
+
+    assert {:error, _} = call(["get", 99, "city"])
+    assert {:error, _} = call(["get", nil, "city"])
+
+    assert %{ok: true} = reset(1, latency: 250)
+    assert %{node: %{key: 2, joining: true}} = call(["add_node"])
+    assert {:error, _} = call(["get", 2, "city"])
   end
 
   test "a stopped or reset node never finishes joining" do
@@ -155,7 +171,7 @@ defmodule KadexSite.NetworkTest do
     assert %{ok: true} = call(["remove_node", 1])
 
     await_joined(2)
-    assert %{ok: true, source: 2} = call(["put", "city", "Madrid", 60])
+    assert %{ok: true} = call(["put", 2, "city", "Madrid", 60])
     assert %{key: 3} = add_and_wait()
   end
 
@@ -200,7 +216,7 @@ defmodule KadexSite.NetworkTest do
     flush_traces()
 
     for failures <- 1..2 do
-      assert {:error, "No other node answered."} = call(["get", "missing"])
+      assert {:error, "No other node answered."} = call(["get", source_key, "missing"])
 
       assert_receive {:kadex_trace,
                       %{
@@ -303,25 +319,25 @@ defmodule KadexSite.NetworkTest do
 
   test "a local write, get and delete need no packets and preserve the tombstone" do
     assert %{ok: true} = reset(1)
-    assert %{source: 1, count: 1} = put("city", "Madrid")
+    assert %{count: 1} = put("city", "Madrid")
     assert_receive {:kadex_trace, %{type: "operation", id: id, name: "city", key: 1}}
     assert id == "11a62c23412b77477a71481aa2dc7323bcc61d07"
     assert_receive {:kadex_trace, %{type: "entry", id: ^id, kind: "value", key: 1}}
     assert %{conflict: "exists", count: 0} = put("city", "London")
-    assert %{value: "Madrid"} = call(["get", "city"])
+    assert %{value: "Madrid"} = call(["get", 1, "city"])
     assert %{count: 1} = delete("city")
     assert_receive {:kadex_trace, %{type: "entry", id: ^id, kind: "tombstone", key: 1}}
-    assert %{missing: true} = call(["get", "city"])
+    assert %{missing: true} = call(["get", 1, "city"])
     assert %{conflict: "deleted", count: 0} = put("city", "Madrid")
     refute_received {:kadex_trace, %{type: "message"}}
     assert %{ok: true} = reset(1)
-    assert %{missing: true} = call(["get", "city"])
+    assert %{missing: true} = call(["get", 1, "city"])
   end
 
   test "the ring reports the three real holders in a larger network" do
     assert %{snapshot: %{nodes: nodes}} = reset(6)
-    assert %{source: source, count: 3} = put("city", "Madrid")
-    assert_receive {:kadex_trace, %{type: "operation", id: id, key: ^source}}
+    assert %{count: 3} = put("city", "Madrid")
+    assert_receive {:kadex_trace, %{type: "operation", id: id, key: 1}}
     assert_receive {:kadex_trace, %{kind: "STORE", target_id: ^id}}
 
     holders =
@@ -337,9 +353,9 @@ defmodule KadexSite.NetworkTest do
       |> Enum.map(& &1.key)
 
     assert Enum.sort(holders) == Enum.sort(expected)
-    assert %{value: "Madrid"} = call(["get", "city"])
+    assert %{value: "Madrid"} = call(["get", 1, "city"])
     assert %{count: 3} = delete("city")
-    assert %{missing: true} = call(["get", "city"])
+    assert %{missing: true} = call(["get", 1, "city"])
   end
 
   test "reset configures both initial nodes and nodes added later" do
@@ -435,13 +451,13 @@ defmodule KadexSite.NetworkTest do
              Enum.sort(holders.()) == Enum.sort(closest)
            end)
 
-    assert %{value: "Madrid"} = call(["get", "city"])
+    assert %{value: "Madrid"} = call(["get", 1, "city"])
   end
 
   test "stale after sets how many failures rule a contact out" do
     assert %{snapshot: %{stale_after: 1, nodes: [source, target]}} = reset(2, stale_after: 1)
     assert %{ok: true} = call(["remove_node", target.key])
-    assert {:error, "No other node answered."} = call(["get", "missing"])
+    assert {:error, "No other node answered."} = call(["get", source.key, "missing"])
 
     assert %{inspection: inspection} = call(["inspect", source.key])
     assert %{failures: 1, stale: true} = first_contact(inspection, target.key)
@@ -482,15 +498,15 @@ defmodule KadexSite.NetworkTest do
              }
            } = call(["snapshot"])
 
-    assert %{value: "Madrid"} = call(["get", "city"])
+    assert %{value: "Madrid"} = call(["get", 1, "city"])
   end
 
   test "invalid requests return errors without stopping the network" do
-    assert {:error, _} = call(["get", "city"])
+    assert {:error, _} = call(["get", 1, "city"])
     assert %{ok: true} = reset(1)
     assert {:error, _} = put("", "Madrid")
     assert {:error, _} = put("city", String.duplicate("x", 1_001))
-    assert {:error, _} = call(["get", "city", 60])
+    assert {:error, _} = call(["get", 1, "city", 60])
 
     for ttl <- [0, 86_401, 1.5, "5", nil] do
       assert {:error, _} = put("city", "Madrid", ttl)
@@ -537,8 +553,8 @@ defmodule KadexSite.NetworkTest do
     ])
   end
 
-  defp put(name, value, ttl \\ 86_400), do: call(["put", name, value, ttl])
-  defp delete(name, ttl \\ 86_400), do: call(["delete", name, ttl])
+  defp put(name, value, ttl \\ 86_400), do: call(["put", 1, name, value, ttl])
+  defp delete(name, ttl \\ 86_400), do: call(["delete", 1, name, ttl])
 
   defp call(request) do
     case GenServer.call(@network, request, 15_000) do

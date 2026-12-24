@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { describeCopies, describeHoldings, describeResult, liveKeysByNode } from "../src/store.js";
+import { describeCopies, describeResult, heldKeys, liveKeysByNode } from "../src/store.js";
 
 test("the ring distinguishes live copies from tombstones after a partial delete", () => {
   const holders = new Map();
@@ -33,12 +33,14 @@ test("badges count each live key on its holders and exclude deletion markers", (
   assert.deepEqual(liveKeysByNode(records.values()), new Map([[1, ["city", "language"]], [2, ["language"]]]));
 });
 
-test("a node's holdings fit in the line below the ring", () => {
-  const record = (name, kind = "value") => ({ name, holders: new Map([[1, kind]]) });
-  assert.equal(describeHoldings([], 1), "No keys");
-  assert.equal(describeHoldings([record("city"), record("language")], 2), "No keys");
-  assert.equal(describeHoldings([record("city"), record("language")], 1), "city · language");
-  assert.equal(describeHoldings([record("a"), record("b"), record("c")], 1), "a · b +1");
-  assert.equal(describeHoldings([record("a"), record("b"), record("c", "tombstone")], 1), "a +1 · 1 tombstone");
-  assert.equal(describeHoldings([record("c", "tombstone")], 1), "1 tombstone");
+test("a node lists its keys and deletion markers, starting with the newest", () => {
+  const records = [
+    { id: "a1", name: "city", holders: new Map([[1, "value"]]) },
+    { id: "b2", name: "language", holders: new Map([[1, "tombstone"], [2, "value"]]) },
+  ];
+  assert.deepEqual(heldKeys(records.values(), 1), [
+    { id: "b2", name: "language", deleted: true },
+    { id: "a1", name: "city", deleted: false },
+  ]);
+  assert.deepEqual(heldKeys(records.values(), 3), []);
 });

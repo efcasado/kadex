@@ -1,10 +1,9 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled, nodeId, run } from "./helpers.js";
+import { boot, bootSettled, nodeId, openKey, ready, run } from "./helpers.js";
 
 test("a reply shares its request's color and context", async ({ page }) => {
   await bootSettled(page);
-  await page.locator("#store-key").fill("missing");
-  await run(page, "get");
+  await run(page, "get", { key: "missing" });
   await expect(page.locator("#log .log-note").first()).toContainText("“missing” was not found.");
 
   const rows = page.locator('#log [data-context="get"]');
@@ -32,7 +31,7 @@ test("a sending node flashes in its message's color and keeps its label readable
   await page.locator("#cluster-refresh").selectOption("off");
   await page.locator("#cluster-repair").selectOption("off");
   await page.locator("#reset").click();
-  await expect(page.locator("#run")).toBeEnabled();
+  await ready(page);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
 
   await run(page, "put");
@@ -40,7 +39,7 @@ test("a sending node flashes in its message's color and keeps its label readable
   const sender = page.locator(".node", { has: page.locator(".is-sending .kind-store:not(.is-reply)") });
   await expect(sender.locator(".node-label")).toHaveText(source.slice(0, 2));
 
-  const flashes = await page.locator(".node").first().evaluate((node) => {
+  const flashes = await page.locator(".node:not(.is-selected)").first().evaluate((node) => {
     const canvas = document.createElement("canvas").getContext("2d");
     const luminance = (color) => {
       canvas.fillStyle = color;
@@ -85,6 +84,7 @@ test("the table and the ring only show messages about the node or key in the cen
   expect(allChanges).toBeGreaterThan(1);
 
   await run(page, "put");
+  await openKey(page, "city");
   await expect(scope).toHaveText("city");
   await expect(visible.first()).toBeVisible();
   for (const context of await cells("context")) expect(context).toMatch(/ city$/);
@@ -121,7 +121,7 @@ test("the table and the ring only show messages about the node or key in the cen
   expect(await page.evaluate(() => window.strays)).toBe(0);
   expect(await others()).toBe(0);
 
-  await page.locator("#show-ring").click();
+  await page.keyboard.press("Escape");
   await expect(scope).toBeEmpty();
   await expect(changes).toHaveCount(allChanges);
   // The other messages were only hidden.
@@ -133,12 +133,13 @@ test("the legend filters by kind, together with the center", async ({ page }) =>
   const visible = page.locator("#log .log-row:visible");
   const notes = page.locator("#log .log-note:visible");
   await run(page, "put");
+  const label = (await nodeId(page, 1)).slice(0, 4);
   const noted = await notes.count();
   const store = page.getByRole("button", { name: "store", exact: true });
 
   await store.click();
   await expect(store).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#message-scope")).toHaveText("city · store");
+  await expect(page.locator("#message-scope")).toHaveText(`${label} · store`);
   // Replies count as the request they answer, and the result stays.
   await expect(visible.filter({ hasText: "accepted" }).first()).toBeVisible();
   await expect(page.locator("#log .log-row:visible:not(.kind-store)")).toHaveCount(0);
@@ -150,7 +151,7 @@ test("the legend filters by kind, together with the center", async ({ page }) =>
   await expect(page.locator("#log .log-row:visible:not(.kind-find_node)")).toHaveCount(0);
 
   await page.keyboard.press("Enter");
-  await expect(page.locator("#message-scope")).toHaveText("city");
+  await expect(page.locator("#message-scope")).toHaveText(label);
   await expect(visible.filter({ hasText: "accepted" }).first()).toBeVisible();
 });
 
@@ -161,7 +162,7 @@ test("new messages do not move the rows someone is reading", async ({ page }) =>
   await page.locator("#cluster-refresh").selectOption("off");
   await page.locator("#cluster-repair").selectOption("off");
   await page.locator("#reset").click();
-  await expect(page.locator("#run")).toBeEnabled();
+  await ready(page);
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
 
   const scroller = page.locator("#log-scroller");

@@ -141,25 +141,26 @@ defmodule KadexSite.Network do
     end
   end
 
-  def handle_call([action, name | args], from, state)
+  def handle_call([action, source, name | args], from, state)
       when action in ["put", "get", "delete"] and is_binary(name) and byte_size(name) in 1..160 do
-    ready = ready_nodes(state)
+    valid = String.trim(name) != "" and valid_args?(action, args)
 
-    cond do
-      ready == [] ->
-        {:reply, error("Add a node first."), state}
+    case fetch_node(state, source) do
+      {:error, message} ->
+        {:reply, error(message), state}
 
-      String.trim(name) == "" or not valid_args?(action, args) ->
+      {:ok, %{joining: true}} ->
+        {:reply, error("Wait until the node has joined."), state}
+
+      {:ok, _node} when not valid ->
         {:reply, error("Check the key, value and TTL."), state}
 
-      true ->
-        source = Enum.random(ready)
+      {:ok, source} ->
         key = Kadex.ID.from_key(name)
         notify(%{type: "operation", name: name, id: hex(key), key: source.key})
 
         Task.start(fn ->
-          result = operate(source, action, key, args)
-          GenServer.reply(from, Map.put(result, :source, source.key))
+          GenServer.reply(from, operate(source, action, key, args))
         end)
 
         {:noreply, state}
@@ -275,8 +276,6 @@ defmodule KadexSite.Network do
     rounds = div(@max_nodes - 1 + @alpha - 1, @alpha) + 1
     max(15_000, rounds * request_timeout(latency))
   end
-
-  defp ready_nodes(state), do: Enum.reject(Map.values(state.nodes), & &1.joining)
 
   defp bootstrap(state, node, run) do
     others = state.nodes |> Map.delete(node.key) |> Map.values()
