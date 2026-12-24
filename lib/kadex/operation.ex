@@ -7,9 +7,21 @@ defmodule Kadex.Operation do
 
   alias Kadex.ID
   alias Kadex.Lookup
+  alias Kadex.Options
   alias Kadex.Server
   alias Kadex.Store.Expiry
   alias Kadex.Telemetry
+
+  @min_timeout 10_000
+  @max_timeout Options.max_timeout()
+
+  # Ten seconds, or two request timeouts if that is longer.
+  def lookup_timeout(request_timeout), do: default_timeout(2 * request_timeout)
+
+  # The same with one more request timeout, since a write follows its lookup.
+  def write_timeout(request_timeout), do: default_timeout(3 * request_timeout)
+
+  defp default_timeout(timeout), do: timeout |> max(@min_timeout) |> min(@max_timeout)
 
   def find_node(local, target, timeout, reason) do
     purpose = %{kind: :find_node, reason: reason}
@@ -41,6 +53,7 @@ defmodule Kadex.Operation do
   defp search_value(local, purpose, key, timeout, accept?) do
     case search(local, purpose, {:find_value, key}, deadline(timeout), accept?) do
       {{:value, value}, search} -> {{:ok, value}, search.queries}
+      {:done, %{answered?: false, queries: queries}} when queries > 0 -> {{:error, :unreachable}, queries}
       {_deleted_or_done, search} -> {{:error, :not_found}, search.queries}
     end
   end
@@ -131,7 +144,8 @@ defmodule Kadex.Operation do
       lookup: Lookup.new(local.id, target, seeds, k: local.k, alpha: local.alpha),
       pending: :gen_server.reqids_new(),
       queries: 0,
-      max_queries: 10 * local.k
+      max_queries: 10 * local.k,
+      answered?: false
     })
   end
 
@@ -156,7 +170,7 @@ defmodule Kadex.Operation do
   end
 
   defp learn(search, contact, {:nodes, contacts}),
-    do: ask(%{search | lookup: Lookup.put_reply(search.lookup, contact, contacts)})
+    do: ask(%{search | lookup: Lookup.put_reply(search.lookup, contact, contacts), answered?: true})
 
   defp learn(search, contact, :failed), do: ask(%{search | lookup: Lookup.put_failure(search.lookup, contact)})
 
@@ -165,7 +179,7 @@ defmodule Kadex.Operation do
   defp learn(search, contact, {:value, value}) do
     if search.accept?.(value),
       do: stop(search, {:value, value}),
-      else: learn(search, contact, :failed)
+      else: learn(%{search | answered?: true}, contact, :failed)
   end
 
   defp stop(search, outcome) do

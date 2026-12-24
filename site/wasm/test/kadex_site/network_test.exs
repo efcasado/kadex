@@ -200,7 +200,7 @@ defmodule KadexSite.NetworkTest do
     flush_traces()
 
     for failures <- 1..2 do
-      assert %{missing: true} = call(["get", "missing"])
+      assert {:error, "No other node answered."} = call(["get", "missing"])
 
       assert_receive {:kadex_trace,
                       %{
@@ -441,7 +441,7 @@ defmodule KadexSite.NetworkTest do
   test "stale after sets how many failures rule a contact out" do
     assert %{snapshot: %{stale_after: 1, nodes: [source, target]}} = reset(2, stale_after: 1)
     assert %{ok: true} = call(["remove_node", target.key])
-    assert %{missing: true} = call(["get", "missing"])
+    assert {:error, "No other node answered."} = call(["get", "missing"])
 
     assert %{inspection: inspection} = call(["inspect", source.key])
     assert %{failures: 1, stale: true} = first_contact(inspection, target.key)

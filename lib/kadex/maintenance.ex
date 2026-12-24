@@ -5,14 +5,11 @@ defmodule Kadex.Maintenance do
   # in a task the node starts, and returns when its round is over.
 
   alias Kadex.Operation
-  alias Kadex.Options
   alias Kadex.Server
 
   # A lookup that reaches a dead node waits for a request timeout, so
   # sending one entry at a time would crawl just when nodes leave.
   @concurrent_entries 10
-  @min_timeout 10_000
-  @max_timeout Options.max_timeout()
   # Ends a run whose callback hangs. A join in a large network with many dead
   # nodes can take more than a minute.
   @bootstrap_limit 120_000
@@ -23,8 +20,7 @@ defmodule Kadex.Maintenance do
     {:ok, watchdog} = :timer.apply_after(limit, __MODULE__, :stop_bootstrap, [self(), limit])
 
     try do
-      timeout = lookup_timeout(Server.info(pid).request_timeout)
-      Enum.each(call(callback), &Kadex.join(pid, &1, timeout: timeout))
+      Enum.each(call(callback), &Kadex.join(pid, &1))
     after
       :timer.cancel(watchdog)
     end
@@ -46,7 +42,7 @@ defmodule Kadex.Maintenance do
   def refresh(pid) do
     if target = Server.refresh_target(pid) do
       local = Server.info(pid)
-      Operation.find_node(local, target, lookup_timeout(local.request_timeout), :refresh)
+      Operation.find_node(local, target, Operation.lookup_timeout(local.request_timeout), :refresh)
       refresh(pid)
     end
   end
@@ -60,7 +56,7 @@ defmodule Kadex.Maintenance do
 
   defp send_entries(pid, send_entry) do
     local = Server.info(pid)
-    timeout = min(lookup_timeout(local.request_timeout) + local.request_timeout, @max_timeout)
+    timeout = Operation.write_timeout(local.request_timeout)
 
     pid
     |> Server.keys()
@@ -73,7 +69,4 @@ defmodule Kadex.Maintenance do
     )
     |> Stream.run()
   end
-
-  # Ten seconds, or two request timeouts if that is longer.
-  def lookup_timeout(request_timeout), do: (2 * request_timeout) |> max(@min_timeout) |> min(@max_timeout)
 end

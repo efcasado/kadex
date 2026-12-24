@@ -220,8 +220,11 @@ expiry, which is how a publisher keeps a value alive.
 `Kadex.get/3` answers from the node's own entry when it has one, under the
 same rules as an answer from a peer, and otherwise runs a value lookup:
 `FIND_VALUE` instead of `FIND_NODE`, ending at the first node that answers
-for the key, with a value or a tombstone. A lookup that ends without an
-answer finds nothing. With `:verify`, a function checks each candidate
+for the key, with a value or a tombstone. A lookup that ends without either
+returns `{:error, :not_found}`, or `{:error, :unreachable}` if it asked peers
+and none of them replied. A node keeps contacts that stopped answering until
+others need their place, so it also gets `:unreachable` once all its peers have
+left. With `:verify`, a function checks each candidate
 value, including a local one. If it rejects a value, the lookup continues.
 A tombstone always ends the lookup.
 

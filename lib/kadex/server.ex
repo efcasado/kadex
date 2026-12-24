@@ -60,8 +60,17 @@ defmodule Kadex.Server do
   def contact(node), do: GenServer.call(node, :contact)
   def routing_table(node), do: GenServer.call(node, :routing_table)
 
-  # Answers `{:pong, contact}`, `:failed` or `:invalid_endpoint`.
-  def ping(node, endpoint, reason, timeout), do: GenServer.call(node, {:ping, endpoint, reason}, timeout)
+  # Answers `{:pong, contact}`, `:failed` or `:invalid_endpoint`. A timeout that
+  # passes before the node answers counts as a failed ping.
+  def ping(node, endpoint, reason, timeout) do
+    request = :gen_server.send_request(node, {:ping, endpoint, reason})
+
+    case :gen_server.receive_response(request, timeout) do
+      {:reply, answer} -> answer
+      :timeout -> :failed
+      {:error, {reason, node}} -> exit({reason, {__MODULE__, node}})
+    end
+  end
 
   # What an operation needs to know about the node. It carries the node's PID,
   # because a restarted node would take over its name.

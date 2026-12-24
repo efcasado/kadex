@@ -68,8 +68,8 @@ defmodule Kadex do
   alias Kadex.Telemetry
   alias Kadex.Transport
 
-  @default_timeout 10_000
-  @default_ping_timeout 5_000
+  # How long a call without a `:timeout` waits to learn the node's settings.
+  @info_timeout 10_000
   @default_ttl to_timeout(day: 1)
   @max_timeout Options.max_timeout()
 
@@ -137,7 +137,7 @@ defmodule Kadex do
 
     * `:timeout` - the deadline of each lookup, and the longest wait for the
       ping, in milliseconds. It must exceed the request timeout. Defaults to
-      10,000.
+      10,000, or twice the request timeout if that is longer.
   """
   @spec join(GenServer.server(), Contact.t() | Transport.endpoint(), timeout: pos_integer()) ::
           :ok | {:error, :unreachable | :own_endpoint}
@@ -146,8 +146,8 @@ defmodule Kadex do
   def join(node, %Contact{endpoint: endpoint}, opts), do: join(node, endpoint, opts)
 
   def join(node, endpoint, opts) when is_list(opts) do
-    [timeout: timeout] = Keyword.validate!(opts, timeout: @default_timeout)
-    local = lookup_info!(node, timeout)
+    [timeout: timeout] = Keyword.validate!(opts, timeout: nil)
+    {local, timeout} = lookup_info!(node, timeout)
 
     Telemetry.join(local.id, endpoint, fn -> join_through(local, endpoint, timeout) end)
   end
@@ -176,14 +176,16 @@ defmodule Kadex do
   ## Options
 
     * `:timeout` - the lookup's deadline, in milliseconds. It must exceed
-      the request timeout. Defaults to 10,000.
+      the request timeout. Defaults to 10,000, or twice the request timeout if
+      that is longer.
   """
   @spec find_node(GenServer.server(), ID.t(), timeout: pos_integer()) :: [Contact.t()]
   def find_node(node, target, opts \\ []) when is_list(opts) do
     ID.validate!(target)
-    [timeout: timeout] = Keyword.validate!(opts, timeout: @default_timeout)
+    [timeout: timeout] = Keyword.validate!(opts, timeout: nil)
+    {local, timeout} = lookup_info!(node, timeout)
 
-    node |> lookup_info!(timeout) |> Operation.find_node(target, timeout, :caller)
+    Operation.find_node(local, target, timeout, :caller)
   end
 
   @doc """
@@ -225,7 +227,7 @@ defmodule Kadex do
     * `:timeout` - covers both phases, in milliseconds: the lookup gets all
       of it but one `:request_timeout`, and the stores get that last
       `:request_timeout`. It must exceed twice the request timeout. Defaults
-      to 10,000.
+      to 10,000, or three times the request timeout if that is longer.
   """
   @spec put(GenServer.server(), ID.t(), binary(), keyword()) ::
           {:ok, pos_integer()}
@@ -237,37 +239,43 @@ defmodule Kadex do
   end
 
   @doc """
-  Returns the value stored under `key`, or `{:error, :not_found}`.
+  Returns the value stored under `key`.
 
   Answers from the node's own entry when it has one, under the same rules as
   an answer from a peer, and otherwise runs a value lookup that ends at the
-  first node that answers for the key: a value gives `{:ok, value}`, a
-  tombstone `{:error, :not_found}`, and a lookup that ends without an answer
-  gives `{:error, :not_found}` too. Raises in the caller when the key or an
-  option is invalid.
+  first node that answers for the key. Returns:
+
+    * `{:ok, value}` when a node holds a value;
+    * `{:error, :not_found}` when a node holds a tombstone, or when the lookup
+      ends without finding the key. Some peers may not have answered, so the
+      value can still exist. A node that knows no peers returns this too;
+    * `{:error, :unreachable}` when the lookup asked peers and none of them
+      answered, so it says nothing about the key.
+
+  Raises in the caller when the key or an option is invalid.
 
   ## Options
 
     * `:timeout` - the lookup's deadline, in milliseconds. It must exceed
-      the request timeout. Defaults to 10,000.
+      the request timeout. Defaults to 10,000, or twice the request timeout if
+      that is longer.
     * `:verify` - `nil` by default, or a one-argument function that checks
       each candidate value, including a local one. If it returns `false`
       or `nil` or raises, the lookup continues. Tombstones bypass the check
       and end the lookup. The function runs in the caller. A slow one
       can delay the result past the deadline.
   """
-  @spec get(GenServer.server(), ID.t(), keyword()) :: {:ok, binary()} | {:error, :not_found}
+  @spec get(GenServer.server(), ID.t(), keyword()) :: {:ok, binary()} | {:error, :not_found | :unreachable}
   def get(node, key, opts \\ []) when is_list(opts) do
     ID.validate!(key)
-    opts = Keyword.validate!(opts, timeout: @default_timeout, verify: nil)
-    timeout = opts[:timeout]
+    opts = Keyword.validate!(opts, timeout: nil, verify: nil)
     verify = opts[:verify]
 
     if !(is_nil(verify) or is_function(verify, 1)) do
       raise ArgumentError, "expected :verify to be nil or a one-argument function"
     end
 
-    local = lookup_info!(node, timeout)
+    {local, timeout} = lookup_info!(node, opts[:timeout])
     accept? = &(byte_size(&1) <= local.max_value_size and verified?(verify, &1))
 
     Operation.find_value(local, key, timeout, accept?)
@@ -310,13 +318,11 @@ defmodule Kadex do
 
   defp write(node, key, content, opts) do
     ID.validate!(key)
-    opts = Keyword.validate!(opts, ttl: nil, timeout: @default_timeout)
+    opts = Keyword.validate!(opts, ttl: nil, timeout: nil)
     ttl = opts[:ttl] || @default_ttl
-    timeout = opts[:timeout]
-    validate_timeout!(timeout)
     if !(is_integer(ttl) and ttl > 0), do: raise(ArgumentError, "expected a positive :ttl")
 
-    local = Server.info(node, timeout)
+    {local, timeout} = info!(node, opts[:timeout], &Operation.write_timeout/1)
     validate_size!(content, local.max_value_size)
 
     if !(timeout > 2 * local.request_timeout) do
@@ -343,14 +349,17 @@ defmodule Kadex do
 
   The node upserts the contact that answers and resets its failures, but a
   ping that fails counts none, even against a contact you pass. Returns
-  `{:error, :timeout}` when no reply arrives within the node's request
-  timeout, or at once when the transport cannot deliver the ping. Raises in
-  the caller when the endpoint is invalid for the node's transport.
+  `{:error, :timeout}` when no reply arrives within the node's request timeout
+  or `:timeout`, whichever is shorter, or at once when the transport cannot
+  deliver the ping. Raises in the caller when the endpoint is invalid for the
+  node's transport, and exits, like the other functions here, when the node
+  itself does not respond.
 
   ## Options
 
-    * `:timeout` - how long the caller waits for the node, in milliseconds.
-      It should exceed the node's request timeout. Defaults to 5,000.
+    * `:timeout` - the longest wait for the reply, in milliseconds. Only a
+      value below the node's request timeout shortens the wait. Defaults to
+      10,000, or twice the request timeout if that is longer.
   """
   @spec ping(GenServer.server(), Contact.t() | Transport.endpoint(), timeout: pos_integer()) ::
           {:ok, Contact.t()} | {:error, :timeout}
@@ -359,10 +368,10 @@ defmodule Kadex do
   def ping(node, %Contact{endpoint: endpoint}, opts), do: ping(node, endpoint, opts)
 
   def ping(node, endpoint, opts) when is_list(opts) do
-    [timeout: timeout] = Keyword.validate!(opts, timeout: @default_ping_timeout)
-    validate_timeout!(timeout)
-    deadline = System.monotonic_time(:millisecond) + timeout
-    local = Server.info(node, timeout)
+    [timeout: timeout] = Keyword.validate!(opts, timeout: nil)
+    started_at = System.monotonic_time(:millisecond)
+    {local, timeout} = info!(node, timeout, &Operation.lookup_timeout/1)
+    deadline = started_at + timeout
 
     Telemetry.ping(local.id, endpoint, fn ->
       ping(local, endpoint, :caller, max(deadline - System.monotonic_time(:millisecond), 0))
@@ -394,14 +403,25 @@ defmodule Kadex do
 
   # A lookup's deadline must leave time for at least one request.
   defp lookup_info!(node, timeout) do
-    validate_timeout!(timeout)
-    local = Server.info(node, timeout)
+    {local, timeout} = info!(node, timeout, &Operation.lookup_timeout/1)
 
     if !(timeout > local.request_timeout) do
       raise ArgumentError, "expected a timeout longer than the request timeout"
     end
 
-    local
+    {local, timeout}
+  end
+
+  # What the node says about itself, and the timeout to use. The default one
+  # depends on the node's request timeout.
+  defp info!(node, nil, default) do
+    local = Server.info(node, @info_timeout)
+    {local, default.(local.request_timeout)}
+  end
+
+  defp info!(node, timeout, _default) do
+    validate_timeout!(timeout)
+    {Server.info(node, timeout), timeout}
   end
 
   defp validate_timeout!(timeout) do
