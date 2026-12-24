@@ -525,8 +525,10 @@ function stopNode() {
 }
 
 function resetNetwork() {
+  // Move the focus before its button disappears with the settings.
   setSettingsOpen(false);
-  return runAction(startNetwork, elements.toggleSettings);
+  elements.toggleSettings.focus({ preventScroll: true });
+  return runAction(startNetwork);
 }
 
 function runStore(action, name, args, button) {
