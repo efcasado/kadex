@@ -12,7 +12,8 @@ defmodule Kadex.Transport.UDP do
   process owns the socket. Bind to an address your peers can reach, or bind to
   a wildcard address and advertise the one they can reach:
 
-      transport_opts: [host: {0, 0, 0, 0}, port: 4040, advertised_host: {192, 168, 1, 10}]
+      transport:
+        {Kadex.Transport.UDP, host: {0, 0, 0, 0}, port: 4040, advertised_host: {192, 168, 1, 10}}
 
   The advertised address is the one in `Kadex.contact/1`. It must also be the one
   the node's datagrams come from: peers learn that address when they hear from

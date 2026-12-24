@@ -100,10 +100,10 @@ defmodule Kadex.Server do
     # For `terminate/2` to run when a supervisor stops the node, and for the
     # node to outlive a job that crashes.
     Process.flag(:trap_exit, true)
-    transport = Keyword.fetch!(opts, :transport)
+    {transport, transport_opts} = Keyword.fetch!(opts, :transport)
     id = opts[:id] || ID.new()
 
-    with {:ok, transport_state, endpoint} <- open_transport(transport, opts),
+    with {:ok, transport_state, endpoint} <- open_transport(transport, transport_opts),
          {:ok, store} <- open_store(opts, id) do
       table_opts = [k: opts[:k], stale_after: opts[:stale_after], failure_window: opts[:request_timeout]]
 
@@ -113,6 +113,7 @@ defmodule Kadex.Server do
         |> struct(opts)
         |> struct!(
           id: id,
+          transport: transport,
           transport_state: transport_state,
           endpoint: endpoint,
           table: RoutingTable.new(id, table_opts),
@@ -133,7 +134,7 @@ defmodule Kadex.Server do
   end
 
   defp open_transport(transport, opts) do
-    with {:ok, _transport_state, endpoint} = opened <- transport.open(Keyword.fetch!(opts, :transport_opts)) do
+    with {:ok, _transport_state, endpoint} = opened <- transport.open(opts) do
       if !transport.valid_endpoint?(endpoint) do
         raise ArgumentError, "#{inspect(transport)} opened with an endpoint it doesn't accept: #{inspect(endpoint)}"
       end

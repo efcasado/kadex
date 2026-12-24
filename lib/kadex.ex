@@ -35,8 +35,7 @@ defmodule Kadex do
       children = [
         {Kadex,
          name: MyApp.DHT,
-         transport: Kadex.Transport.UDP,
-         transport_opts: [host: {192, 168, 1, 10}, port: 4040],
+         transport: {Kadex.Transport.UDP, host: {192, 168, 1, 10}, port: 4040},
          bootstrap: fn -> [{{192, 168, 1, 11}, 4040}] end}
       ]
 
