@@ -28,7 +28,10 @@ export async function nodeId(page, key) {
 }
 
 export async function settled(page) {
-  const positions = () => page.locator(".node").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("transform")).join());
+  const positions = () => page.locator(".node").evaluateAll((nodes) => nodes.map((node) => {
+    const { x, y } = node.querySelector(".node-hit").getBoundingClientRect();
+    return `${x},${y}`;
+  }).join());
   await expect(async () => {
     const before = await positions();
     await page.waitForTimeout(100);

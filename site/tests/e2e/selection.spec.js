@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { bootSettled, mockClipboard, nodeId, pointOnBand, settled } from "./helpers.js";
+import { bootSettled, mockClipboard, nodeId, pointOnBand, run, settled } from "./helpers.js";
 
 test("selecting a node shows its buckets and copies the full ID", async ({ page }) => {
   await mockClipboard(page);
@@ -27,6 +27,7 @@ test("selecting a node shows its buckets and copies the full ID", async ({ page 
   expect(await page.evaluate(() => window.copiedId)).toBe(id);
   await copy.click();
   await expect(page.locator("#announcement")).toContainText(id);
+  await expect(page.locator("#focus-caption")).toHaveText("No keys");
 
   await node.click();
   await expect(node).toHaveAttribute("aria-pressed", "false");
@@ -125,6 +126,51 @@ test("an operation centers its key, with the copies on the inner rings", async (
   await expect(page.locator(".key-marker")).toHaveCount(0);
   await expect(page.locator("#ring")).not.toHaveClass(/is-centered/);
   await expect(page.locator(".center-caption")).toHaveText("city · 3 copies");
+});
+
+test("going back clears the highlight of a bucket under the pointer", async ({ page }) => {
+  await bootSettled(page);
+  await page.locator('.node[data-key="1"]').click();
+  const { x, y } = await pointOnBand(page, 0);
+  await page.mouse.move(x, y);
+  await expect(page.locator("#ring")).toHaveClass(/is-focusing/);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#ring")).not.toHaveClass(/is-focusing/);
+  await expect(page.locator(".node.is-hot")).toHaveCount(0);
+  await expect(page.locator("#focus-caption")).toHaveText("Select a node to see its contacts");
+});
+
+test("a node that moves away under a press is still selected", async ({ page }) => {
+  await bootSettled(page);
+  const box = await page.locator('.node[data-key="5"] .node-core').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.locator('.node[data-key="1"]').press("Enter");
+  await expect(page.locator('.node[data-key="1"]')).toHaveAttribute("aria-pressed", "true");
+  await settled(page);
+  await page.mouse.up();
+  await expect(page.locator('.node[data-key="5"]')).toHaveAttribute("aria-pressed", "true");
+});
+
+test("repeating an operation leaves its key in the center", async ({ page }) => {
+  await bootSettled(page);
+  await run(page, "put");
+  await settled(page);
+  await page.evaluate(() => {
+    window.positions = new Set();
+    new MutationObserver(() => {
+      window.positions.add(document.querySelector(".key-marker")?.getAttribute("transform"));
+    }).observe(document.querySelector(".node-layer"), { subtree: true, childList: true, attributes: true });
+  });
+  await run(page, "get");
+  await settled(page);
+  expect(await page.evaluate(() => [...window.positions])).toEqual(["translate(320 320)"]);
+
+  // Escape goes back without taking the focus from a field.
+  await page.locator("#store-key").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#ring")).not.toHaveClass(/is-centered/);
+  await expect(page.locator("#store-key")).toBeFocused();
 });
 
 test("nodes jump to their places when motion is reduced", async ({ page }) => {

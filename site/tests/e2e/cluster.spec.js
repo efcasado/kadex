@@ -99,8 +99,12 @@ test("stop node picks random nodes until the ring is empty", async ({ page }) =>
   await expect(live).toHaveCount(1);
   await runButton.click();
   await expect(page.locator("#announcement")).toContainText("“city” stored on 1 node.");
+  await expect(page.locator("#ring")).toHaveClass(/is-centered/);
   await stop.click();
   await expect(live).toHaveCount(0);
+  // The hint to add a node takes the place of the key.
+  await expect(page.locator("#ring")).not.toHaveClass(/is-centered/);
+  await expect(page.locator(".center-caption")).toHaveText("Add a node to start");
   await page.locator("#toggle-settings").click();
   await page.locator("#reset").click();
   await expect(live).toHaveCount(5);

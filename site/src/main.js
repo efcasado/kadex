@@ -134,6 +134,8 @@ function updateSelection() {
   const record = store.active;
   ring.setFocus(state.selected, state.keyCentered ? record.id : null);
   ring.setData(record, liveKeysByNode(store.records));
+  // A bucket's ring goes away with its node.
+  if (highlighted && !highlighted.isConnected) clearHighlight();
   const count = state.snapshot.count;
   ring.setCenter(
     count === 0 ? "No nodes" : count === 1 ? "1 node" : `${count} nodes`,
@@ -170,9 +172,9 @@ function describeRing(index) {
   return [`Buckets ${index} and up`, `${total("contacts")} contacts${waiting ? ` · ${waiting} waiting` : ""}`];
 }
 
-function clearSelection() {
+function clearSelection({ keyCentered = false } = {}) {
   state.selected = null;
-  state.keyCentered = false;
+  state.keyCentered = keyCentered;
   state.inspectionSequence += 1;
   clearCopied();
   showBuckets(null);
@@ -183,6 +185,7 @@ function clearSelection() {
 function applySnapshot(snapshot) {
   state.snapshot = snapshot;
   if (state.selected !== null && !nodeByKey(state.selected)) clearSelection();
+  if (snapshot.count === 0) state.keyCentered = false;
   ring.render(snapshot);
   updateSelection();
   updateControls();
@@ -204,6 +207,7 @@ async function copyNodeId() {
     await navigator.clipboard.writeText(node.id);
   } catch {
     events.error(`Couldn’t copy. The full ID is ${node.id}`);
+    updateSelection();
     return;
   }
   if (node.key !== state.selected) return;
@@ -335,9 +339,7 @@ function handleNodeEvent({ change, node, bootstrap }) {
 function handleProtocolEvent(event) {
   if (event?.type === "operation") {
     store.start(event);
-    clearSelection();
-    state.keyCentered = true;
-    updateSelection();
+    clearSelection({ keyCentered: true });
     ring.showOperation(event.key);
   }
   if (event?.type === "entry") {
@@ -475,8 +477,14 @@ function isCentered() {
 
 function dismissSelection() {
   const node = byId("ring").querySelector(".node.is-selected");
+  const active = document.activeElement;
+  const losesFocus = byId("ring").contains(active) || active === elements.showRing || active === elements.copyId;
   clearSelection();
-  (node ?? byId("run")).focus({ preventScroll: true });
+  // Leave focus alone elsewhere, such as in the key field.
+  if (losesFocus) {
+    const target = node ?? [byId("run"), elements.addNode, elements.toggleSettings].find((button) => !button.disabled);
+    target.focus({ preventScroll: true });
+  }
 }
 
 function settingsOpen() {
@@ -502,8 +510,15 @@ for (const event of ["pointerdown", "focusin"]) {
 }
 elements.stopNode.addEventListener("click", stopNode);
 elements.reset.addEventListener("click", resetNetwork);
+let pressedNode = null;
+byId("ring").addEventListener("pointerdown", (event) => {
+  pressedNode = event.target.closest(".node");
+});
 byId("ring").addEventListener("click", (event) => {
-  if (isCentered() && !event.target.closest(".node")) dismissSelection();
+  if (event.target.closest(".node")) return;
+  // A node can move away between the press and the release.
+  if (pressedNode?.isConnected) selectNode(Number(pressedNode.dataset.key));
+  else if (isCentered()) dismissSelection();
 });
 elements.copyId.addEventListener("click", copyNodeId);
 elements.showRing.addEventListener("click", dismissSelection);

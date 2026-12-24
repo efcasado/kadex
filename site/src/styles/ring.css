@@ -231,6 +231,11 @@
   opacity: 0;
 }
 
+/* It stays on top of the inner rings while hidden. */
+.ring-center {
+  pointer-events: none;
+}
+
 .focus-line {
   display: flex;
   align-items: center;
@@ -338,11 +343,6 @@
   transition: opacity 240ms;
 }
 
-.node.is-joining .node-core {
-  stroke: var(--accent-bright);
-  stroke-dasharray: 4 3;
-}
-
 .node:focus-visible .node-halo {
   stroke: var(--accent-bright);
 }
@@ -360,6 +360,14 @@
 
 .node.is-stale .node-core {
   stroke: var(--danger);
+}
+
+/* Dotted, since waiting nodes are dashed. */
+.node.is-joining .node-core {
+  stroke: var(--accent-bright);
+  stroke-width: 2;
+  stroke-dasharray: 0.1 4;
+  stroke-linecap: round;
 }
 
 /* Fade the outline and label only, so that rings stay hidden behind nodes. */
@@ -419,6 +427,19 @@
 
 .node.is-ghost .node-label {
   fill: var(--danger);
+}
+
+/* Only a stopped contact is red around a selected node. */
+.node.is-ghost.is-unknown {
+  --fade: 0.35;
+}
+
+.node.is-ghost.is-unknown .node-core {
+  stroke: rgb(255 255 255 / 60%);
+}
+
+.node.is-ghost.is-unknown .node-label {
+  fill: var(--text);
 }
 
 .ripple {
@@ -503,7 +524,9 @@
 }
 
 @container (max-width: 440px) {
-  .is-dense { overflow: clip; }
+  .ring-container { overflow: clip; }
+  /* Grow along with the move to the center. */
+  .topology { transition: transform 650ms ease-in-out; }
   .is-dense .topology { transform: scale(1.16); }
   .is-dense .ring-scale { display: none; }
   .is-dense .node-label { font-size: 18px; }
@@ -529,7 +552,6 @@
 }
 
 @container (max-width: 440px) {
-  .is-centered { overflow: clip; }
   .is-centered .topology { transform: scale(1.16); }
   .is-centered .node-label { font-size: 18px; }
   .is-centered .node-count circle { r: 11px; }

@@ -146,6 +146,7 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
 
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+    await settled(page);
     expect(await overlaps(), `node overlap at ${width}px`).toBe(false);
     const misses = await live.evaluateAll((nodes) => nodes.filter((node) => {
       const hit = node.querySelector(".node-hit");
@@ -169,19 +170,25 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
 
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: 844 });
-    await page.locator('.node[data-key="1"]').click();
-    await expect(page.locator(".band.is-filled").first()).toBeVisible();
-    for (let index = 0; index < await page.locator(".band").count(); index += 1) {
-      expect(await pointOnBand(page, index), `bucket ${index} at ${width}px`).not.toBeNull();
+    // Node 17 has a neighbor on the innermost ring.
+    for (const [key, rings] of [[1, 5], [17, 6]]) {
+      await settled(page);
+      await page.locator(`.node[data-key="${key}"]`).click();
+      await expect(page.locator(".band.is-filled").first()).toBeVisible();
+      await expect(page.locator(".band")).toHaveCount(rings);
+      for (let index = 0; index < rings; index += 1) {
+        expect(await pointOnBand(page, index), `bucket ${index} of node ${key} at ${width}px`).not.toBeNull();
+      }
+      expect(await overlaps(), `overlap around node ${key} at ${width}px`).toBe(false);
+      expect(await covered(), `tap targets around node ${key} at ${width}px`).toEqual([]);
+      await page.locator(`.node[data-key="${key}"]`).click();
     }
-    expect(await overlaps(), `overlap around a node at ${width}px`).toBe(false);
-    expect(await covered(), `tap targets around a node at ${width}px`).toEqual([]);
-    await page.locator('.node[data-key="1"]').click();
     await settled(page);
   }
 
   for (const width of [320, 430, 480]) {
     await page.setViewportSize({ width, height: 800 });
+    await settled(page);
     await page.locator("#toggle-settings").click();
     const panel = await page.locator("#cluster-settings").boundingBox();
     const top = await live.locator(".node-core").evaluateAll((cores) =>

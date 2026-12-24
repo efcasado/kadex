@@ -38,7 +38,7 @@ starts five nodes with the selected settings. Nodes added later inherit
 them too.
 
 **Add node** starts a node that joins in the background, through the
-`:bootstrap` option. A dashed node border marks a join in progress. If the
+`:bootstrap` option. A dotted node border marks a join in progress. If the
 node it joins through stops first, the attempt times out and it tries
 another about two seconds later. You can add more nodes, select or stop
 them, reset the cluster or run a store operation while nodes join. The
@@ -119,11 +119,11 @@ expire. **Get** will then report a miss.
   nothing about which one is closer.
   - Contacts have a solid outline, and nodes waiting for a free slot a dashed
     one. Stale and stopped contacts are red. Faded nodes are ones it has no
-    contact for.
+    contact for, whether or not they have stopped.
   - Hover over a ring to highlight its contacts and see how full the bucket
     is. Tapping it or pressing Enter highlights it for two seconds.
-  - The line below names the keys the node holds, and **Copy ID** copies all
-    40 digits. If the browser blocks copying, the full ID appears in
+  - The line below names up to two keys the node holds and counts the rest.
+    **Copy ID** copies all 40 digits of its ID. If the browser blocks copying, the full ID appears in
     **Messages** instead.
   - **Stop node** stops the selected node, and names it.
   - Select the same node again, press **Back** or Escape, or click the empty

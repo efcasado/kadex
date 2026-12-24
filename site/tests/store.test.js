@@ -33,7 +33,7 @@ test("badges count each live key on its holders and exclude deletion markers", (
   assert.deepEqual(liveKeysByNode(records.values()), new Map([[1, ["city", "language"]], [2, ["language"]]]));
 });
 
-test("a node's holdings fit in the center of the ring", () => {
+test("a node's holdings fit in the line below the ring", () => {
   const record = (name, kind = "value") => ({ name, holders: new Map([[1, kind]]) });
   assert.equal(describeHoldings([], 1), "No keys");
   assert.equal(describeHoldings([record("city"), record("language")], 2), "No keys");

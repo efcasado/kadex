@@ -183,7 +183,7 @@ export function createRing(container, { onSelect, onBand }) {
   // The key in the center, as { id, group, point }.
   let keyMarker = null;
   let table = null;
-  let highlighted = {};
+  let highlighted = { keys: [], index: null };
   let movedAt = null;
   let plan = "";
   let frame = null;
@@ -313,7 +313,7 @@ export function createRing(container, { onSelect, onBand }) {
     for (const item of items) if (!item.point) place(item, item.target);
     const next = items.map(({ target }) => `${target.x.toFixed(1)},${target.y.toFixed(1)}`).join();
     // A refresh in the middle of a move must not restart it.
-    if (movedAt !== null && next === plan) return;
+    if (movedAt !== null && next === plan && items.every((item) => item.from)) return;
     plan = next;
     for (const item of items) item.from = item.point;
     movedAt = null;
@@ -437,6 +437,8 @@ export function createRing(container, { onSelect, onBand }) {
       band.remove();
       bands.delete(index);
     }
+    // A ring that goes away under the pointer sends no event.
+    if (highlighted.index !== null && highlighted.index >= count) highlight();
     for (let index = 0; index < count; index += 1) {
       if (!bands.has(index)) bands.set(index, createBand(index));
       const band = bands.get(index);

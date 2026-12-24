@@ -25,7 +25,7 @@ export function shortName(name) {
   return letters.length > 10 ? letters.slice(0, 9).join("") + "…" : name;
 }
 
-// Short enough for the center of the ring, whatever a node holds.
+// Short enough for the line below the ring, whatever a node holds.
 export function describeHoldings(records, node) {
   const kinds = [...records].filter(({ holders }) => holders.has(node));
   const names = kinds.filter(({ holders }) => holders.get(node) === "value").map(({ name }) => shortName(name));
