@@ -241,7 +241,9 @@ export function createRing(container, { onSelect, onBand }) {
     const badge = svg("g", { class: "node-count", display: "none" });
     const count = svg("text", { "text-anchor": "middle", dy: "0.35em" });
     badge.append(svg("circle", { r: 10 }), count);
-    group.append(svg("title", {}, `Node ${label} · ${node.id}`), hit, body, badge);
+    const clock = svg("g", { class: "node-clock", transform: "translate(13 12)" });
+    clock.append(svg("circle", { r: 6.5 }), svg("path", { d: "M0 -3.4V0.4H2.6" }));
+    group.append(svg("title", {}, `Node ${label} · ${node.id}`), hit, body, clock, badge);
     group.addEventListener("click", () => onSelect(node.key));
     clickOnKey(group);
     group.addEventListener("animationend", () => group.classList.remove("is-entering"), { once: true });
@@ -475,7 +477,22 @@ export function createRing(container, { onSelect, onBand }) {
       for (const [name, on] of Object.entries(states)) entry.group.classList.toggle(name, Boolean(on));
       if (contact) entry.group.style.setProperty("--bucket", `var(--bucket-${ringOf(contact.bucket)})`);
       else entry.group.style.removeProperty("--bucket");
+      if (states["is-waiting"]) entry.place = `waiting for a slot in bucket ${contact.bucket}`;
+      else if (states["is-unknown"]) entry.place = `not a contact of ${nodes.get(selected)?.label ?? "the selected node"}`;
+      else entry.place = "";
+      describe(entry);
     }
+  }
+
+  function describe(entry) {
+    if (entry.ghost) return;
+    const { label, id, names = [], holds, place } = entry;
+    const joining = entry.group.classList.contains("is-joining") && "joining";
+    const count = `${names.length} ${names.length === 1 ? "key" : "keys"}`;
+    const status = holds === "value" ? "holds selected key" : holds === "tombstone" && "deletion marker";
+    entry.group.querySelector("title").textContent =
+      [`Node ${label}`, joining, place, id, names.join(", ")].filter(Boolean).join(" · ");
+    entry.group.setAttribute("aria-label", [`Select node ${label}`, joining, place, count, status].filter(Boolean).join(", "));
   }
 
   // Pass the selected node's buckets, or null without a routing table.
@@ -518,13 +535,9 @@ export function createRing(container, { onSelect, onBand }) {
         entry.count.textContent = names.length > 99 ? "99+" : String(names.length);
         entry.badge.removeAttribute("display");
       }
-      if (entry.ghost) continue;
-      const joining = entry.group.classList.contains("is-joining") ? ", joining" : "";
-      const hint = `Node ${entry.label}${joining} · ${entry.id}${names ? " · " + names.join(", ") : ""}`;
-      entry.group.querySelector("title").textContent = hint;
-      const count = names?.length ?? 0;
-      const status = kind === "value" ? ", holds selected key" : kind === "tombstone" ? ", deletion marker" : "";
-      entry.group.setAttribute("aria-label", `Select node ${entry.label}${joining}, ${count} ${count === 1 ? "key" : "keys"}${status}`);
+      entry.names = names;
+      entry.holds = kind;
+      describe(entry);
     }
   }
 

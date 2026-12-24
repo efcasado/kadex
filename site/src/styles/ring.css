@@ -351,6 +351,29 @@
   stroke-dasharray: 3 3;
 }
 
+.node-clock {
+  display: none;
+  pointer-events: none;
+}
+
+.node.is-waiting:not(.is-ghost) .node-clock {
+  display: inline;
+}
+
+.node-clock circle {
+  fill: var(--bucket);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+
+.node-clock path {
+  fill: none;
+  stroke: var(--surface-sunken);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .node.is-stale .node-core {
   stroke: var(--danger);
 }
