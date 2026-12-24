@@ -82,13 +82,31 @@ test("the closest buckets share the inner ring", () => {
   assert.equal(points.get(id("001")).ring, 5);
 });
 
-test("nodes on a ring are evenly spaced, with the label between two of them", () => {
-  const { points, gaps } = centeredLayout(ZERO_ID, ["80", "81", "82", "f0"].map(id));
+test("nodes on a ring are evenly spaced", () => {
+  const { points } = centeredLayout(ZERO_ID, ["80", "81", "82", "f0"].map(id));
   const angles = [...points.values()].map(({ angle }) => angle);
   for (let i = 1; i < angles.length; i += 1) {
     assert.ok(Math.abs(angles[i] - angles[i - 1] - Math.PI / 2) < 1e-9);
   }
-  const label = gaps.get(0) * Math.PI * 2 - Math.PI / 2;
-  for (const angle of angles) assert.ok(Math.cos(label - angle) < Math.cos(Math.PI / 4) + 1e-9);
-  assert.ok(Math.abs(gaps.get(0)) <= 1 / 8 + 1e-9);
+});
+
+test("nodes leave the top of their ring free for the bucket's number", () => {
+  const fromTop = ({ x, y, ring }) => Math.hypot(x - 320, y - (320 - ringRadius(ring)));
+  // IDs next to the top, on either side of it. The last count of each ring is too many for the full space.
+  for (const [ring, counts] of [[0, [1, 3, 5, 21]], [5, [1, 3, 5, 7]]]) {
+    for (const count of counts) {
+      for (const [center, first] of ring === 0 ? [[ZERO_ID, 256 - count], [MAX_ID, 0]] : [[ZERO_ID, 1], [MAX_ID, 256 - count]]) {
+        const ids = Array.from({ length: count }, (_, i) => id((first + i).toString(16).padStart(2, "0")));
+        const points = [...centeredLayout(center, ids).points.values()];
+        assert.ok(points.every((point) => point.ring === ring));
+        const radius = ringRadius(ring);
+        const space = Math.min(48, (Math.PI * radius) / count);
+        const nearest = Math.min(...points.map(fromTop));
+        assert.ok(Math.abs(nearest - 2 * radius * Math.sin(space / radius / 2)) < 0.01, `${count} on ring ${ring}: ${nearest}`);
+      }
+    }
+  }
+  // Far from the top, a node keeps its place.
+  const { x, y } = centeredLayout(ZERO_ID, [id("c0")]).points.get(id("c0"));
+  assert.ok(Math.hypot(x - 70, y - 320) < 0.01);
 });

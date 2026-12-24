@@ -141,10 +141,25 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
       Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2) < (a.width + b.width) / 2,
     ));
   });
-  const covered = () => live.evaluateAll((nodes) => nodes.filter((node) => {
-    const { x, y, width, height } = node.querySelector(".node-core").getBoundingClientRect();
-    return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".node") !== node;
-  }).map((node) => node.dataset.key));
+  const covered = () => live.evaluateAll((nodes) => {
+    // A click can scroll the top of the ring out of view.
+    window.scrollTo(0, 0);
+    return nodes.filter((node) => {
+      const { x, y, width, height } = node.querySelector(".node-core").getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".node") !== node;
+    }).map((node) => node.dataset.key);
+  });
+
+  // Bucket numbers with a node or a key count over them.
+  const hidden = () => page.locator(".band-label").evaluateAll((labels) => labels.filter((label) => {
+    const text = label.getBoundingClientRect();
+    return [...document.querySelectorAll(".node-core, .node-count:not([display]) circle")].some((circle) => {
+      const { x, y, width } = circle.getBoundingClientRect();
+      const dx = Math.max(text.left - x - width / 2, 0, x + width / 2 - text.right);
+      const dy = Math.max(text.top - y - width / 2, 0, y + width / 2 - text.bottom);
+      return Math.hypot(dx, dy) < width / 2;
+    });
+  }).map((label) => label.textContent));
 
   await page.keyboard.press("Escape");
   await settled(page);
@@ -186,6 +201,7 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
       }
       expect(await overlaps(), `overlap around node ${key} at ${width}px`).toBe(false);
       expect(await covered(), `tap targets around node ${key} at ${width}px`).toEqual([]);
+      expect(await hidden(), `bucket numbers around node ${key} at ${width}px`).toEqual([]);
       await page.locator(`.node[data-key="${key}"]`).click();
     }
     await settled(page);
