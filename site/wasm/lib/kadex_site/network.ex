@@ -207,6 +207,7 @@ defmodule KadexSite.Network do
       {:ok, count} -> ok(%{count: count})
       {:error, {reason, count}} -> ok(%{conflict: Atom.to_string(reason), count: count})
       {:error, :not_found} -> ok(%{missing: true})
+      {:error, :unreachable} -> error("No other node answered.")
       {:error, _reason} -> error("No node accepted the write.")
     end
   catch

@@ -45,16 +45,51 @@ defmodule Kadex.Server.ValuesTest do
       assert Task.await(task) == {:error, :not_found}
     end
 
-    test "answers not_found when the lookup ends without an answer", %{node_id: node_id} do
-      node = start_node(request_timeout: 100)
+    test "answers not_found when the lookup ends without finding the key", %{node: node, node_id: node_id} do
       meet(node, self(), id(1))
       key = id(10)
-      task = Task.async(fn -> Kadex.get(node, key, timeout: 300) end)
+      task = Task.async(fn -> Kadex.get(node, key) end)
 
       assert_node_sent(node, {request_id, ^node_id, {:find_value, ^key}})
       send_as(self(), node, {request_id, id(1), {:nodes, []}})
 
       assert Task.await(task) == {:error, :not_found}
+    end
+
+    test "answers unreachable when no peer it asks answers" do
+      node = start_node(request_timeout: 100)
+      meet(node, start_peer(), id(1))
+      meet(node, start_peer(), id(2))
+
+      assert Kadex.get(node, id(10)) == {:error, :unreachable}
+    end
+
+    test "answers not_found when only some peers answer", %{node_id: node_id} do
+      node = start_node(request_timeout: 500)
+      meet(node, start_peer(), id(1))
+      meet(node, self(), id(2))
+      key = id(10)
+      task = Task.async(fn -> Kadex.get(node, key) end)
+
+      assert_node_sent(node, {request_id, ^node_id, {:find_value, ^key}})
+      send_as(self(), node, {request_id, id(2), {:nodes, []}})
+
+      assert Task.await(task) == {:error, :not_found}
+    end
+
+    test "answers not_found when it rejects the only answer", %{node: node, node_id: node_id} do
+      meet(node, self(), id(1))
+      key = id(10)
+      task = Task.async(fn -> Kadex.get(node, key, verify: &(&1 == "right")) end)
+
+      assert_node_sent(node, {request_id, ^node_id, {:find_value, ^key}})
+      send_as(self(), node, {request_id, id(1), {:value, "wrong"}})
+
+      assert Task.await(task) == {:error, :not_found}
+    end
+
+    test "answers not_found on a node that knows no peers", %{node: node} do
+      assert Kadex.get(node, id(10)) == {:error, :not_found}
     end
 
     test "skips an oversized value reply and goes on", %{node_id: node_id} do
@@ -628,6 +663,16 @@ defmodule Kadex.Server.ValuesTest do
 
       assert Kadex.delete(node, id(10), ttl: 60_000, timeout: 60_000) == {:error, :not_deleted}
     end
+  end
+
+  test "the default timeouts leave room for a long request timeout" do
+    node = start_node(request_timeout: 20_000)
+
+    assert Kadex.put(node, id(10), "value") == {:ok, 1}
+    assert Kadex.get(node, id(10)) == {:ok, "value"}
+    assert Kadex.delete(node, id(10)) == {:ok, 1}
+    assert Kadex.find_node(node, @target) == []
+    assert Kadex.join(node, node) == {:error, :own_endpoint}
   end
 
   describe "value API arguments" do

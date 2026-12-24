@@ -46,7 +46,7 @@ test("removing nodes down to one causes operation timeouts", async ({ page }) =>
   await page.locator("#store-key").fill("unknown");
   await run(page, "get");
   const result = page.locator("#log .log-note").first();
-  await expect(result).toContainText("“unknown” was not found.");
+  await expect(result).toContainText("“unknown” failed. No other node answered.");
   const timeout = page.locator("#log .is-lost").first();
   await expect(timeout).toHaveAttribute("title", /timed out after \d+ ms/);
   await expect(timeout.locator(".log-latency")).toHaveText("timeout");

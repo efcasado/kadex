@@ -47,6 +47,32 @@ defmodule Kadex.Server.LookupsTest do
       assert Kadex.ping(node, exited_process(), timeout: 1_000) == {:error, :timeout}
     end
 
+    test "gives up at a timeout below the request timeout, and leaves nothing in the mailbox" do
+      node = start_node(request_timeout: 200)
+      peer = start_peer()
+
+      task =
+        Task.async(fn ->
+          result = Kadex.ping(node, peer, timeout: 50)
+          # The node's own answer comes meanwhile.
+          Process.sleep(300)
+          {result, Process.info(self(), [:messages, :monitors])}
+        end)
+
+      assert Task.await(task) == {{:error, :timeout}, [messages: [], monitors: []]}
+    end
+
+    test "exits when the node stops" do
+      node = start_node()
+      peer = start_peer()
+      task = Task.async(fn -> catch_exit(Kadex.ping(node, peer)) end)
+
+      assert_peer_receives(peer, node, {_request_id, _node_id, :ping})
+      GenServer.stop(node)
+
+      assert {:normal, _} = Task.await(task)
+    end
+
     test "raises in the caller for an invalid endpoint or timeout", %{node: node} do
       assert_raise ArgumentError, "invalid transport endpoint", fn ->
         Kadex.ping(node, "not a pid")
