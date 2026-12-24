@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { addNodes, bootSettled, choose, run } from "./helpers.js";
+import { addNodes, bootSettled, capture, choose, run } from "./helpers.js";
 
 test("settings stay pending until reset applies them", async ({ page }) => {
   await bootSettled(page);
@@ -105,14 +105,12 @@ test("mobile settings font sizes match across fields", async ({ page }) => {
   await expect(page.locator("#cluster-settings select:visible")).toHaveCount(6);
   const valueSize = await k.evaluate((select) => parseFloat(getComputedStyle(select).fontSize));
   if (process.env.CAPTURE === "1") {
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: "docs/playground-settings.png", fullPage: true });
+    await capture(page, "playground-settings");
   }
   await choose(page, "put");
   await expect(page.locator("#cluster-settings")).toBeHidden();
   if (process.env.CAPTURE === "1") {
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: "docs/playground-put.png", fullPage: true });
+    await capture(page, "playground-put");
   }
   for (const input of [page.locator("#store-key"), page.locator("#store-value")]) {
     await input.focus();
@@ -128,8 +126,7 @@ test("mobile settings font sizes match across fields", async ({ page }) => {
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await expect(page.locator(".node.is-selected")).toHaveCount(0);
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: "docs/playground-mobile.png", fullPage: true });
+    await capture(page, "playground-mobile");
   }
   await page.setViewportSize(desktop);
 });

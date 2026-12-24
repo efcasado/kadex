@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { addNodes, boot, bootSettled, nodeId, pointOnBand, run, settled } from "./helpers.js";
+import { addNodes, boot, bootSettled, capture, nodeId, pointOnBand, run, settled } from "./helpers.js";
 
 test("boots with an empty ring, the default settings and layout", async ({ page }) => {
   await boot(page, {});
@@ -59,11 +59,9 @@ test("an empty ring says what to do next", async ({ page }) => {
   if (process.env.CAPTURE === "1") {
     const desktop = page.viewportSize();
     await page.mouse.move(5, 5);
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: "docs/playground-empty.png", fullPage: true });
+    await capture(page, "playground-empty");
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: "docs/playground-empty-mobile.png", fullPage: true });
+    await capture(page, "playground-empty-mobile");
     await page.setViewportSize(desktop);
   }
 
@@ -218,9 +216,8 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     if (process.env.CAPTURE === "1" && width !== 320) {
       await page.locator('.node[data-key="1"]').click();
-      await page.waitForTimeout(1200);
-      const view = width === 1440 ? "desktop" : "mobile";
-      await page.screenshot({ path: `docs/playground-32-${view}.png`, fullPage: true });
+      await expect(page.locator(".node.is-contact").first()).toBeVisible();
+      await capture(page, `playground-32-${width === 1440 ? "desktop" : "mobile"}`);
       await page.locator('.node[data-key="1"]').click();
       await settled(page);
     }

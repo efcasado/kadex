@@ -172,9 +172,12 @@ defmodule KadexSite.NetworkTest do
     assert %{node: %{key: 2, joining: true}} = call(["add_node"])
     assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1}}, 1_000
 
-    Process.exit(:sys.get_state(network).nodes[2].pid, :kill)
+    # The network monitors the run, which ends with the node.
+    %{pid: pid, run: run} = :sys.get_state(network).nodes[2]
+    monitors = Enum.map([pid, run], &Process.monitor/1)
+    Process.exit(pid, :kill)
+    for monitor <- monitors, do: assert_receive({:DOWN, ^monitor, :process, _pid, _reason}, 1_000)
     assert %{snapshot: %{count: 2}} = call(["snapshot"])
-    Process.sleep(200)
     assert Process.whereis(@network) == network
 
     # A restarted node would survive the reset, which stops nodes by their first PID.

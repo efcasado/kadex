@@ -93,6 +93,13 @@ export function settled(page) {
   });
 }
 
+// Nodes are in place and transitions are over. Messages that arrive meanwhile don't count.
+export async function capture(page, name) {
+  await settled(page);
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map(({ finished }) => finished)));
+  await page.screenshot({ path: `docs/${name}.png`, fullPage: true });
+}
+
 // Any point where the ring is not covered by a node.
 export async function pointOnBand(page, index) {
   await settled(page);
