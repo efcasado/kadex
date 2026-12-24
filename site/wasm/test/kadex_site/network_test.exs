@@ -28,12 +28,45 @@ defmodule KadexSite.NetworkTest do
       refute node.joining
     end
 
-    assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1, request_id: ping}}
-    assert_receive {:kadex_trace, %{kind: "PONG", from: 1, to: 2, request_id: ^ping}}
-    assert_receive {:kadex_trace, %{kind: "FIND_NODE", request_id: query, target_id: _}}
+    assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1, request_id: ping, context: "join"}}
+    assert_receive {:kadex_trace, %{kind: "PONG", from: 1, to: 2, request_id: ^ping, context: nil}}
+    assert_receive {:kadex_trace, %{kind: "FIND_NODE", request_id: query, target_id: _, context: "join"}}
     assert_receive {:kadex_trace, %{kind: "NODES", request_id: ^query, contact_count: _}}
-    assert_receive {:kadex_trace, %{type: "lookup", reason: "join", queries: queries}}
-    assert queries > 0
+    assert_receive {:kadex_trace, %{type: "lookup", key: 2}}
+  end
+
+  test "requests name the operation they serve" do
+    assert %{ok: true} = reset(6)
+    flush_traces()
+
+    assert %{ok: true} = put("city", "Madrid")
+    assert %{"FIND_NODE" => ["put"], "STORE" => ["put"]} = contexts()
+
+    # A missing key makes the lookup ask other nodes.
+    assert %{missing: true} = call(["get", "missing"])
+    assert %{"FIND_VALUE" => ["get"]} = contexts()
+
+    assert %{ok: true} = delete("city")
+    assert %{"FIND_NODE" => ["delete"], "DELETE" => ["delete"]} = contexts()
+  end
+
+  test "refreshes and probes name themselves" do
+    assert %{snapshot: %{nodes: [source, target, _other]}} = reset(3, stale_after: 1)
+    pid = :sys.get_state(@network).nodes[source.key].pid
+    flush_traces()
+
+    # Buckets count as idle once a whole interval has passed since a lookup.
+    :sys.replace_state(pid, fn state ->
+      %{state | last_lookup: Map.new(state.last_lookup, fn {index, at} -> {index, at - 60_000} end)}
+    end)
+
+    send(pid, :refresh)
+    assert_receive {:kadex_trace, %{kind: "FIND_NODE", context: "refresh"}}, 1_000
+
+    assert %{ok: true} = call(["remove_node", target.key])
+    # One of the two nodes left starts twice, and pings the contact that failed.
+    for _ <- 1..3, do: assert(%{missing: true} = call(["get", "missing"]))
+    assert_receive {:kadex_trace, %{kind: "PING", context: "probe"}}, 1_000
   end
 
   test "inspector exposes live non-empty routing buckets" do
@@ -66,21 +99,71 @@ defmodule KadexSite.NetworkTest do
     end
 
     for key <- [2, 3] do
-      assert_receive {:kadex_trace,
-                      %{change: "joined", node: %{key: ^key, joining: false}, bootstrap: 1}},
+      assert_receive {:kadex_trace, %{change: "joined", node: %{key: ^key, joining: false}, bootstrap: 1}},
                      3_000
     end
   end
 
-  test "stopping or resetting a joining node discards its late completion" do
+  test "a stopped or reset node never finishes joining" do
     assert %{ok: true} = reset(1, latency: 100)
     assert %{node: %{key: 2}} = call(["add_node"])
     assert %{ok: true} = call(["remove_node", 2])
+    refute_receive {:kadex_trace, %{change: "joined"}}, 500
+
     assert %{node: %{key: 3}} = call(["add_node"])
-    assert %{snapshot: %{count: 3}} = reset(3)
+    assert %{ok: true} = configure([])
+    refute_receive {:kadex_trace, %{change: "joined"}}, 500
+    assert %{snapshot: %{count: 0}} = call(["snapshot"])
+  end
+
+  # Before and after the stopped node introduces the other one.
+  for {kind, from, to} <- [{"FIND_NODE", 3, 1}, {"NODES", 1, 3}] do
+    test "a node joins through another one if the first stops after #{kind}" do
+      assert %{ok: true} = reset(2, latency: 250)
+      flush_traces()
+      assert %{node: %{key: 3, joining: true}} = call(["add_node"])
+
+      assert_receive {:kadex_trace, %{kind: unquote(kind), from: unquote(from), to: unquote(to)}},
+                     2_000
+
+      assert %{ok: true} = call(["remove_node", 1])
+      assert_receive {:kadex_trace, %{change: "joined", node: %{key: 3}, bootstrap: peer}}, 15_000
+      assert peer == 2
+    end
+  end
+
+  test "the network survives a crash of a joining node" do
+    assert %{ok: true} = reset(1, latency: 250)
+    network = Process.whereis(@network)
+    assert %{node: %{key: 2, joining: true}} = call(["add_node"])
+    assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1}}, 1_000
+
+    Process.exit(:sys.get_state(network).nodes[2].pid, :kill)
+    assert %{snapshot: %{count: 2}} = call(["snapshot"])
+    Process.sleep(200)
+    assert Process.whereis(@network) == network
+
+    # A restarted node would survive the reset, which stops nodes by their first PID.
+    assert %{ok: true} = reset(0)
+    assert DynamicSupervisor.which_children(KadexSite.NodeSupervisor) == []
+  end
+
+  test "the last node left while joining starts the network anew" do
+    assert %{ok: true} = reset(1, latency: 250)
+    assert %{node: %{key: 2, joining: true}} = call(["add_node"])
+    assert_receive {:kadex_trace, %{kind: "PING", from: 2, to: 1}}, 1_000
+    assert %{ok: true} = call(["remove_node", 1])
+
+    await_joined(2)
+    assert %{ok: true, source: 2} = call(["put", "city", "Madrid", 60])
+    assert %{key: 3} = add_and_wait()
+  end
+
+  test "joined nodes stop joining" do
+    assert %{ok: true} = reset(3, refresh: "off")
+    Process.sleep(500)
     flush_traces()
-    refute_receive {:kadex_trace, %{type: "node"}}, 300
-    assert %{snapshot: %{count: 3}} = call(["snapshot"])
+    refute_receive {:kadex_trace, _event}, 5_000
   end
 
   test "joining nodes count towards the limit independently of K" do
@@ -91,7 +174,6 @@ defmodule KadexSite.NetworkTest do
     assert message =~ "32 nodes"
     assert %{ok: true} = call(["remove_node", 32])
     assert %{node: %{key: 33, joining: true}} = call(["add_node"])
-    assert {:error, _} = reset(33)
     assert %{snapshot: %{count: 32}} = call(["snapshot"])
   end
 
@@ -118,7 +200,7 @@ defmodule KadexSite.NetworkTest do
     flush_traces()
 
     for failures <- 1..2 do
-      assert %{missing: true} = call(["get", "missing"])
+      assert {:error, "No other node answered."} = call(["get", "missing"])
 
       assert_receive {:kadex_trace,
                       %{
@@ -188,6 +270,7 @@ defmodule KadexSite.NetworkTest do
 
   test "transport delivers immediately when off and delays packets when enabled" do
     alias KadexSite.Transport
+
     assert {:ok, fast, endpoint} = Transport.open(key: 1, latency: 0)
     assert :ok = Transport.deliver(fast, endpoint, :immediate)
     assert_received {Transport, ^endpoint, :immediate}
@@ -207,7 +290,7 @@ defmodule KadexSite.NetworkTest do
       for {_, node} <- :sys.get_state(@network).nodes do
         store = :sys.get_state(node.pid).store
 
-        assert {:ok, {:value, "Madrid", %Kadex.Store.Expiry{} = expiry}} =
+        assert {:ok, {{:value, "Madrid"}, %Kadex.Store.Expiry{} = expiry}} =
                  store.backend.get(store.backend_state, Kadex.ID.from_key("city"))
 
         expiry.unix_ms
@@ -290,7 +373,6 @@ defmodule KadexSite.NetworkTest do
       for {_key, node} <- nodes do
         settings = :sys.get_state(node.pid)
         assert settings.refresh_interval == if(refresh == "off", do: :infinity, else: refresh)
-        assert is_reference(settings.refresh_timer) == (refresh != "off")
         assert settings.replication_interval == if(repair == "off", do: :infinity, else: repair)
       end
     end
@@ -298,7 +380,7 @@ defmodule KadexSite.NetworkTest do
     assert %{snapshot: %{refresh_ms: 30_000, repair_ms: "off"}} = reset(1)
   end
 
-  test "a repair replaces the copy of a stopped holder and reports it" do
+  test "a repair replaces the copy of a stopped holder" do
     assert %{ok: true} = reset(5, repair: 3_600_000)
     assert %{count: 3} = put("city", "Madrid")
     assert_receive {:kadex_trace, %{type: "operation", id: id}}
@@ -314,13 +396,12 @@ defmodule KadexSite.NetworkTest do
     flush_traces()
 
     pid = :sys.get_state(@network).nodes[holder].pid
-    send(pid, {:timeout, :sys.get_state(pid).replication_timer, :replicate})
+    send(pid, :replicate)
 
-    assert_receive {:kadex_trace,
-                    %{type: "repair", key: ^holder, action: "put", id: ^id, count: 3}},
-                   3_000
+    assert_receive {:kadex_trace, %{kind: "FIND_NODE", from: ^holder, target_id: ^id, context: "repair"}}, 1_000
+    assert_receive {:kadex_trace, %{kind: "STORE", from: ^holder, target_id: ^id, context: "repair"}}, 3_000
 
-    received = Stream.repeatedly(&next_trace/0) |> Enum.take_while(& &1)
+    received = (&next_trace/0) |> Stream.repeatedly() |> Enum.take_while(& &1)
     new = for %{type: "entry", kind: "value", key: key} <- received, key not in holders, do: key
     assert [_replacement] = Enum.uniq(new)
   end
@@ -347,7 +428,7 @@ defmodule KadexSite.NetworkTest do
 
     assert Enum.any?(1..50, fn _round ->
              for node <- nodes.() do
-               send(node.pid, {:timeout, :sys.get_state(node.pid).replication_timer, :replicate})
+               send(node.pid, :replicate)
              end
 
              Process.sleep(50)
@@ -360,7 +441,7 @@ defmodule KadexSite.NetworkTest do
   test "stale after sets how many failures rule a contact out" do
     assert %{snapshot: %{stale_after: 1, nodes: [source, target]}} = reset(2, stale_after: 1)
     assert %{ok: true} = call(["remove_node", target.key])
-    assert %{missing: true} = call(["get", "missing"])
+    assert {:error, "No other node answered."} = call(["get", "missing"])
 
     assert %{inspection: inspection} = call(["inspect", source.key])
     assert %{failures: 1, stale: true} = first_contact(inspection, target.key)
@@ -425,15 +506,28 @@ defmodule KadexSite.NetworkTest do
 
   defp add_and_wait do
     assert %{node: %{key: key, joining: true}} = call(["add_node"])
+    await_joined(key)
+  end
+
+  defp await_joined(key) do
     # Replacements may have to time out several departed contacts during join.
     assert_receive {:kadex_trace, %{change: "joined", node: %{key: ^key} = node}}, 15_000
     node
   end
 
+  # Nodes join one at a time, and the first has nobody to join.
   defp reset(count, opts \\ []) do
+    with %{ok: true} = reply <- configure(opts) do
+      for index <- 1..count//1,
+          do: if(index == 1, do: call(["add_node"]), else: add_and_wait())
+
+      if count == 0, do: reply, else: call(["snapshot"])
+    end
+  end
+
+  defp configure(opts) do
     call([
       "reset",
-      count,
       Keyword.get(opts, :k, 20),
       Keyword.get(opts, :replication_factor, 3),
       Keyword.get(opts, :refresh, 30_000),
@@ -457,6 +551,16 @@ defmodule KadexSite.NetworkTest do
     inspection.buckets
     |> Enum.flat_map(fn bucket -> bucket.contacts ++ bucket.replacements end)
     |> Enum.find(&(&1.key == key))
+  end
+
+  # The contexts of each kind of request since the last flush.
+  defp contexts do
+    (&next_trace/0)
+    |> Stream.repeatedly()
+    |> Enum.take_while(& &1)
+    |> Enum.filter(& &1[:context])
+    |> Enum.group_by(& &1.kind, & &1.context)
+    |> Map.new(fn {kind, contexts} -> {kind, Enum.uniq(contexts)} end)
   end
 
   defp next_trace do

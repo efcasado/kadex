@@ -1,9 +1,12 @@
 import { element } from "./dom.js";
-import { isReply, messageFamily, shortId } from "./ring.js";
+import { messageClass } from "./messages.js";
+import { shortId } from "./ring.js";
 import { describeResult } from "./store.js";
 
-const LOG_SIZE = 6;
-const RESULT_HOLD_MS = 5000;
+const LOG_SIZE = 200;
+// The page slows down with this many rows, so most of them wait in memory
+// until a filter asks for them.
+const HISTORY_SIZE = 2000;
 
 function timestamp(elapsed) {
   const minutes = Math.floor(elapsed / 60000);
@@ -11,160 +14,149 @@ function timestamp(elapsed) {
   return `${String(minutes).padStart(2, "0")}:${seconds.toFixed(3).padStart(6, "0")}`;
 }
 
-function messageDetail(event) {
-  if (event.target_id) return `target ${shortId(event.target_id, 6)}`;
-  if (event.kind === "NODES") return `${event.contact_count} contact${event.contact_count === 1 ? "" : "s"}`;
+export function messageDetail({ kind, target_id, contact_count }) {
+  if (target_id) return `target ${shortId(target_id, 6)}`;
+  if (kind === "NODES") return `${contact_count} contact${contact_count === 1 ? "" : "s"}`;
   return "";
 }
 
-export function operationDetail(action, name, result) {
-  if (result.error) return `${name} · ${result.error}`;
-  if (result.conflict) return `${name} · ${describeResult(action, name, result)}`;
-  if (action === "get") return result.missing ? `${name} · not found` : `${name} = ${result.value}`;
-  const [singular, plural] = action === "put" ? ["copy", "copies"] : ["node", "nodes"];
-  return `${name} · ${result.count} ${result.count === 1 ? singular : plural}`;
+// Why a request was sent, with the key when it serves a store operation.
+export function messageContext(request, nameOf) {
+  if (!request?.context) return "";
+  const name = ["put", "get", "delete", "repair"].includes(request.context) && nameOf(request.target_id);
+  return name ? `${request.context} ${name}` : request.context;
 }
 
-export function createEventLog({ list, announcement, labelForKey, linkToRing, clearHighlight }) {
+export function createEventLog({ list, scroller, announcement, labelForKey, nameOf, linkToRing, clearHighlight }) {
+  // The message or node change behind each row that a filter can hide.
+  const rowEvents = new WeakMap();
+  // Every row, oldest first.
+  let history = [];
+  let shows = () => true;
   let startedAt = performance.now();
-  // The toolbar serializes store commands, even while joins and maintenance run.
-  let pending = null;
-  let latestResult = null;
-  let keepUntil = 0;
 
   function reset() {
-    pending = null;
-    latestResult = null;
+    history = [];
     list.replaceChildren();
+    scroller.scrollTop = 0;
     announcement.textContent = "";
     startedAt = performance.now();
   }
 
-  function publish(row, title) {
-    const now = performance.now();
-    row.querySelector("time").textContent = timestamp(Math.floor(now - startedAt));
-    row.title = title;
-    row.querySelector("button")?.setAttribute("aria-label", `Highlight ${title}`);
-    const focused = row.contains(document.activeElement);
+  // Results and errors always show.
+  function isListed(row) {
+    return !rowEvents.has(row) || shows(rowEvents.get(row));
+  }
+
+  function filter(predicate) {
+    shows = predicate;
+    const rows = history.filter(isListed).slice(-LOG_SIZE).reverse();
+    for (const row of rows) row.classList.remove("is-new");
+    list.replaceChildren(...rows);
+    scroller.scrollTop = 0;
+  }
+
+  function drop(row) {
+    if (row.classList.contains("is-highlighted")) clearHighlight();
+    row.remove();
+  }
+
+  function publish(row) {
+    history.push(row);
+    if (history.length > HISTORY_SIZE) drop(history.shift());
+    if (!isListed(row)) return;
+    row.classList.add("is-new");
     list.prepend(row);
-    if (focused) row.querySelector("button").focus({ preventScroll: true });
-
-    if (list.childElementCount > LOG_SIZE) {
-      let oldest = list.lastElementChild;
-      while (oldest === pending?.row || (oldest === latestResult && now < keepUntil)) {
-        oldest = oldest.previousElementSibling;
-      }
-      if (oldest.classList.contains("is-highlighted")) clearHighlight();
-      oldest.remove();
-    }
+    // Hold older rows still while someone reads them.
+    if (scroller.scrollTop > 0) scroller.scrollTop += row.offsetHeight;
+    if (list.childElementCount > LOG_SIZE) drop(list.lastElementChild);
   }
 
-  function render({ kind, family = "other", keys = [], detail = "", duration, title, request, reply, status }) {
-    const row = element("li", `log-row kind-${family}`);
-    if (status) row.classList.add(status);
-    if (request) row.dataset.request = request;
-    if (reply) row.classList.add("is-reply");
-    row.append(element("time", "log-time"), element("span", "log-kind", kind));
-    if (keys.length) {
-      const route = element("button", "log-route", keys.map(labelForKey).join(" → "));
-      route.type = "button";
-      row.append(route);
-      linkToRing(row, { keys });
-    }
-    row.append(element("span", "log-detail", detail));
-    if (duration != null) row.append(element("span", "log-duration", `${duration} ms`));
-    publish(row, title);
-    return row;
+  function cell(name, content) {
+    const td = element("td", name);
+    td.append(content);
+    return td;
   }
 
-  function announce(row) {
-    latestResult = row;
-    keepUntil = performance.now() + RESULT_HOLD_MS;
-    announcement.textContent = row.title;
+  function highlightButton(text, title) {
+    const button = element("button", "log-highlight", text);
+    button.type = "button";
+    button.setAttribute("aria-label", `Highlight ${title}`);
+    return button;
   }
 
-  function start({ action, name, key }) {
-    const title = `${action.toUpperCase()} via Node ${labelForKey(key)} · ${name} in progress`;
-    const row = render({
-      kind: action, family: "data", keys: [key], detail: `${name} · pending`, title, status: "is-pending",
-    });
-    pending = { row, key };
-    announcement.textContent = title;
-  }
-
-  function finish(action, name, result) {
-    const detail = operationDetail(action, name, result);
-    const status = result.error || result.conflict ? "is-error" : "is-result";
-    const source = labelForKey(pending?.key ?? result.source);
-    const via = source ? ` via Node ${source}` : "";
-    const title = `${action.toUpperCase()}${via} · ${result.error ? detail : describeResult(action, name, result)}`;
-    if (pending) {
-      const { row } = pending;
-      row.classList.replace("is-pending", status);
-      row.querySelector(".log-detail").textContent = detail;
-      publish(row, title);
-      announce(row);
-      pending = null;
-    } else {
-      // Validation can fail before the VM has picked a starting node.
-      const keys = result.source == null ? [] : [result.source];
-      announce(render({ kind: action, family: "data", keys, detail, title, status }));
-    }
-  }
-
-  function error(detail, key) {
-    const keys = key == null ? [] : [key];
-    announce(render({ kind: "error", keys, detail, title: detail, status: "is-error" }));
+  function time() {
+    return cell("log-time", timestamp(Math.floor(performance.now() - startedAt)));
   }
 
   function message(event) {
-    const { kind, from, to, latency, request_id } = event;
+    const { kind, from, to, latency, request_id, request } = event;
     const detail = messageDetail(event);
-    const route = `from Node ${labelForKey(from)} to Node ${labelForKey(to)}`;
-    render({
-      kind: kind.toLowerCase(), family: messageFamily(kind), keys: [from, to], detail,
-      duration: latency, request: request_id, reply: isReply(kind),
-      title: `${kind} ${route}, ${latency} ms in flight${detail ? " · " + detail : ""}`,
-    });
+    const context = messageContext(request, nameOf);
+    const title = [
+      `${kind} from Node ${labelForKey(from)} to Node ${labelForKey(to)}, ${latency} ms in flight`, context, detail,
+    ].filter(Boolean).join(" · ");
+    const row = element("tr", `log-row ${messageClass(event)}`);
+    row.title = title;
+    rowEvents.set(row, event);
+    row.dataset.request = request_id;
+    if (request?.context) row.dataset.context = request.context;
+    row.append(
+      time(),
+      cell("log-kind", highlightButton(kind.toLowerCase(), title)),
+      cell("log-source", labelForKey(from)),
+      cell("log-target", labelForKey(to)),
+      cell("log-context", context),
+      cell("log-detail", detail),
+      cell("log-latency", `${latency} ms`),
+    );
+    linkToRing(row, { keys: [from, to] });
+    publish(row);
   }
 
-  function timeout({ request_id, key, duration }) {
-    const row = list.querySelector(`[data-request="${request_id}"]:not(.is-reply)`);
-    const reason = `timed out after ${duration} ms`;
-    if (!row) {
-      render({ kind: "timeout", keys: [key], duration, title: `Node ${labelForKey(key)} ${reason}`, status: "is-lost" });
-      return;
-    }
+  // Nothing arrives when a request times out, so mark the request itself.
+  function timeout({ request_id, duration }) {
+    const row = history.findLast((row) => row.dataset.request === String(request_id) && !row.classList.contains("is-reply"));
+    if (!row) return;
     row.classList.add("is-lost");
-    row.querySelector(".log-duration").textContent = "timeout";
-    publish(row, `${row.title} · ${reason}`);
+    row.querySelector(".log-latency").textContent = "timeout";
+    row.title += ` · timed out after ${duration} ms`;
+    row.querySelector("button").setAttribute("aria-label", `Highlight ${row.title}`);
   }
 
-  function lookup({ reason, key, queries, duration }) {
-    const refresh = reason === "refresh";
-    const detail = `${queries} ${queries === 1 ? "query" : "queries"}`;
-    render({
-      kind: refresh ? "refresh" : "join_lookup", family: "lookup", keys: [key], detail, duration,
-      title: `${refresh ? "Bucket refresh" : "Join lookup"} · Node ${labelForKey(key)} · ${detail} · ${duration} ms`,
-    });
+  // A row for something other than a message, like a node change or a result.
+  function note(text, { keys = [], failed = false, event } = {}) {
+    const row = element("tr", `log-note${failed ? " is-error" : ""}`);
+    const content = cell("", keys.length ? highlightButton(text, text) : text);
+    // Some layouts hide the time or detail column, so keep those cells separate.
+    content.colSpan = 4;
+    row.append(time(), content, cell("log-detail", ""), cell("log-latency", ""));
+    if (keys.length) linkToRing(row, { keys });
+    if (event) rowEvents.set(row, event);
+    publish(row);
   }
 
-  function repair({ action, name, key, count, duration }) {
-    const detail = operationDetail(action, name, { count });
-    render({
-      kind: "repair", family: "data", keys: [key], detail, duration,
-      title: `Repair by Node ${labelForKey(key)} · ${detail} · ${duration} ms`,
-    });
+  function announce(text, options) {
+    note(text, options);
+    announcement.textContent = text;
   }
 
-  function node({ change, node, bootstrap, error: failure }) {
-    const detail = bootstrap ? `via ${labelForKey(bootstrap)}` : "";
-    const title = `Node ${labelForKey(node.key)} ${change}${detail ? " " + detail : ""}`;
-    const row = render({
-      kind: change, keys: [node.key], detail: failure || detail, title: failure || title,
-      status: failure ? "is-error" : null,
-    });
-    if (failure || change === "stopped") announce(row);
+  function node(event) {
+    const { change, node: { key }, bootstrap } = event;
+    const text = `Node ${labelForKey(key)} ${change}${bootstrap ? ` through ${labelForKey(bootstrap)}` : ""}`;
+    (change === "stopped" ? announce : note)(text, { keys: [key], event });
+  }
+
+  function result(action, name, outcome) {
+    // An operation can fail before a node starts it.
+    const keys = outcome.source ? [outcome.source] : [];
+    const via = keys.map((key) => ` via Node ${labelForKey(key)}`).join("");
+    const failed = Boolean(outcome.error || outcome.conflict);
+    announce(`${action}${via} · ${describeResult(action, name, outcome)}`, { keys, failed });
+  }
+
+  function error(text) {
+    announce(text, { failed: true });
   }
 
   function pair(requestId, on) {
@@ -173,5 +165,5 @@ export function createEventLog({ list, announcement, labelForKey, linkToRing, cl
     }
   }
 
-  return { start, finish, error, message, timeout, lookup, repair, node, pair, reset };
+  return { message, timeout, node, result, error, pair, filter, reset };
 }

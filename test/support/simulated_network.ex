@@ -6,14 +6,9 @@ defmodule Kadex.SimulatedNetwork do
   # its own routing table with its k closest contacts other than the
   # requester.
 
-  alias Kadex.{Contact, ID, RoutingTable}
-
-  # Endpoints are only validated here: the network calls nodes directly.
-  defmodule Transport do
-    @moduledoc false
-
-    def valid_endpoint?(port), do: is_integer(port)
-  end
+  alias Kadex.Contact
+  alias Kadex.ID
+  alias Kadex.RoutingTable
 
   defstruct [:k, contacts: %{}, tables: %{}, dead: MapSet.new()]
 
@@ -23,7 +18,7 @@ defmodule Kadex.SimulatedNetwork do
     contacts =
       ids
       |> Enum.with_index()
-      |> Map.new(fn {id, port} -> {id, Contact.new(id, Transport, port)} end)
+      |> Map.new(fn {id, port} -> {id, Contact.new(id, port)} end)
 
     tables =
       Map.new(ids, fn id ->
@@ -31,7 +26,7 @@ defmodule Kadex.SimulatedNetwork do
           contacts
           |> Map.values()
           |> Enum.sort_by(&:erlang.phash2({seed, id, &1.id}))
-          |> Enum.reduce(RoutingTable.new(id, k: k), &RoutingTable.upsert(&2, &1))
+          |> Enum.reduce(RoutingTable.new(id, k: k, stale_after: 5, failure_window: 0), &RoutingTable.upsert(&2, &1))
 
         {id, table}
       end)

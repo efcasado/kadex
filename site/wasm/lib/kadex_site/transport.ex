@@ -4,8 +4,7 @@ defmodule KadexSite.Transport do
   @behaviour Kadex.Transport
 
   @impl true
-  def valid_endpoint?({key, pid}) when is_integer(key) and is_pid(pid),
-    do: node(pid) == node()
+  def valid_endpoint?({key, pid}) when is_integer(key) and is_pid(pid), do: node(pid) == node()
 
   def valid_endpoint?(_endpoint), do: false
 
@@ -15,11 +14,11 @@ defmodule KadexSite.Transport do
     key = Keyword.fetch!(opts, :key)
     latency = Keyword.fetch!(opts, :latency)
 
-    unless is_integer(key) and key > 0 do
+    if !(is_integer(key) and key > 0) do
       raise ArgumentError, "expected a positive node key"
     end
 
-    unless is_integer(latency) and latency >= 0 do
+    if !(is_integer(latency) and latency >= 0) do
       raise ArgumentError, "expected a non-negative latency in milliseconds"
     end
 

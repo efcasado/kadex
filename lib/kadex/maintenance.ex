@@ -1,0 +1,72 @@
+defmodule Kadex.Maintenance do
+  @moduledoc false
+
+  # What a node does on its own timers and before it stops. Each function runs
+  # in a task the node starts, and returns when its round is over.
+
+  alias Kadex.Operation
+  alias Kadex.Server
+
+  # A lookup that reaches a dead node waits for a request timeout, so
+  # sending one entry at a time would crawl just when nodes leave.
+  @concurrent_entries 10
+  # Ends a run whose callback hangs. A join in a large network with many dead
+  # nodes can take more than a minute.
+  @bootstrap_limit 120_000
+
+  # Joins through each peer the callback returns. A watchdog kills the
+  # calling process at the limit, since the callback may trap exits.
+  def bootstrap(pid, callback, limit \\ @bootstrap_limit) do
+    {:ok, watchdog} = :timer.apply_after(limit, __MODULE__, :stop_bootstrap, [self(), limit])
+
+    try do
+      Enum.each(call(callback), &Kadex.join(pid, &1))
+    after
+      :timer.cancel(watchdog)
+    end
+  end
+
+  # Does nothing for a run that was killed before the limit.
+  def stop_bootstrap(run, limit) do
+    if Process.alive?(run) do
+      :logger.warning("Kadex stopped a bootstrap run after #{limit} ms")
+      Process.exit(run, :kill)
+    end
+  end
+
+  defp call({module, fun, args}), do: apply(module, fun, args)
+  defp call(callback), do: callback.()
+
+  # Looks up a random identifier in every bucket that no lookup has used for
+  # a refresh interval, one at a time, farthest first.
+  def refresh(pid) do
+    if target = Server.refresh_target(pid) do
+      local = Server.info(pid)
+      Operation.find_node(local, target, Operation.lookup_timeout(local.request_timeout), :refresh)
+      refresh(pid)
+    end
+  end
+
+  # Sends every entry the node holds to the nodes closest to its key. Entries
+  # keep their own deadlines.
+  def repair(pid), do: send_entries(pid, &Operation.repair/4)
+
+  # The same for a node that is about to stop, which leaves itself out.
+  def handoff(pid), do: send_entries(pid, &Operation.handoff/4)
+
+  defp send_entries(pid, send_entry) do
+    local = Server.info(pid)
+    timeout = Operation.write_timeout(local.request_timeout)
+
+    pid
+    |> Server.keys()
+    |> Task.async_stream(
+      fn key ->
+        with {:ok, entry} <- Server.entry(pid, key), do: send_entry.(local, key, entry, timeout)
+      end,
+      max_concurrency: @concurrent_entries,
+      timeout: :infinity
+    )
+    |> Stream.run()
+  end
+end

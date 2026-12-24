@@ -33,7 +33,9 @@ defmodule Kadex.MixProject do
     [
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
+      {:nimble_options, "~> 1.1"},
       {:stream_data, "~> 1.4", only: [:dev, :test]},
+      {:styler, "~> 1.12", only: [:dev, :test], runtime: false},
       {:telemetry, ">= 1.4.3 and < 2.0.0"}
     ]
   end
@@ -62,6 +64,8 @@ defmodule Kadex.MixProject do
       extras: [
         "README.md",
         "guides/how-kadex-works.md",
+        "guides/phoenix.md",
+        "guides/transports.md",
         "guides/telemetry.md",
         "CHANGELOG.md",
         "CONTRIBUTING.md"
@@ -71,11 +75,11 @@ defmodule Kadex.MixProject do
         "Building blocks": [
           Kadex.ID,
           Kadex.Contact,
-          Kadex.RoutingTable,
-          Kadex.Lookup
+          Kadex.RoutingTable
         ],
         Transports: [
           Kadex.Transport,
+          Kadex.Transport.DistributedErlang,
           Kadex.Transport.LocalProcess,
           Kadex.Transport.UDP,
           Kadex.Message

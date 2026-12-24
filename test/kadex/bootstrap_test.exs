@@ -3,8 +3,12 @@ defmodule Kadex.BootstrapTest do
 
   import ExUnit.CaptureLog
 
-  alias Kadex.{ID, LossyTransport}
-  alias Kadex.Transport.{LocalProcess, UDP}
+  alias Kadex.ID
+  alias Kadex.LossyTransport
+  alias Kadex.Maintenance
+  alias Kadex.RoutingTable
+  alias Kadex.Transport.LocalProcess
+  alias Kadex.Transport.UDP
 
   # Crashed runs and killed nodes log errors.
   @moduletag :capture_log
@@ -36,9 +40,7 @@ defmodule Kadex.BootstrapTest do
     register(peers, [peer])
     name = __MODULE__.Restarted
 
-    start_supervised!(
-      {Kadex, name: name, transport: LocalProcess, bootstrap: fn -> list(peers) end}
-    )
+    start_supervised!({Kadex, name: name, transport: LocalProcess, bootstrap: fn -> list(peers) end})
 
     eventually(fn -> knows?(name, peer) end)
 
@@ -50,13 +52,13 @@ defmodule Kadex.BootstrapTest do
     end)
   end
 
-  test "joins every endpoint, past its own and dead ones", %{peers: peers} do
+  test "joins every endpoint or contact, past its own and dead ones", %{peers: peers} do
     dead = start_node()
     GenServer.stop(dead)
     [first, second] = [start_node(), start_node()]
     node = start_node(bootstrap: fn -> list(peers) end)
 
-    register(peers, [node, dead, first, second])
+    register(peers, [node, dead, first, Kadex.contact(second)])
     eventually(fn -> knows?(node, first) and knows?(node, second) end)
   end
 
@@ -120,26 +122,65 @@ defmodule Kadex.BootstrapTest do
     assert Process.alive?(node)
   end
 
-  test "answers peers while a callback hangs, and stops it at the limit" do
-    peer = start_node()
+  test "answers peers while a callback hangs" do
+    {node, _run} = start_hanging_node()
+    assert {:ok, _contact} = Kadex.ping(start_node(), node)
+  end
+
+  test "runs again after a run is killed" do
     {node, run} = start_hanging_node()
-    assert {:ok, _contact} = Kadex.ping(peer, node)
-
-    timer = :sys.get_state(node).bootstrap_timer
-    assert :erlang.read_timer(timer) in 1..120_000
-
-    log =
-      capture_log(fn ->
-        send(node, {:timeout, timer, :bootstrap_limit})
-        assert_receive {:run, next_run} when next_run != run, 1_000
-      end)
-
-    assert log =~ "stopped a bootstrap run"
-    refute Process.alive?(run)
+    Process.exit(run, :kill)
+    assert_receive {:run, next_run} when next_run != run, 1_000
     assert Process.alive?(node)
   end
 
+  test "stops a callback that hangs at the limit, even if it traps exits" do
+    node = start_node()
+
+    hang = fn ->
+      Process.flag(:trap_exit, true)
+      Process.sleep(:infinity)
+    end
+
+    log =
+      capture_log(fn ->
+        {run, monitor} = spawn_monitor(fn -> Maintenance.bootstrap(node, hang, 20) end)
+        assert_receive {:DOWN, ^monitor, :process, ^run, :killed}, 1_000
+      end)
+
+    assert log =~ "stopped a bootstrap run after 20 ms"
+  end
+
+  test "ignores a stray bootstrap message without a callback" do
+    node = start_node(bootstrap: nil)
+    send(node, :bootstrap)
+    assert :sys.get_state(node).jobs == %{}
+  end
+
   test "waits for the interval, give or take a quarter, between runs" do
+    test = self()
+
+    start_node(
+      bootstrap_interval: 400,
+      bootstrap: fn ->
+        send(test, {:run, System.monotonic_time(:millisecond)})
+        []
+      end
+    )
+
+    times =
+      for _run <- 1..5 do
+        assert_receive {:run, time}, 2_000
+        time
+      end
+
+    waits = Enum.zip_with(tl(times), times, &(&1 - &2))
+    # 300 to 500 ms, with some slack for a busy machine.
+    assert Enum.min(waits) >= 250
+    assert Enum.sum(waits) / length(waits) < 600
+  end
+
+  test "tries again sooner while it knows nobody", %{peers: peers} do
     test = self()
 
     node =
@@ -147,13 +188,18 @@ defmodule Kadex.BootstrapTest do
         bootstrap_interval: 60_000,
         bootstrap: fn ->
           send(test, :run)
-          []
+          list(peers)
         end
       )
 
-    assert_receive :run, 1_000
-    eventually(fn -> :sys.get_state(node).bootstrap_run == nil end)
-    assert :erlang.read_timer(:sys.get_state(node).bootstrap_timer) in 44_000..75_000
+    for _run <- 1..2, do: assert_receive(:run, 2_000)
+
+    register(peers, [start_node()])
+    eventually(fn -> contacts(node) != [] and :sys.get_state(node).jobs == %{} end)
+
+    # Back to the interval, 45 to 75 seconds, once the run has ended.
+    flush_runs()
+    refute_receive :run, 1_500
   end
 
   test "a run ends with its node" do
@@ -177,8 +223,7 @@ defmodule Kadex.BootstrapTest do
     nodes =
       for seed <- 1..6 do
         start_node(
-          transport: LossyTransport,
-          transport_opts: [loss: 0.1, seed: seed],
+          transport: {LossyTransport, loss: 0.1, seed: seed},
           bootstrap: fn -> pick([list(peers)]) end
         )
       end
@@ -220,7 +265,6 @@ defmodule Kadex.BootstrapTest do
     node =
       start_node(
         bootstrap: fn ->
-          Process.flag(:trap_exit, true)
           send(test, {:run, self()})
           Process.sleep(:infinity)
         end
@@ -230,11 +274,15 @@ defmodule Kadex.BootstrapTest do
     {node, run}
   end
 
-  defp contacts(node) do
-    for {_index, contacts, _waiting} <- Kadex.RoutingTable.buckets(Kadex.routing_table(node)),
-        contact <- contacts,
-        do: contact
+  defp flush_runs do
+    receive do
+      :run -> flush_runs()
+    after
+      0 -> :ok
+    end
   end
+
+  defp contacts(node), do: node |> Kadex.routing_table() |> RoutingTable.contacts()
 
   defp knows?(node, peer), do: Kadex.contact(peer) in contacts(node)
 

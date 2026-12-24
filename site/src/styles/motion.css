@@ -10,13 +10,9 @@
   100% { transform: scale(1); }
 }
 
-@keyframes ghost-in {
-  from { opacity: 1; }
-  to { opacity: 0.4; }
-}
-
 @keyframes send {
-  0% { fill: #fff; }
+  /* Dark enough to keep the node's label readable. */
+  0% { fill: color-mix(in srgb, var(--kind) 40%, #151a2a); }
   100% { fill: #151a2a; }
 }
 
@@ -32,22 +28,6 @@
 @keyframes log-in {
   from { opacity: 0; background: color-mix(in srgb, var(--kind, #fff) 16%, transparent); }
   to { opacity: 1; }
-}
-
-@keyframes rise-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: none; }
-}
-
-@keyframes row-update {
-  0% { background: color-mix(in srgb, var(--bucket) 18%, transparent); }
-  100% { background: rgb(255 255 255 / 2%); }
-}
-
-@keyframes chip-new {
-  0% { box-shadow: 0 0 0 0 var(--bucket); transform: scale(0.85); }
-  40% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--bucket) 30%, transparent); transform: scale(1.04); }
-  100% { box-shadow: 0 0 0 0 transparent; transform: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

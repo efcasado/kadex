@@ -1,10 +1,8 @@
 import { test, expect } from "@playwright/test";
-import { boot, bootSettled } from "./helpers.js";
+import { boot, bootSettled, nodeId, pointOnBand, settled } from "./helpers.js";
 
 test("boots with the default cluster and layout", async ({ page }) => {
   await boot(page);
-  // The log keeps six events, so check for joins before later ones replace them.
-  await expect(page.locator("#log")).toContainText("join_lookup", { timeout: 30_000 });
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
 
   await expect(page.locator(".hero")).toHaveCount(0);
@@ -32,11 +30,12 @@ test("boots with the default cluster and layout", async ({ page }) => {
   const latency = page.locator("#cluster-latency");
   const toggleSettings = page.locator("#toggle-settings");
 
+  await expect(page.locator("#cluster-settings")).toBeHidden();
+  await toggleSettings.click();
   await expect(refresh).toBeVisible();
   await expect(refresh).toHaveValue("30000");
   await expect(repair).toHaveValue("15000");
   await expect(page.locator("#cluster-stale-after")).toHaveValue("2");
-  await expect(toggleSettings).toBeHidden();
   await expect(latency).toHaveValue("500");
   await expect(k).toHaveValue("20");
   await expect(replicas).toHaveValue("3");
@@ -44,11 +43,17 @@ test("boots with the default cluster and layout", async ({ page }) => {
   await expect(ttl).toHaveValue("86400");
   await expect(page.locator("#boot-message")).toBeHidden();
   await expect(page.locator(".node")).toHaveCount(5);
-  await expect(page.locator("#log .log-row")).toHaveCount(6);
+  await expect(page.locator("#log .log-note", { hasText: "started" })).toHaveCount(5);
+  await expect(page.locator('#log .log-row[data-context="join"]').first()).toBeAttached();
 });
 
 test("layout holds across viewport sizes", async ({ page }) => {
   await bootSettled(page);
+  // Playwright can scroll to click a node, because ripples change its size.
+  const placeOnPage = (selector) => page.locator(selector).evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x: x + window.scrollX, y: y + window.scrollY, width, height };
+  });
   const firstNode = page.locator('.node[data-key="1"]');
   const toggleSettings = page.locator("#toggle-settings");
 
@@ -66,20 +71,27 @@ test("layout holds across viewport sizes", async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const ring = await page.locator(".stage").boundingBox();
     const bar = await page.locator(".stage-bar").boundingBox();
-    const events = await page.locator(".log-panel").boundingBox();
+    const events = await placeOnPage(".log-panel");
     const list = await page.locator("#log").boundingBox();
-    const canvas = await page.locator(".stage-canvas").boundingBox();
-    if (width === 1440) expect(canvas.width).toBeGreaterThan(700);
-    if (width > 800) expect((await page.locator("#store-key").boundingBox()).width).toBeGreaterThan(200);
+    const canvas = await placeOnPage(".stage-canvas");
+    if (width === 1440) expect(canvas.width).toBeGreaterThan(600);
+    if (width > 800) expect((await page.locator("#store-key").boundingBox()).width).toBeGreaterThan(150);
     expect(list.y + 26).toBeLessThanOrEqual(height);
     const legend = await page.locator(".legend").boundingBox();
-    expect(legend.height).toBeLessThan(24);
-    expect(events.y).toBeGreaterThanOrEqual(ring.y + ring.height);
-    for (const box of [events, list]) {
-      expect(box.x).toBe(bar.x);
-      expect(box.width).toBe(bar.width);
+    expect(legend.height).toBeLessThan(width <= 560 ? 56 : 28);
+    expect(list.width).toBe(events.width);
+    if (width > 1100) {
+      expect(events.x).toBeGreaterThan(ring.x + ring.width);
+      expect(events.x + events.width).toBeCloseTo(bar.x + bar.width, 0);
+      expect(events.y + events.height).toBeCloseTo(ring.y + ring.height, 0);
+      const footer = await page.locator(".site-footer").boundingBox();
+      expect(footer.y + footer.height, `footer at ${width}px`).toBeCloseTo(height, 0);
+    } else {
+      expect(events.y).toBeGreaterThanOrEqual(ring.y + ring.height);
+      expect(events.x).toBe(bar.x);
+      expect(events.width).toBe(bar.width);
     }
-    const heights = await page.locator(".stage-bar .button:visible, .metrics select:visible").evaluateAll((buttons) =>
+    const heights = await page.locator(".stage-bar .button:visible").evaluateAll((buttons) =>
       buttons.map((button) => button.offsetHeight),
     );
     expect(new Set(heights).size).toBe(1);
@@ -95,17 +107,14 @@ test("layout holds across viewport sizes", async ({ page }) => {
       expect(field.y).toBeGreaterThan(actions.y + actions.height);
     }
     await firstNode.click();
-    const table = await page.locator("#inspector").boundingBox();
-    const inspectedCanvas = await page.locator(".stage-canvas").boundingBox();
-    const track = await page.locator(".ring-track").boundingBox();
+    await expect(page.locator(".band").first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    if (width > 1100) {
-      expect(table.x + table.width).toBeLessThan(track.x);
-      expect((await page.locator(".log-panel").boundingBox()).y - inspectedCanvas.y).toBe(events.y - canvas.y);
-    } else {
-      expect(table.y, `inspector at ${width}px`).toBeGreaterThanOrEqual(inspectedCanvas.y + inspectedCanvas.height);
-    }
-    await page.locator("#close-inspector").click();
+    // Selecting a node changes the ring and nothing around it.
+    expect(await placeOnPage(".stage-canvas")).toEqual(canvas);
+    expect(await placeOnPage(".log-panel")).toEqual(events);
+    await settled(page);
+    await firstNode.click();
+    await settled(page);
   }
 });
 
@@ -115,6 +124,7 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
   const live = page.locator(".node:not(.is-ghost)");
   const joining = page.locator(".node.is-joining");
   await expect(add).toBeEnabled({ timeout: 90_000 });
+  await page.locator("#toggle-settings").click();
   await page.locator("#cluster-refresh").selectOption("off");
   await page.locator("#cluster-latency").selectOption("50");
   await page.locator("#reset").click();
@@ -125,15 +135,24 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
   await page.locator("#run").click();
   await expect(page.locator("#announcement")).toContainText("stored", { timeout: 15_000 });
 
+  const overlaps = () => live.locator(".node-core").evaluateAll((cores) => {
+    const circles = cores.map((core) => core.getBoundingClientRect());
+    return circles.some((a, i) => circles.slice(i + 1).some((b) =>
+      Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2) < (a.width + b.width) / 2,
+    ));
+  });
+  const covered = () => live.evaluateAll((nodes) => nodes.filter((node) => {
+    const { x, y, width, height } = node.querySelector(".node-core").getBoundingClientRect();
+    return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".node") !== node;
+  }).map((node) => node.dataset.key));
+
+  await page.locator("#show-ring").click();
+  await settled(page);
+
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
-    const overlap = await live.locator(".node-core").evaluateAll((cores) => {
-      const circles = cores.map((core) => core.getBoundingClientRect());
-      return circles.some((a, i) => circles.slice(i + 1).some((b) =>
-        Math.hypot(a.x - b.x, a.y - b.y) < (a.width + b.width) / 2,
-      ));
-    });
-    expect(overlap, `node overlap at ${width}px`).toBe(false);
+    await settled(page);
+    expect(await overlaps(), `node overlap at ${width}px`).toBe(false);
     const misses = await live.evaluateAll((nodes) => nodes.filter((node) => {
       const hit = node.querySelector(".node-hit");
       const matrix = hit.getScreenCTM();
@@ -145,16 +164,36 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
     expect(misses, `tap targets at ${width}px`).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     if (process.env.CAPTURE === "1" && width !== 320) {
-      if (width === 1440) await page.locator('.node[data-key="1"]').click();
-      await page.waitForTimeout(800);
+      await page.locator('.node[data-key="1"]').click();
+      await page.waitForTimeout(1200);
       const view = width === 1440 ? "desktop" : "mobile";
       await page.screenshot({ path: `docs/playground-32-${view}.png`, fullPage: true });
-      if (width === 1440) await page.locator("#close-inspector").click();
+      await page.locator('.node[data-key="1"]').click();
+      await settled(page);
     }
+  }
+
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    // Node 17 has a neighbor on the innermost ring.
+    for (const [key, rings] of [[1, 5], [17, 6]]) {
+      await settled(page);
+      await page.locator(`.node[data-key="${key}"]`).click();
+      await expect(page.locator(".band.is-filled").first()).toBeVisible();
+      await expect(page.locator(".band")).toHaveCount(rings);
+      for (let index = 0; index < rings; index += 1) {
+        expect(await pointOnBand(page, index), `bucket ${index} of node ${key} at ${width}px`).not.toBeNull();
+      }
+      expect(await overlaps(), `overlap around node ${key} at ${width}px`).toBe(false);
+      expect(await covered(), `tap targets around node ${key} at ${width}px`).toEqual([]);
+      await page.locator(`.node[data-key="${key}"]`).click();
+    }
+    await settled(page);
   }
 
   for (const width of [320, 430, 480]) {
     await page.setViewportSize({ width, height: 800 });
+    await settled(page);
     await page.locator("#toggle-settings").click();
     const panel = await page.locator("#cluster-settings").boundingBox();
     const top = await live.locator(".node-core").evaluateAll((cores) =>
@@ -166,18 +205,24 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
 
   await page.setViewportSize({ width: 320, height: 800 });
   const first = page.locator('.node[data-key="1"]');
-  const original = (await first.locator("title").textContent()).split(" · ")[1];
+  const original = await nodeId(page, 1);
   for (const key of [1, 2, 3]) {
+    await settled(page);
     await page.locator(`.node[data-key="${key}"]`).click();
-    await page.locator("#remove-node").click();
+    await page.locator("#stop-node").click();
     await add.click();
   }
   await expect(joining).toHaveCount(0, { timeout: 30_000 });
   await expect(first).toHaveCount(0);
   await expect(live).toHaveCount(32);
-  await page.locator('.node[data-key="35"]').click();
-  const replacement = await page.locator("#inspector-id").getAttribute("title");
+  const replacement = await nodeId(page, 35);
   expect(replacement.slice(0, 2)).toBe(original.slice(0, 2));
   expect(replacement).not.toBe(original);
+  // The nodes that took over a position still differ from the stopped ones.
+  await page.locator('.node[data-key="5"]').click();
+  await expect(page.locator(".node.is-ghost")).not.toHaveCount(0);
+  await expect(page.locator('.node.is-contact.is-ghost[data-key="1"]')).toBeVisible();
+  const labels = await page.locator(".node-label").allTextContents();
+  expect(new Set(labels).size).toBe(labels.length);
   await expect(page.locator("#playground")).not.toContainText("undefined");
 });

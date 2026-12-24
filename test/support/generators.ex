@@ -24,30 +24,30 @@ defmodule Kadex.Generators do
     one_of([
       bind(header, fn {request_id, from} ->
         map(member_of([:ping, :pong, :exists, :deleted, :refused]), fn type ->
-          {type, request_id, from}
+          {request_id, from, type}
         end)
       end),
       map(tuple({member_of([:find_node, :find_value]), header, id()}), fn
-        {type, {request_id, from}, target} -> {type, request_id, from, target}
+        {type, {request_id, from}, target} -> {request_id, from, {type, target}}
       end),
       map(tuple({header, binary()}), fn {{request_id, from}, value} ->
-        {:value, request_id, from, value}
+        {request_id, from, {:value, value}}
       end),
       map(tuple({header, udp_contacts()}), fn {{request_id, from}, contacts} ->
-        {:nodes, request_id, from, contacts}
+        {request_id, from, {:nodes, contacts}}
       end),
       map(tuple({header, deadline}), fn {{request_id, from}, time} ->
-        {:accepted, request_id, from, time}
+        {request_id, from, {:accepted, time}}
       end),
       map(
         tuple({header, id(), deadline, binary()}),
         fn {{request_id, from}, key, deadline, value} ->
-          {:store, request_id, from, key, deadline, value}
+          {request_id, from, {:store, key, deadline, value}}
         end
       ),
       map(
         tuple({header, id(), deadline}),
-        fn {{request_id, from}, key, deadline} -> {:delete, request_id, from, key, deadline} end
+        fn {{request_id, from}, key, deadline} -> {request_id, from, {:delete, key, deadline}} end
       )
     ])
   end
@@ -119,9 +119,7 @@ defmodule Kadex.Generators do
   def routing_commands(local_id, k) do
     gen all indexes <- list_of(distinct_shared_bits(), length: 1..2),
             contact_ids <-
-              unshrinkable(
-                list_of(id_in_one_of(local_id, indexes), length: (2 * k + 1)..(3 * k + 4))
-              ),
+              unshrinkable(list_of(id_in_one_of(local_id, indexes), length: (2 * k + 1)..(3 * k + 4))),
             commands <- list_of(routing_command([local_id | contact_ids]), length: 1..60) do
       commands
     end

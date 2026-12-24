@@ -7,7 +7,10 @@
 
 <img src="assets/logo/kadex-icon.svg" alt="Kadex logo" width="96">
 
-Kadex is a Kademlia distributed hash table library for Elixir.
+Kadex is a distributed hash table for Elixir, based on the
+[Kademlia paper](https://pdos.csail.mit.edu/~petar/papers/maymounkov-kademlia-lncs.pdf).
+It spreads expiring values across a network of nodes, with no central server.
+See [how it works](guides/how-kadex-works.md).
 
 > [!WARNING]
 > Kadex is a work in progress. Its public API is likely to break before it
@@ -27,140 +30,81 @@ end
 
 ## Usage
 
-Run a node under your application's supervisor, with a `:bootstrap` function
-that returns endpoints to join through:
+### In your application
 
 ```elixir
-# This machine's address, as listed in DNS:
-ip = {192, 168, 1, 10}
-
 children = [
-  {Kadex,
-   name: MyApp.DHT,
-   transport: Kadex.Transport.UDP,
-   transport_opts: [host: ip, port: 4040],
-   bootstrap: {MyApp.Peers, :endpoints, [ip]}}
+  {Kadex, name: MyApp.DHT}
 ]
 
-defmodule MyApp.Peers do
-  # Join through one random peer listed in DNS.
-  def endpoints(own_ip) do
-    ips = :inet_res.lookup(~c"myapp.internal", :in, :a) -- [own_ip]
-    for ip <- Enum.take_random(ips, 1), do: {ip, 4040}
-  end
-end
+Supervisor.start_link(children, strategy: :one_for_one)
 ```
 
-The node calls the function when it starts and then every
-`:bootstrap_interval`, 30 seconds by default. So it finds peers that start
-later, joins again after a restart, and heals after a network split. Each
-endpoint costs a full join on every run, so return few, picked at random.
-The supervisor doesn't wait for the first run, so a node may still be alone
-just after it starts.
-Without `:bootstrap`, call `Kadex.join/3` yourself.
+Nodes with the same name find each other once your Erlang nodes are connected.
 
-```elixir
-# Find the contacts closest to a target identifier, nearest first:
-contacts = Kadex.find_node(MyApp.DHT, target_id)
+### Storing values
 
-# Values live on the nodes closest to their key, and expire unless the
-# publisher puts them again:
-key = Kadex.ID.from_key("users/42/avatar")
-{:ok, _count} = Kadex.put(MyApp.DHT, key, avatar_url, ttl: :timer.hours(1))
-{:ok, ^avatar_url} = Kadex.get(MyApp.DHT, key)
-{:ok, _count} = Kadex.delete(MyApp.DHT, key)
-```
+| Function | Description |
+| --- | --- |
+| `Kadex.put/4` | Stores a binary on the nodes closest to its key. It expires after `:ttl`, 24 hours by default |
+| `Kadex.get/3` | Finds a value from any node |
+| `Kadex.delete/3` | Deletes a value, best effort, and blocks its key until the delete's own `:ttl` passes |
 
-Endpoints are transport-specific. `Kadex.Transport.LocalProcess`
-uses PIDs to connect nodes in the same VM, and `Kadex.Transport.UDP` uses
-`{ip_address, port}` endpoints to connect nodes over IPv4 or IPv6, one
-family per network.
+`Kadex.ID.from_key/1` turns any binary into a key. Values can't be changed
+while they live, but putting the same value again extends its life.
 
-By default, writes target `k` copies. Set `replication_factor: 3` on each
-node to target three copies while keeping the default lookup width of 20.
-[A value's life](guides/how-kadex-works.md#values) explains how puts, gets
-and deletes travel, and what a delete can and cannot reach.
+### Configuration
+
+Pass options next to `:name`. These are the main ones. `:transport` and `:store`
+take a module, or `{module, opts}` to set its options:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `:transport` | `Kadex.Transport.DistributedErlang` | How nodes [exchange messages](guides/transports.md). UDP is also included |
+| `:bootstrap` | the transport's own, if any | Function that returns the endpoints or contacts to join through. Only the default transport has its own |
+| `:k` | `20` | Contacts per routing table bucket and per lookup. A higher `:k` survives more failures, at the cost of more traffic |
+| `:replication_factor` | `:k` | Copies of each value, up to `:k` |
+| `:replication_interval` | `:infinity` | How often nodes replace lost copies. Off by default |
+| `:max_value_size` | `1_000` | Largest value, in bytes |
+| `:max_values` | `10_000` | Most entries a node holds, deletes included. A full node may evict values |
+| `:store` | `Kadex.Store.Map` | Where a node keeps its values. In memory by default |
+
+The defaults suit large networks. For small clusters and rolling deploys,
+start from [these settings](guides/phoenix.md). `Kadex.start_link/1`
+documents every option.
 
 ### Local cluster
 
-Use the same API to run a whole network in one VM, for example in a test or an
-IEx session:
+Run a whole network in one IEx session:
 
 ```elixir
-alias Kadex.Transport.LocalProcess
+start_node = fn ->
+  {:ok, node} = Kadex.start_link(transport: Kadex.Transport.LocalProcess)
+  node
+end
 
-node_count = 100
+# Start a cluster of 50 nodes.
+[seed | peers] = for _ <- 1..50, do: start_node.()
+contact = Kadex.contact(seed)
+Enum.each(peers, &Kadex.join(&1, contact))
 
-nodes =
-  for _ <- 1..node_count do
-    {:ok, node} = Kadex.start_link(transport: LocalProcess)
-    node
-  end
+# Bootstrap a new node through an existing one.
+node = start_node.()
+Kadex.join(node, contact)
+#=> :ok
 
-Enum.each(nodes, fn node ->
-  bootstrap = Enum.random(nodes -- [node])
-  contact = Kadex.contact(bootstrap)
-  :ok = Kadex.join(node, contact.endpoint)
-end)
+# Store a value on the 20 nodes closest to its key.
+key = Kadex.ID.from_key("users/42/name")
+Kadex.put(node, key, "Ada", ttl: :timer.hours(1))
+#=> {:ok, 20}
 
-requester = Enum.random(nodes)
-target = Kadex.ID.new()
-contacts = Kadex.find_node(requester, target)
-```
-
-Every node joins through a random peer, and the final lookup returns the
-closest contacts found for an arbitrary identifier.
-
-### Over UDP
-
-`Kadex.Transport.UDP` binds to loopback and an ephemeral port by default.
-Bind to an address your peers can reach when running across machines:
-
-```elixir
-{:ok, node} =
-  Kadex.start_link(
-    transport: Kadex.Transport.UDP,
-    transport_opts: [host: {192, 168, 1, 10}, port: 4040]
-  )
-
-Kadex.contact(node).endpoint
-# => {{192, 168, 1, 10}, 4040}
-```
-
-To bind to `{0, 0, 0, 0}` instead, set `:advertised_host` to the address your
-peers can reach.
-
-See `Kadex.Transport.UDP` for the wire format. Malformed datagrams are
-ignored.
-
-## Guides
-
-- [How Kadex works](guides/how-kadex-works.md) follows a node through its
-  life and explains where Kadex departs from the Kademlia paper.
-- [Telemetry](guides/telemetry.md) shows how to time a lookup and lists all six
-  events.
-
-## Development
-
-Install [mise](https://mise.jdx.dev/). Tool versions are defined in
-[mise.toml](https://github.com/efcasado/kadex/blob/main/mise.toml).
-
-```sh
-mise install
-mise setup
-mise test
-```
-
-Run all checks with:
-
-```sh
-mise check
-```
-
-Generate the documentation with:
-
-```sh
-mise docs
+# Read and delete it from any other node.
+Kadex.get(seed, key)
+#=> {:ok, "Ada"}
+Kadex.delete(seed, key)
+#=> {:ok, 20}
+Kadex.get(node, key)
+#=> {:error, :not_found}
 ```
 
 ## Contributing
@@ -169,4 +113,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Distributed under the MIT License. See [LICENSE](https://github.com/efcasado/kadex/blob/main/LICENSE) for details.
+[MIT](https://github.com/efcasado/kadex/blob/main/LICENSE)

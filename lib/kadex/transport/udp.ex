@@ -12,7 +12,8 @@ defmodule Kadex.Transport.UDP do
   process owns the socket. Bind to an address your peers can reach, or bind to
   a wildcard address and advertise the one they can reach:
 
-      transport_opts: [host: {0, 0, 0, 0}, port: 4040, advertised_host: {192, 168, 1, 10}]
+      transport:
+        {Kadex.Transport.UDP, host: {0, 0, 0, 0}, port: 4040, advertised_host: {192, 168, 1, 10}}
 
   The advertised address is the one in `Kadex.contact/1`. It must also be the one
   the node's datagrams come from: peers learn that address when they hear from
@@ -176,9 +177,9 @@ defmodule Kadex.Transport.UDP do
     end
   end
 
-  defp reachable({:nodes, request_id, from, pairs}, state) do
+  defp reachable({request_id, from, {:nodes, pairs}}, state) do
     pairs = Enum.filter(pairs, fn {_id, {address, _port}} -> family?(address, state) end)
-    {:nodes, request_id, from, pairs}
+    {request_id, from, {:nodes, pairs}}
   end
 
   defp reachable(message, _state), do: message
@@ -187,15 +188,15 @@ defmodule Kadex.Transport.UDP do
   defp family?(address, %{family: :inet6}), do: tuple_size(address) == 8
 
   defp validate_open!(host, port, advertised_host) do
-    unless host in @wildcard_hosts or unicast?(host) do
+    if !(host in @wildcard_hosts or unicast?(host)) do
       raise ArgumentError, "expected :host to be a unicast or wildcard address tuple"
     end
 
-    unless is_integer(port) and port in 0..65_535 do
+    if !(is_integer(port) and port in 0..65_535) do
       raise ArgumentError, "expected :port to be an integer from 0 to 65535"
     end
 
-    unless unicast?(advertised_host) and tuple_size(advertised_host) == tuple_size(host) do
+    if !(unicast?(advertised_host) and tuple_size(advertised_host) == tuple_size(host)) do
       raise ArgumentError,
             "expected :advertised_host to be a unicast address of the same family as :host; " <>
               "it is required when :host is a wildcard address"

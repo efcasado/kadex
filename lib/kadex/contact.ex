@@ -1,56 +1,31 @@
 defmodule Kadex.Contact do
   @moduledoc """
-  Associates a Kadex identifier with a transport-specific endpoint.
+  Associates a Kadex identifier with the endpoint that reaches it.
 
-  Contacts do not prescribe an endpoint representation. UDP transports can use
-  `{host, port}`, local transports can use PIDs, and future transports can choose
-  their own representation.
+  What an endpoint looks like is up to the node's `Kadex.Transport`:
+  `Kadex.Transport.UDP` uses `{address, port}` tuples, for example, and
+  `Kadex.Transport.LocalProcess` uses PIDs. A node has one transport, so its
+  contacts don't say which.
   """
 
-  alias Kadex.{ID, Transport}
+  alias Kadex.ID
+  alias Kadex.Transport
 
-  @enforce_keys [:id, :transport, :endpoint]
-  defstruct [:id, :transport, :endpoint]
+  @enforce_keys [:id, :endpoint]
+  defstruct [:id, :endpoint]
 
-  @type t :: %__MODULE__{
-          id: ID.t(),
-          transport: module(),
-          endpoint: Transport.endpoint()
-        }
+  @type t :: %__MODULE__{id: ID.t(), endpoint: Transport.endpoint()}
 
   @doc """
-  Creates a contact after validating its identifier and endpoint.
+  Creates a contact after validating its identifier.
 
-  Endpoint validation is delegated to the transport module's
-  `c:Kadex.Transport.valid_endpoint?/1`, so contacts remain
-  transport-agnostic. Contacts need no other transport callback.
+  Only a transport can tell whether an endpoint is valid, with
+  `c:Kadex.Transport.valid_endpoint?/1`.
 
   ## Examples
 
-      alias Kadex.Transport.LocalProcess
-
-      id = Kadex.ID.new()
-      contact = Kadex.Contact.new(id, LocalProcess, self())
+      contact = Kadex.Contact.new(Kadex.ID.new(), self())
   """
-  @spec new(ID.t(), module(), Transport.endpoint()) :: t()
-  def new(id, transport, endpoint) do
-    unless ID.valid?(id) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
-
-    unless valid_transport?(transport) do
-      raise ArgumentError, "expected a valid transport module"
-    end
-
-    unless transport.valid_endpoint?(endpoint) do
-      raise ArgumentError, "invalid transport endpoint"
-    end
-
-    %__MODULE__{id: id, transport: transport, endpoint: endpoint}
-  end
-
-  defp valid_transport?(transport) do
-    is_atom(transport) and Code.ensure_loaded?(transport) and
-      function_exported?(transport, :valid_endpoint?, 1)
-  end
+  @spec new(ID.t(), Transport.endpoint()) :: t()
+  def new(id, endpoint), do: %__MODULE__{id: ID.validate!(id), endpoint: endpoint}
 end

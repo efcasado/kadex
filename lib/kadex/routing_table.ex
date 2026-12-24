@@ -1,6 +1,9 @@
 defmodule Kadex.RoutingTable do
   @moduledoc """
-  Stores the contacts a node knows about in Kademlia k-buckets.
+  The contacts a node knows about, in Kademlia k-buckets.
+
+  `Kadex.routing_table/1` returns a snapshot of a node's table, and the
+  functions here read it. Only the node changes its table.
 
   The table has 160 buckets, one per bit of the identifier space. A contact
   belongs to the bucket given by `Kadex.ID.bucket_index/2` between its
@@ -9,50 +12,36 @@ defmodule Kadex.RoutingTable do
 
   When a bucket is full, new contacts wait in a per-bucket replacement cache
   of at most `k` contacts, also ordered from least to most recently seen. A
-  full cache drops its least recently seen contact to make room. `delete/2`
-  removes a contact and promotes the most recently seen replacement
-  into the freed slot, inserted by when it was last seen.
+  full cache drops its least recently seen contact to make room. When a
+  contact leaves its bucket, the most recently seen replacement takes the
+  slot, placed by when it was last seen.
 
-  The table also tracks how each bucket contact answers the local node.
-  `record_failure/3` counts a request the contact failed and
-  `record_reply/3` records a reply, which resets the count. A contact is
-  stale once it has failed `stale_after` requests in a row. A bucket with a
-  waiting replacement holds no stale contact: a contact that turns stale
-  gives its slot to the most recently seen replacement, and a contact that
-  starts waiting for a bucket with a stale contact takes the least recently
-  seen one's slot. A stale contact stays only while nothing waits for its
-  bucket. Times are monotonic milliseconds chosen by the caller; the table
-  reads no clock.
+  The table also counts the requests in a row that each bucket contact failed
+  to answer. A contact is stale once it has failed `:stale_after` of them, an
+  option of `Kadex.start_link/1`. A stale contact stays only while nothing
+  waits for its bucket: a contact that turns stale gives its slot to the most
+  recently seen replacement, and a newcomer takes the least recently seen
+  stale contact's slot.
   """
 
-  alias Kadex.{Contact, ID}
+  # The table reads no clock: times are monotonic milliseconds chosen by the
+  # caller.
 
-  @default_k 20
-  @default_stale_after 5
-  @fresh %{failures: 0, failed_at: nil, replied_at: nil}
+  alias Kadex.Contact
+  alias Kadex.ID
 
-  @enforce_keys [:local_id, :k]
+  @enforce_keys [:local_id, :k, :stale_after, :failure_window]
   defstruct [
     :local_id,
     :k,
-    stale_after: @default_stale_after,
-    failure_window: 0,
+    :stale_after,
+    :failure_window,
     buckets: %{},
     replacements: %{},
     last_seen: %{},
-    health: %{},
+    failures: %{},
     clock: 0
   ]
-
-  @typedoc """
-  How a bucket contact answers: its failures in a row, when the last
-  counted failure happened, and when it last replied.
-  """
-  @type health :: %{
-          failures: non_neg_integer(),
-          failed_at: integer() | nil,
-          replied_at: integer() | nil
-        }
 
   @type t :: %__MODULE__{
           local_id: ID.t(),
@@ -62,87 +51,30 @@ defmodule Kadex.RoutingTable do
           last_seen: %{optional(ID.t()) => pos_integer()},
           stale_after: pos_integer(),
           failure_window: non_neg_integer(),
-          health: %{optional(ID.t()) => health()},
+          failures: %{optional(ID.t()) => {count :: pos_integer(), failed_at :: integer()}},
           clock: non_neg_integer()
         }
 
-  @doc """
-  Creates an empty routing table for the local identifier.
-
-  ## Options
-
-    * `:k` - the maximum number of contacts per bucket. Defaults to 20, the
-      value recommended by the Kademlia paper.
-    * `:stale_after` - the failures in a row that make a contact stale.
-      Defaults to 5.
-    * `:failure_window` - milliseconds after a counted failure during which
-      further failures of the same contact are not counted, so requests
-      that fail together count once. Defaults to 0.
-
-  ## Examples
-
-      table = Kadex.RoutingTable.new(<<0::160>>)
-      table = Kadex.RoutingTable.new(<<0::160>>, k: 8, stale_after: 3)
-  """
+  # A contact's failure is not counted less than `failure_window` milliseconds
+  # before or after the last counted one, so requests that fail together count
+  # once.
+  @doc false
   @spec new(ID.t(),
           k: pos_integer(),
           stale_after: pos_integer(),
           failure_window: non_neg_integer()
         ) :: t()
-  def new(local_id, opts \\ []) when is_list(opts) do
-    unless ID.valid?(local_id) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+  def new(local_id, opts), do: struct!(__MODULE__, [local_id: local_id] ++ opts)
 
-    opts =
-      Keyword.validate!(opts,
-        k: @default_k,
-        stale_after: @default_stale_after,
-        failure_window: 0
-      )
-
-    unless is_integer(opts[:k]) and opts[:k] > 0 do
-      raise ArgumentError, "expected a positive bucket size"
-    end
-
-    unless is_integer(opts[:stale_after]) and opts[:stale_after] > 0 do
-      raise ArgumentError, "expected a positive :stale_after"
-    end
-
-    unless is_integer(opts[:failure_window]) and opts[:failure_window] >= 0 do
-      raise ArgumentError, "expected a non-negative :failure_window"
-    end
-
-    struct!(__MODULE__, [local_id: local_id] ++ opts)
-  end
-
-  @doc """
-  Adds a contact or marks it as most recently seen.
-
-  Contacts are matched by identifier: re-adding a known contact moves it to
-  the tail of its bucket, or of the replacement cache when it is waiting
-  there. A contact for the local identifier itself is ignored, and a contact
-  for a full bucket waits in that bucket's replacement cache. A contact new
-  to a cache that already holds `k` drops the cache's least recently seen
-  contact.
-
-  A known identifier at another endpoint or transport is ignored, so a peer
-  that claims another node's identifier cannot redirect it. The first
-  endpoint stored for an identifier therefore wins: upsert only peers heard
-  from directly, not contacts listed in their replies. To accept a known
-  node's new endpoint, `delete/2` its contact first.
-
-  A contact that starts waiting for a bucket that holds a stale contact
-  takes its place: the least recently seen stale contact is deleted, and
-  the newcomer is promoted into its slot. So an upsert can delete a contact
-  other than the one it was given.
-
-  ## Examples
-
-      table = Kadex.RoutingTable.new(<<0::160>>)
-      contact = Kadex.Contact.new(<<0::159, 1::1>>, Kadex.Transport.LocalProcess, self())
-      Kadex.RoutingTable.upsert(table, contact)
-  """
+  # Adds a contact or marks it as most recently seen. Upsert only peers heard
+  # from directly, not contacts listed in their replies: a known identifier at
+  # another endpoint is ignored, so a peer that claims another node's identifier
+  # can't redirect it. To accept a known node's new endpoint, delete its contact
+  # first.
+  #
+  # This can delete another contact: one that starts waiting for a bucket with a
+  # stale contact takes the least recently seen stale contact's slot.
+  @doc false
   @spec upsert(t(), Contact.t()) :: t()
   def upsert(%__MODULE__{} = table, %Contact{} = contact) do
     case ID.bucket_index(table.local_id, contact.id) do
@@ -156,100 +88,53 @@ defmodule Kadex.RoutingTable do
     end
   end
 
-  @doc """
-  Removes the contact with the given identifier from the table.
-
-  When the contact belonged to a bucket, the most recently seen contact in
-  that bucket's replacement cache is promoted into the freed slot. It is
-  inserted in last-seen order, ahead of any contact seen after it. Unknown
-  identifiers leave the table unchanged.
-
-  ## Examples
-
-      Kadex.RoutingTable.delete(table, contact.id)
-  """
+  # Removes a contact. The most recently seen replacement for its bucket takes
+  # the slot, in last-seen order.
+  @doc false
   @spec delete(t(), ID.t()) :: t()
   def delete(%__MODULE__{} = table, id) do
-    unless ID.valid?(id) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
-
-    case ID.bucket_index(table.local_id, id) do
+    case ID.bucket_index(table.local_id, ID.validate!(id)) do
       nil -> table
       index -> delete_at(table, index, id)
     end
   end
 
-  @doc """
-  Counts a request that `contact` failed at time `now`.
-
-  Only a bucket contact held at that exact endpoint and transport is
-  counted, and only once per `failure_window`: a failure less than
-  `failure_window` milliseconds before or after the last counted one is
-  not counted. Returns the outcome with the new table:
-
-    * `:counted` - the contact failed, but is not stale.
-    * `:within_window` - a failure of the contact was already counted
-      within the window, so this one was not.
-    * `:stale` - the contact is stale and stays, as nothing waits for its
-      bucket.
-    * `:deleted` - the contact is gone: it became stale while a replacement
-      was waiting, which took its slot, or it was waiting in a replacement
-      cache itself and was dropped.
-    * `:ignored` - the table does not hold the contact at that endpoint and
-      transport.
-
-  ## Examples
-
-      {:counted, table} = Kadex.RoutingTable.record_failure(table, contact, now)
-  """
-  @spec record_failure(t(), Contact.t(), integer()) ::
-          {:counted | :within_window | :stale | :deleted | :ignored, t()}
+  # Counts a request that `contact` failed. Only a contact held at that exact
+  # endpoint is affected. One that turns stale while a replacement waits gives it
+  # its slot, and a replacement that fails is dropped.
+  @doc false
+  @spec record_failure(t(), Contact.t(), integer()) :: t()
   def record_failure(%__MODULE__{} = table, %Contact{} = contact, now) when is_integer(now) do
-    case slot(table, contact) do
-      :bucket -> count_failure(table, contact, now)
-      :replacement -> {:deleted, delete(table, contact.id)}
-      nil -> {:ignored, table}
+    cond do
+      contact in bucket(table, contact.id) -> count_failure(table, contact.id, now)
+      contact in replacements(table, contact.id) -> delete(table, contact.id)
+      true -> table
     end
   end
 
-  @doc """
-  Records that `contact` replied to a request at time `now`, which resets
-  its failures. Only a bucket contact held at that exact endpoint and
-  transport is affected. A reply timed before the last one recorded keeps
-  the later time.
-
-  ## Examples
-
-      table = Kadex.RoutingTable.record_reply(table, contact, now)
-  """
-  @spec record_reply(t(), Contact.t(), integer()) :: t()
-  def record_reply(%__MODULE__{} = table, %Contact{} = contact, now) when is_integer(now) do
-    if slot(table, contact) == :bucket do
-      replied_at = max(now, health_of(table, contact.id).replied_at || now)
-      put_in(table.health[contact.id], %{@fresh | replied_at: replied_at})
-    else
-      table
-    end
+  # Resets the failures of a bucket contact held at that exact endpoint.
+  @doc false
+  @spec record_reply(t(), Contact.t()) :: t()
+  def record_reply(%__MODULE__{} = table, %Contact{} = contact) do
+    if contact in bucket(table, contact.id),
+      do: %{table | failures: Map.delete(table.failures, contact.id)},
+      else: table
   end
 
   @doc """
   Returns `true` when `contact` is a bucket contact held at that exact
-  endpoint and transport, and has failed `stale_after` requests in a row.
+  endpoint, and has failed `stale_after` requests in a row.
 
   ## Examples
 
       Kadex.RoutingTable.stale?(table, contact)
   """
   @spec stale?(t(), Contact.t()) :: boolean()
-  def stale?(%__MODULE__{} = table, %Contact{} = contact) do
-    slot(table, contact) == :bucket and stale_id?(table, contact.id)
-  end
+  def stale?(%__MODULE__{} = table, %Contact{} = contact), do: failures(table, contact) >= table.stale_after
 
   @doc """
   Returns the failed requests in a row counted against `contact`, or `0`
-  when the table does not hold it in a bucket at that exact endpoint and
-  transport.
+  when the table does not hold it in a bucket at that exact endpoint.
 
   ## Examples
 
@@ -257,21 +142,7 @@ defmodule Kadex.RoutingTable do
   """
   @spec failures(t(), Contact.t()) :: non_neg_integer()
   def failures(%__MODULE__{} = table, %Contact{} = contact) do
-    if slot(table, contact) == :bucket, do: health_of(table, contact.id).failures, else: 0
-  end
-
-  @doc """
-  Returns when `contact` last replied to a request, or `nil` if it never
-  did or the table does not hold it in a bucket at that exact endpoint and
-  transport.
-
-  ## Examples
-
-      Kadex.RoutingTable.replied_at(table, contact)
-  """
-  @spec replied_at(t(), Contact.t()) :: integer() | nil
-  def replied_at(%__MODULE__{} = table, %Contact{} = contact) do
-    if slot(table, contact) == :bucket, do: health_of(table, contact.id).replied_at
+    if contact in bucket(table, contact.id), do: failure_count(table, contact.id), else: 0
   end
 
   @doc """
@@ -288,52 +159,51 @@ defmodule Kadex.RoutingTable do
   """
   @spec closest_to(t(), ID.t(), non_neg_integer() | nil) :: [Contact.t()]
   def closest_to(%__MODULE__{} = table, target_id, count \\ nil) do
-    unless ID.valid?(target_id) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
-
+    ID.validate!(target_id)
     count = count || table.k
 
-    unless is_integer(count) and count >= 0 do
+    if !(is_integer(count) and count >= 0) do
       raise ArgumentError, "expected a non-negative count"
     end
 
-    table.buckets
-    |> Map.values()
-    |> List.flatten()
-    |> Enum.sort_by(&ID.distance(target_id, &1.id))
-    |> Enum.take(count)
+    table |> contacts() |> closest(target_id, count)
+  end
+
+  # The `k` bucket contacts closest to the target, other than `except_id`. Stale
+  # ones count only when no fresh one is left.
+  @doc false
+  @spec closest_fresh(t(), ID.t(), ID.t() | nil) :: [Contact.t()]
+  def closest_fresh(%__MODULE__{} = table, target_id, except_id \\ nil) do
+    ID.validate!(target_id)
+    contacts = table |> contacts() |> Enum.reject(&(&1.id == except_id))
+    fresh = Enum.reject(contacts, &stale_id?(table, &1.id))
+
+    closest(if(fresh == [], do: contacts, else: fresh), target_id, table.k)
+  end
+
+  # Whether fewer than `k` bucket contacts are closer to `key` than the local
+  # identifier, not counting `except_id` or stale contacts.
+  @doc false
+  @spec responsible?(t(), ID.t(), ID.t()) :: boolean()
+  def responsible?(%__MODULE__{} = table, key, except_id) do
+    local_distance = ID.distance(ID.validate!(key), table.local_id)
+
+    closer? =
+      &(&1.id != except_id and ID.distance(key, &1.id) < local_distance and not stale_id?(table, &1.id))
+
+    table |> contacts() |> Enum.count(closer?) < table.k
   end
 
   @doc """
-  Returns `true` when fewer than `k` bucket contacts are closer to `key`
-  than the local identifier, not counting `except_id` or contacts that are
-  stale. Replacement caches are not part of the routing table and are
-  excluded.
+  Returns the contacts in every bucket, in no particular order. Replacement
+  caches are excluded.
 
   ## Examples
 
-      Kadex.RoutingTable.responsible?(table, key, except_id)
+      Kadex.RoutingTable.contacts(table)
   """
-  @spec responsible?(t(), ID.t(), ID.t()) :: boolean()
-  def responsible?(%__MODULE__{} = table, key, except_id) do
-    unless ID.valid?(key) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
-
-    local_distance = ID.distance(key, table.local_id)
-
-    closer =
-      table.buckets
-      |> Map.values()
-      |> List.flatten()
-      |> Enum.count(
-        &(&1.id != except_id and ID.distance(key, &1.id) < local_distance and
-            not stale_id?(table, &1.id))
-      )
-
-    closer < table.k
-  end
+  @spec contacts(t()) :: [Contact.t()]
+  def contacts(%__MODULE__{} = table), do: table.buckets |> Map.values() |> Enum.concat()
 
   @doc """
   Returns the contacts in the bucket that `id` belongs to, from least to
@@ -378,80 +248,67 @@ defmodule Kadex.RoutingTable do
   end
 
   defp contacts_at(table, contacts, id) do
-    unless ID.valid?(id) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+    # The local identifier has no bucket index, and no contacts under it.
+    Map.get(contacts, ID.bucket_index(table.local_id, ID.validate!(id)), [])
+  end
 
-    case ID.bucket_index(table.local_id, id) do
-      nil -> []
-      index -> Map.get(contacts, index, [])
-    end
+  defp closest(contacts, target_id, count) do
+    contacts
+    |> Enum.sort_by(&ID.distance(target_id, &1.id))
+    |> Enum.take(count)
   end
 
   defp upsert_at(table, index, contact) do
     table = record_seen(table, contact.id)
     bucket = Map.get(table.buckets, index, [])
 
-    if Enum.any?(bucket, &(&1.id == contact.id)) or length(bucket) < table.k do
-      put_bucket(table, index, mark_seen(bucket, contact))
+    if contact in bucket or length(bucket) < table.k do
+      put_contacts(table, :buckets, index, move_to_tail(bucket, contact))
     else
-      case mark_seen(Map.get(table.replacements, index, []), contact) do
-        [oldest | replacements] when length(replacements) == table.k ->
-          table
-          |> forget(oldest.id)
-          |> put_replacements(index, replacements)
+      {dropped, waiting} =
+        table.replacements |> Map.get(index, []) |> move_to_tail(contact) |> Enum.split(-table.k)
 
-        replacements ->
-          table
-          |> put_replacements(index, replacements)
-          |> replace_stale(index)
-      end
+      dropped
+      |> Enum.reduce(table, &forget(&2, &1.id))
+      |> put_contacts(:replacements, index, waiting)
+      |> replace_stale(index)
     end
   end
 
-  defp replace_stale(table, index) do
-    case Enum.find(Map.fetch!(table.buckets, index), &stale_id?(table, &1.id)) do
+  # Keeps the rule that a bucket with a waiting replacement holds no stale
+  # contact.
+  defp replace_stale(table, index) when is_map_key(table.replacements, index) do
+    case Enum.find(table.buckets[index], &stale_id?(table, &1.id)) do
       nil -> table
       stale -> delete_at(table, index, stale.id)
     end
   end
 
-  defp count_failure(table, contact, now) do
-    health = health_of(table, contact.id)
+  defp replace_stale(table, _index), do: table
 
-    if health.failed_at && abs(now - health.failed_at) < table.failure_window do
-      {:within_window, table}
-    else
-      health = %{health | failures: health.failures + 1, failed_at: now}
-      table = put_in(table.health[contact.id], health)
-      index = ID.bucket_index(table.local_id, contact.id)
+  defp count_failure(table, id, now) do
+    case table.failures do
+      %{^id => {_count, failed_at}} when abs(now - failed_at) < table.failure_window ->
+        table
 
-      cond do
-        health.failures < table.stale_after -> {:counted, table}
-        Map.has_key?(table.replacements, index) -> {:deleted, delete_at(table, index, contact.id)}
-        true -> {:stale, table}
-      end
+      failures ->
+        failures = Map.put(failures, id, {failure_count(table, id) + 1, now})
+        replace_stale(%{table | failures: failures}, ID.bucket_index(table.local_id, id))
     end
   end
 
-  defp slot(table, contact) do
-    index = ID.bucket_index(table.local_id, contact.id)
-
-    cond do
-      index == nil -> nil
-      contact in Map.get(table.buckets, index, []) -> :bucket
-      contact in Map.get(table.replacements, index, []) -> :replacement
-      true -> nil
-    end
+  defp failure_count(table, id) do
+    {count, _failed_at} = Map.get(table.failures, id, {0, nil})
+    count
   end
 
-  defp health_of(table, id), do: Map.get(table.health, id, @fresh)
-
-  defp stale_id?(table, id), do: health_of(table, id).failures >= table.stale_after
+  defp stale_id?(table, id), do: failure_count(table, id) >= table.stale_after
 
   defp known_at_another_endpoint?(table, index, contact) do
-    (Map.get(table.buckets, index, []) ++ Map.get(table.replacements, index, []))
-    |> Enum.any?(&(&1.id == contact.id and &1 !== contact))
+    Enum.any?(
+      Map.get(table.buckets, index, []) ++ Map.get(table.replacements, index, []),
+      &(&1.id == contact.id and &1 !== contact)
+    )
   end
 
   defp delete_at(table, index, id) do
@@ -460,20 +317,18 @@ defmodule Kadex.RoutingTable do
 
     cond do
       Enum.any?(bucket, &(&1.id == id)) ->
-        {promoted, replacements} = promote_replacement(replacements)
-
-        bucket = Enum.reject(bucket, &(&1.id == id)) ++ promoted
-        bucket = Enum.sort_by(bucket, &Map.fetch!(table.last_seen, &1.id))
+        {waiting, promoted} = Enum.split(replacements, -1)
+        bucket = Enum.sort_by(without(bucket, id) ++ promoted, &Map.fetch!(table.last_seen, &1.id))
 
         table
         |> forget(id)
-        |> put_bucket(index, bucket)
-        |> put_replacements(index, replacements)
+        |> put_contacts(:buckets, index, bucket)
+        |> put_contacts(:replacements, index, waiting)
 
       Enum.any?(replacements, &(&1.id == id)) ->
         table
         |> forget(id)
-        |> put_replacements(index, Enum.reject(replacements, &(&1.id == id)))
+        |> put_contacts(:replacements, index, without(replacements, id))
 
       true ->
         table
@@ -486,33 +341,13 @@ defmodule Kadex.RoutingTable do
   end
 
   defp forget(table, id) do
-    %{table | last_seen: Map.delete(table.last_seen, id), health: Map.delete(table.health, id)}
+    %{table | last_seen: Map.delete(table.last_seen, id), failures: Map.delete(table.failures, id)}
   end
 
-  defp mark_seen(contacts, contact) do
-    Enum.reject(contacts, &(&1.id == contact.id)) ++ [contact]
-  end
+  defp move_to_tail(contacts, contact), do: List.delete(contacts, contact) ++ [contact]
+  defp without(contacts, id), do: Enum.reject(contacts, &(&1.id == id))
 
-  defp promote_replacement([]), do: {[], []}
-
-  defp promote_replacement(replacements) do
-    {rest, [most_recent]} = Enum.split(replacements, -1)
-    {[most_recent], rest}
-  end
-
-  defp put_bucket(table, index, []) do
-    %{table | buckets: Map.delete(table.buckets, index)}
-  end
-
-  defp put_bucket(table, index, bucket) do
-    %{table | buckets: Map.put(table.buckets, index, bucket)}
-  end
-
-  defp put_replacements(table, index, []) do
-    %{table | replacements: Map.delete(table.replacements, index)}
-  end
-
-  defp put_replacements(table, index, replacements) do
-    %{table | replacements: Map.put(table.replacements, index, replacements)}
-  end
+  # An empty bucket or cache leaves no entry behind.
+  defp put_contacts(table, field, index, []), do: Map.update!(table, field, &Map.delete(&1, index))
+  defp put_contacts(table, field, index, contacts), do: Map.update!(table, field, &Map.put(&1, index, contacts))
 end

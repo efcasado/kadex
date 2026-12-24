@@ -9,35 +9,32 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
   await expect(page.locator("#boot-message")).toBeHidden();
 
   const firstNode = page.locator('.node[data-key="1"]');
-  const result = page.locator("#log .is-result, #log .is-error").first();
+  const result = page.locator("#log .log-note").first();
   await expect(page.locator("#action-status")).toHaveCount(0);
 
   await run(page, "put");
-  await expect(result.locator(".log-kind")).toHaveText("put");
-  await expect(result.locator(".log-detail")).toHaveText("city · 3 copies");
+  await expect(result).toHaveText(/put via Node [0-9a-f]{4} · “city” stored on 3 nodes\.$/);
   await expect(page.locator(".node.has-copy")).toHaveCount(3);
   const holderIds = () => page.locator(".node.has-copy").evaluateAll((nodes) => nodes.map((node) => node.dataset.key));
   const cityHolders = await holderIds();
+  await expect(page.locator("#focus-title")).toHaveText("city");
+  await expect(page.locator("#focus-caption")).toHaveText("3 copies");
   await expect(page.locator(".node-count:visible")).toHaveCount(3);
-  await expect(page.locator("#inspector")).toBeHidden();
+  await expect(page.locator(".node.is-selected")).toHaveCount(0);
 
   const holder = page.locator(`.node[data-key="${cityHolders[0]}"]`);
   await holder.click();
-  await expect(page.locator("#node-keys .value")).toHaveText("city");
-  await expect(page.locator("#inspector")).toBeVisible();
+  await expect(page.locator("#focus-caption")).toHaveText("city");
+  // The node takes the place of the key.
+  await expect(page.locator(".key-marker")).toHaveCount(0);
   if (process.env.CAPTURE === "1") {
-    await expect(page.locator("#routing-table .bucket-row").first()).toBeVisible();
+    await expect(page.locator(".band.is-filled").first()).toBeVisible();
     await page.waitForTimeout(800);
-    await page.screenshot({ path: "docs/playground-inspector.png", fullPage: true });
+    await page.screenshot({ path: "docs/playground-selected.png", fullPage: true });
   }
-  await page.locator("#node-keys .value").click();
-  await expect(page.locator("#run")).toHaveText("Get");
-  await expect(page.locator("#store-key")).toHaveValue("city");
-  await expect(page.locator("#inspector")).toBeHidden();
-
   await page.locator("#store-key").fill("language");
   await run(page, "put", "Elixir");
-  await expect(page.locator(".key-marker, .replica-link")).toHaveCount(0);
+  await expect(page.locator(".key-marker")).toBeVisible();
   const totalCopies = () => page.locator(".node-count:visible").evaluateAll((badges) =>
     badges.reduce((sum, badge) => sum + Number(badge.textContent), 0),
   );
@@ -58,7 +55,7 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
 
 test("delete leaves tombstones and get reports not found", async ({ page }) => {
   await bootSettled(page);
-  const result = page.locator("#log .is-result, #log .is-error").first();
+  const result = page.locator("#log .log-note").first();
 
   await run(page, "put");
   await expect(page.locator(".node.has-copy")).toHaveCount(3);
@@ -69,25 +66,24 @@ test("delete leaves tombstones and get reports not found", async ({ page }) => {
   );
 
   await run(page, "put", "London");
-  await expect(result).toContainText("Another value already exists");
+  await expect(result).toContainText("“city” already has another value");
   const held = await totalCopies();
 
   await run(page, "delete");
-  await expect(result.locator(".log-kind")).toHaveText("delete");
-  await expect(result.locator(".log-detail")).toHaveText("city · 3 nodes");
-  await expect(page.locator("#announcement")).toContainText("marked as deleted on 3 nodes");
+  await expect(result).toHaveText(/delete via Node [0-9a-f]{4} · “city” marked as deleted on 3 nodes\.$/);
   expect(await totalCopies()).toBe(held - 3);
   await expect(page.locator(".node.has-tombstone")).toHaveCount(3);
 
   await run(page, "get");
   await expect(result).toContainText("not found");
   await holder.click();
-  await expect(page.locator("#node-keys .tombstone")).toHaveText("city · deleted");
+  await expect(page.locator("#focus-caption")).toHaveText("1 tombstone");
 });
 
-test("a local read produces one operation row without a network request", async ({ page }) => {
+test("a local read sends no messages", async ({ page }) => {
   await boot(page);
   const runButton = page.locator("#run");
+  await page.locator("#toggle-settings").click();
   await page.locator("#cluster-k").selectOption("5");
   await page.locator("#cluster-replicas").selectOption("5");
   await page.locator("#cluster-refresh").selectOption("off");
@@ -98,25 +94,25 @@ test("a local read produces one operation row without a network request", async 
   await expect(page.locator(".node.is-joining")).toHaveCount(0, { timeout: 30_000 });
   await runButton.click();
   await expect(page.locator(".node.has-copy")).toHaveCount(5);
+  const result = page.locator("#log .log-note").first();
   const rows = page.locator("#log .log-row");
-  await expect(rows.first().locator(".log-detail")).toHaveText("city · 5 copies");
+  // The writer keeps the fifth copy without sending a message.
+  await expect(result).toContainText("stored on 5 nodes");
+  await expect(rows.filter({ has: page.getByRole("button", { name: /^Highlight STORE / }) })).toHaveCount(4);
+  const sent = await rows.count();
   await page.locator("#choose-action").click();
   await page.locator('[data-action="get"]').click();
   await runButton.click();
-  await expect(rows.first().locator(".log-detail")).toHaveText("city = Madrid");
-  await expect(rows.first().locator(".log-kind")).toHaveText("get");
-  await expect(rows.first().locator(".log-route")).toHaveText(/^[0-9a-f]{4}$/);
-  await expect(rows.first().locator(".log-duration")).toHaveCount(0);
-  await expect(rows.nth(1).locator(".log-kind")).toHaveText("put");
-  await expect(page.locator("#log .is-pending")).toHaveCount(0);
-  await expect(rows).toHaveCount(6);
+  await expect(result).toHaveText(/get via Node [0-9a-f]{4} · city = Madrid$/);
+  await expect(rows).toHaveCount(sent);
 });
 
 test("TTL expires values and unblocks keys", async ({ page }) => {
   await bootSettled(page);
-  const result = page.locator("#log .is-result, #log .is-error").first();
+  const result = page.locator("#log .log-note").first();
   const ttl = page.locator("#store-ttl");
 
+  await page.locator("#toggle-settings").click();
   await page.locator("#cluster-k").selectOption("2");
   await expect(page.locator("#cluster-replicas")).toHaveValue("2");
   await page.locator("#cluster-refresh").selectOption("off");
@@ -141,14 +137,13 @@ test("TTL expires values and unblocks keys", async ({ page }) => {
 
 test("long values fit in the log without overflow", async ({ page }) => {
   await bootSettled(page);
-  const result = page.locator("#log .is-result, #log .is-error").first();
+  const result = page.locator("#log .log-note").first();
   const longValue = "a".repeat(250);
   await page.locator("#store-key").fill("long");
   await run(page, "put", longValue);
   await run(page, "get");
   await expect(result).toContainText(longValue);
-  const text = result.locator(".log-detail");
-  expect(await text.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  expect(await result.locator("button").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
 });
 
 test("reset restores default settings and clears stored data", async ({ page }) => {
@@ -161,6 +156,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   const latency = page.locator("#cluster-latency");
   const settings = page.locator("#settings-note");
 
+  await page.locator("#toggle-settings").click();
   await k.selectOption("2");
   await expect(replicas).toHaveValue("2");
   await expect(replicas.locator("option")).toHaveCount(2);
@@ -173,6 +169,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await ttl.selectOption("5");
   await choose(page, "put");
   await ttl.selectOption("15");
+  await page.locator("#toggle-settings").click();
   await page.locator("#reset").click();
   await expect(page.locator("#run")).toBeEnabled({ timeout: 20_000 });
   await expect(ttl).toHaveValue("86400");
@@ -185,9 +182,10 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await expect(refresh).toHaveValue("off");
   await expect(staleAfter).toHaveValue("5");
   await expect(latency).toHaveValue("0");
-  await expect(page.locator("[data-request] .log-duration").first()).toHaveText("0 ms");
+  await expect(page.locator("#log .log-row .log-latency").first()).toHaveText("0 ms");
   await expect(page.locator(".packet")).toHaveCount(0);
 
+  await page.locator("#toggle-settings").click();
   await refresh.selectOption("15000");
   await expect(settings).toContainText("Active Refresh Off");
   await refresh.selectOption("off");

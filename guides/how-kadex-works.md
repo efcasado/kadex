@@ -115,21 +115,22 @@ endpoint the request went to, so forging one means guessing an ID that is in
 flight. A `NODES` reply must also come from the identifier the node asked,
 so one peer can't answer for another. Anything else, a malformed message or
 a reply nobody asked for, is dropped. The paper uses 160-bit request IDs;
-Kadex uses 64 bits, plenty for an ID that lives no longer than one lookup or
-probe.
+Kadex uses 64 bits, plenty for an ID that lives no longer than a request
+timeout or a probe.
 
 How messages travel is up to a `Kadex.Transport`, which also tells the node
-each message's sender endpoint, so the endpoint never comes from the message
-itself. `Kadex.Transport.LocalProcess` connects nodes running in one VM, and
-`Kadex.Transport.UDP` connects nodes over IPv4 or IPv6, one versioned
+each message's sender endpoint, since the message itself doesn't carry one.
+`Kadex.Transport.DistributedErlang`, the default, connects nodes in an
+Erlang cluster, `Kadex.Transport.LocalProcess` connects nodes running in one
+VM, and `Kadex.Transport.UDP` connects nodes over IPv4 or IPv6, one versioned
 datagram per message.
 
 ## Finding nodes
 
-To find the `k` nodes closest to a target, `Kadex.find_node/3` seeds a
-`Kadex.Lookup` with the closest contacts the node knows and asks them. Each
-answer points to contacts closer to the target, which it asks in turn, until
-no one can point any closer (§2.3).
+To find the `k` nodes closest to a target, `Kadex.find_node/3` starts with
+the closest contacts the node knows and asks them. Each answer points to
+contacts closer to the target, which it asks in turn, until no one can point
+any closer (§2.3).
 
 ```mermaid
 flowchart TD
@@ -142,18 +143,20 @@ flowchart TD
 
 The node keeps `α` queries in flight, 3 unless you set `:alpha`, so one slow
 peer doesn't stall the search. A query that times out frees its slot for the
-next contact, but its reply still counts if it arrives later. The lookup is
-done once the `k` closest contacts it knows of, leaving out those that
-failed, have all replied. That is the paper's stopping rule. Kadex adds two
+next contact, and a reply that arrives later is ignored. The lookup is done
+once the `k` closest contacts it knows of, leaving out those that failed,
+have all replied. That is the paper's stopping rule. Kadex adds two
 safety nets: a lookup sends at most `10 * k` queries, and at its deadline it
 answers with the best it has found.
 
-`Kadex.Lookup` itself sends nothing and keeps no timers. It is a pure state
+The lookup itself sends nothing and keeps no timers. It is a pure state
 machine: given replies and timeouts, it decides whom to ask next and when
-the answer is complete. The node process does the rest. It sends the
-queries, times them, and feeds the results back in. That split lets the
-lookup's logic be tested on its own, with property tests that run it over
-simulated networks.
+the answer is complete. The rest is a loop in the calling process, which has
+the node send the queries and feeds the replies and timeouts back in. The
+node tracks each query until it is answered or times out, but never blocks on
+one, so it keeps answering peers and other callers while lookups run. That
+split lets the lookup's logic be tested on its own, with property tests that
+run it over simulated networks.
 
 ## Values
 
@@ -170,12 +173,12 @@ If you already have a 20-byte identifier, pass it directly to `Kadex.put/4`,
 `Kadex.get/3` and `Kadex.delete/3`. Calling `Kadex.ID.from_key/1` on it
 would hash it again.
 
-A node keeps a small store of values under keys, a `Kadex.Store`, split the
-way transports are: the store holds the rules, pure and taking an explicit
-`now`, and a backend holds the entries. An entry is a value or a tombstone
-with two timestamps. The UTC deadline in Unix milliseconds travels between
-nodes. The monotonic expiry determines when this node stops serving the
-entry, even if the next sweep has yet to remove it.
+A node keeps a small store of values under keys, split the way transports
+are: Kadex has the rules, and a `Kadex.Store` backend holds the entries. An
+entry is a value or a tombstone with two timestamps. The UTC deadline in
+Unix milliseconds travels between nodes. The monotonic expiry determines
+when this node stops serving the entry, even if the next sweep has yet to
+remove it.
 
 By default, `Kadex.put/4` targets `k` copies. Set `:replication_factor` on
 `Kadex.start_link/1` to any integer from 1 to `k` to choose fewer copies
@@ -217,8 +220,11 @@ expiry, which is how a publisher keeps a value alive.
 `Kadex.get/3` answers from the node's own entry when it has one, under the
 same rules as an answer from a peer, and otherwise runs a value lookup:
 `FIND_VALUE` instead of `FIND_NODE`, ending at the first node that answers
-for the key, with a value or a tombstone. A lookup that ends without an
-answer finds nothing. With `:verify`, a function checks each candidate
+for the key, with a value or a tombstone. A lookup that ends without either
+returns `{:error, :not_found}`, or `{:error, :unreachable}` if it asked peers
+and none of them replied. A node keeps contacts that stopped answering until
+others need their place, so it also gets `:unreachable` once all its peers have
+left. With `:verify`, a function checks each candidate
 value, including a local one. If it rejects a value, the lookup continues.
 A tombstone always ends the lookup.
 
@@ -253,7 +259,7 @@ outstanding copies.
 
 Peers are not authenticated, and nothing limits the deadline they send. A
 hostile peer can fill a node up to its `:max_values` with entries that last
-until it restarts: tombstones, which are never evicted, or values under keys
+until it restarts, or longer if its store outlives it: tombstones, which are never evicted, or values under keys
 near the node's identifier, which give way only to nearer keys. Setting
 `:accept_deletes` to `false` stops the tombstones, but then peers cannot
 delete a value either. With [repair](#repairing-replicas) on, hostile peers
@@ -266,8 +272,9 @@ Copies disappear as nodes leave, and nodes that join closer to a key start
 without one. Set `:replication_interval` on every node to repair this. Once
 per interval a node looks up each key it holds and sends the entry, with its
 own deadline, to the `:replication_factor` nodes closest to it. A value
-survives a rolling restart as long as one holder repairs it before the next
-one leaves, so between restarts wait an interval plus the time a round takes.
+survives a series of crashes as long as one holder repairs it before the next
+one crashes. A node that stops in an orderly way
+[hands its entries over](#stopping-a-node) without waiting for a repair.
 
 Every holder does this on its own. There is no owner to elect, and an entry
 that a node already holds stays as it is. A node sends a few entries at a
@@ -280,8 +287,7 @@ drops its own copy. If any of them refuses or doesn't answer, it keeps the
 copy and tries again in the next round. The closest holders never drop
 theirs, so cleaning up leaves as many copies as the replication factor. A node
 can still fail after it accepted, and losing all the closest nodes within one
-interval loses the value. When you remove nodes, do it one interval apart,
-even if they joined recently.
+interval loses the value.
 
 A node counts the closer nodes it knows before it takes a new key, and that
 includes dead ones it hasn't noticed yet. If `k` of them have died, it refuses
@@ -299,6 +305,36 @@ R × (R − 1) writes per interval once only the closest nodes hold it: 6 with
 three copies, but 380 with twenty. A former holder of a tombstone adds R more
 until it expires. Set a low `:replication_factor` with it.
 
+### Stopping a node
+
+A node that is stopped, as in a deploy, first hands its entries over. It looks
+up each key it holds and sends the entry, with its own deadline, to the
+`:replication_factor` closest other nodes. A node that refuses or doesn't
+answer makes way for the next closest, as long as the lookup found more, which
+takes a replication factor lower than `k`. This works with repair on or off.
+
+Meanwhile the node goes on answering its peers, but refuses every write, so
+that no writer counts on a copy that is about to go. Holders that stop together
+therefore hand over to the nodes that stay.
+
+A handoff is a best effort. The node tries each entry once, and its supervisor
+kills it after 15 seconds, a limit you can change in the
+[child specification](`Kadex.child_spec/1`). A node that crashes hands nothing
+over: only [repair](#repairing-replicas) replaces those copies. If every node
+stops at the same time, there is nobody left to take the values. And a node
+that missed a delete, or refused it because it was stopping, may pass the old
+value on.
+
+A node doesn't tell its peers that it leaves. They find out when it stops
+answering, so the next node to stop may first wait for requests to the ones
+that left: about `:stale_after` request timeouts, 5 seconds by default. If all
+its peers have left, it waits again for every few entries, often until it is
+killed. Tests that stop nodes one after the other can turn the handoff off:
+
+```elixir
+start_supervised!({Kadex, name: MyApp.DHT}, shutdown: :brutal_kill)
+```
+
 ### Clocks
 
 Keep clocks synchronized, and start a node only once its clock is right.
@@ -313,10 +349,10 @@ passes the one it already holds.
 
 ## Joining and staying current
 
-A new node knows nobody. `Kadex.join/3` gives it one endpoint to start from,
+A new node knows nobody. `Kadex.join/3` gives it one peer to start from,
 and follows the paper (§2.3):
 
-1. Ping the bootstrap endpoint, which puts its node in the table.
+1. Ping that peer, which puts the node that answers in the table.
 2. Look up the node's own identifier. This fills the buckets near it and
    introduces the node to its future neighbors.
 3. Look up a random identifier in every bucket farther away than its closest
@@ -334,16 +370,18 @@ at a random moment, so a fleet of nodes started together doesn't refresh in
 step.
 
 A refresh only reaches nodes connected to the ones already known. To find the
-network in the first place, and again after a restart or a split, give the
-node a `:bootstrap` function that returns endpoints. The node calls it when it
-starts and then every `:bootstrap_interval`, and joins through each endpoint.
-It keeps no record of earlier runs: a peer that wasn't ready is simply tried
+network in the first place, and again after a restart or a split, a node needs
+a `:bootstrap` function that returns peers. `DistributedErlang` brings its
+own, which picks up to three random connected nodes that run Kadex. The node
+calls the function when it starts and then every `:bootstrap_interval`, or
+about every second while it knows nobody, and joins through each peer. It
+keeps no record of earlier runs: a peer that wasn't ready is simply tried
 again. After a split, joining through a node on the other side links the two
 halves, so the function should pick peers at random. With small buckets this
 can take several runs, because a peer whose bucket is full doesn't get a slot.
 
 Each join repeats those `log2(n)` lookups even when nothing is wrong. Return
-few endpoints per run, or raise the interval, to keep that traffic down.
+few peers per run, or raise the interval, to keep that traffic down.
 
 ## When a bucket is full
 
@@ -372,12 +410,13 @@ stateDiagram-v2
     Stale --> [*]: a newcomer takes the slot
 ```
 
-A request fails when it times out, and a lookup query also fails at once
-when it can't be delivered. Two counting rules, which the paper leaves open,
-keep the count honest. Requests that time out together count as one failure,
-so a single network hiccup doesn't use up five. And only a reply to one of
-the node's own requests resets the count: a peer that sends requests of its
-own proves it can talk, not that it answers.
+A request fails when it times out, even if its lookup has ended or its caller
+is gone, and a reply that comes later doesn't count. A lookup query also fails
+at once when it can't be delivered. Two counting rules, which the paper leaves
+open, keep the count honest. Requests that time out together count as one
+failure, so a single network hiccup doesn't use up five. And only a reply to
+one of the node's own requests resets the count: a peer that sends requests of
+its own proves it can talk, not that it answers.
 
 > #### Stale contacts step back {: .info}
 >
@@ -466,18 +505,25 @@ eclipse attacks built on it, begin.
 
 Once the known contact is stale, the claim makes the node probe the old
 endpoint. This is the paper's rule for a full bucket applied to a single
-identifier: the old contact keeps its place if it answers. The first
-claimant waits on the probe, and takes the identifier over only if a ping of
-that probe fails or the old contact leaves the table; if the old contact
-answers, the claim is dropped. A lookup query that times out doesn't settle
-a claim, so a live old endpoint always gets a full request timeout to answer
-a probe's ping. A claimant can take an identifier over only once its old
-endpoint has stopped answering.
+identifier: the old contact keeps its place if it answers. The first claimant
+waits on the probe, and takes the identifier over only once the probe's ping
+times out; if the old contact answers any request before that, the claim is
+dropped. If a newcomer takes the old contact's slot meanwhile, the identifier
+is free, and goes to whichever endpoint the node hears from next. A lookup
+query that times out doesn't settle a claim, so a live old endpoint always
+gets a full request timeout to answer a probe's ping. A claimant can take an
+identifier over only once its old endpoint has stopped answering.
 
 ## Where to go from here
 
-The pure modules are the easiest way into the code: `Kadex.ID`,
-`Kadex.RoutingTable`, `Kadex.Lookup` and `Kadex.Store`, each tested on its
-own, with property tests. The node process in
-[`lib/kadex/node.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/node.ex)
-ties them to a transport and timers, and `Kadex` is its public API.
+The pure modules are the easiest way into the code: identifiers, the routing
+table, the [lookup](https://github.com/efcasado/kadex/blob/main/lib/kadex/lookup.ex)
+and the [store's rules](https://github.com/efcasado/kadex/blob/main/lib/kadex/store.ex),
+each tested on its own, with property tests. The node process in
+[`lib/kadex/server.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/server.ex)
+ties them to a transport and timers. Lookups and writes, in
+[`lib/kadex/operation.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/operation.ex),
+run on top of it in the process that calls `Kadex`, the public API. The
+node's own refreshes and repairs, in
+[`lib/kadex/maintenance.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/maintenance.ex),
+use the same code from tasks.

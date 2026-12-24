@@ -4,7 +4,8 @@ defmodule KadexSite.Network do
   use GenServer
 
   alias Kadex.RoutingTable
-  alias KadexSite.{Events, Transport}
+  alias KadexSite.Events
+  alias KadexSite.Transport
   alias Popcorn.JS
 
   @name :kadex_network
@@ -23,6 +24,8 @@ defmodule KadexSite.Network do
   # around the ring. Leave two spare positions while stopped nodes fade.
   @slot_count 34
   @slots Enum.to_list(1..@slot_count)
+  # Joined nodes call back too, so a short interval costs idle work.
+  @bootstrap_interval 2_000
   @id_step 0x9E3779B97F4A7C15F39CC0605CEDC8834321ABF3
 
   defstruct nodes: %{},
@@ -52,15 +55,16 @@ defmodule KadexSite.Network do
     {:ok, %__MODULE__{}}
   end
 
-  # Telemetry handlers run in the emitting node. Keep formatting and JS calls
-  # here in the network process, and ignore nodes from other or past networks.
+  # Telemetry handlers run in the node, or in the process doing a lookup. Keep
+  # formatting and JS calls here in the network process, and ignore nodes from
+  # other or past networks.
   def handle_event(event, measurements, metadata, _config) do
     GenServer.cast(@name, {:event, self(), event, measurements, metadata})
   end
 
   @impl true
   def handle_cast({:event, pid, event, measurements, metadata}, state) do
-    with {_, node} <- Enum.find(state.nodes, fn {_, node} -> node.pid == pid end),
+    with {_, node} <- Enum.find(state.nodes, &emitted?(&1, event, pid, metadata)),
          %{} = payload <- Events.format(node, event, measurements, metadata) do
       notify(payload)
     end
@@ -68,29 +72,19 @@ defmodule KadexSite.Network do
     {:noreply, state}
   end
 
+  defp emitted?({_key, node}, [:kadex, :lookup, _], _pid, metadata), do: node.id == metadata.node_id
+
+  defp emitted?({_key, node}, _event, pid, _metadata), do: node.pid == pid
+
   @impl true
   def handle_call(["snapshot"], _from, state) do
     {:reply, ok(%{snapshot: snapshot(state)}), state}
   end
 
-  def handle_call(
-        [
-          "reset",
-          count,
-          k,
-          replication_factor,
-          refresh_ms,
-          repair_ms,
-          stale_after,
-          latency_ms
-        ],
-        _from,
-        state
-      )
-      when count in 0..@max_nodes and k in 1..@max_k and replication_factor in 1..k//1 and
-             (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
-             (repair_ms == "off" or repair_ms in 15_000..3_600_000) and
-             stale_after in 1..5 and latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
+  def handle_call(["reset", k, replication_factor, refresh_ms, repair_ms, stale_after, latency_ms], _from, state)
+      when k in 1..@max_k and replication_factor in 1..k//1 and (refresh_ms == "off" or refresh_ms in 15_000..3_600_000) and
+             (repair_ms == "off" or repair_ms in 15_000..3_600_000) and stale_after in 1..5 and
+             latency_ms in [0, 50, 100, 250, 500, 1_000, 2_000] do
     state = stop_all(state)
 
     state = %{
@@ -103,21 +97,12 @@ defmodule KadexSite.Network do
         latency_ms: latency_ms
     }
 
-    {state, reply} = reset_nodes(state, count)
-    {:reply, reply, state}
+    {:reply, ok(%{snapshot: snapshot(state)}), state}
   end
 
   def handle_call(["add_node"], _from, state) do
     case start_node(state) do
-      {:ok, state, node, bootstrap} ->
-        if bootstrap do
-          network = self()
-
-          Task.start(fn ->
-            send(network, {:joined, node, bootstrap.key, join_node(node, bootstrap)})
-          end)
-        end
-
+      {:ok, state, node} ->
         {:reply, ok(%{node: node_summary(node)}), state}
 
       {:error, message, state} ->
@@ -136,10 +121,22 @@ defmodule KadexSite.Network do
     end
   end
 
+  # Each bootstrap run asks for its endpoints here. Joined nodes get none,
+  # which keeps the ring quiet.
+  def handle_call({:bootstrap, key}, {run, _tag}, state) do
+    case state.nodes do
+      %{^key => %{joining: true} = node} ->
+        {endpoints, state} = bootstrap(state, node, run)
+        {:reply, endpoints, state}
+
+      _joined_or_stopped ->
+        {:reply, [], state}
+    end
+  end
+
   def handle_call(["inspect", key], _from, state) do
-    with {:ok, node} <- fetch_node(state, key) do
-      {:reply, ok(%{inspection: inspect_node(node, state)}), state}
-    else
+    case fetch_node(state, key) do
+      {:ok, node} -> {:reply, ok(%{inspection: inspect_node(node, state)}), state}
       {:error, message} -> {:reply, error(message), state}
     end
   end
@@ -158,7 +155,7 @@ defmodule KadexSite.Network do
       true ->
         source = Enum.random(ready)
         key = Kadex.ID.from_key(name)
-        notify(%{type: "operation", action: action, name: name, id: hex(key), key: source.key})
+        notify(%{type: "operation", name: name, id: hex(key), key: source.key})
 
         Task.start(fn ->
           result = operate(source, action, key, args)
@@ -173,23 +170,18 @@ defmodule KadexSite.Network do
     {:reply, error("Invalid network request."), state}
   end
 
+  # If the node it joined through stopped, a node may only know others in the
+  # same position, cut off from the rest. It stays dashed until the next run.
   @impl true
-  # Reset can reuse a key while the previous node's join is still finishing.
-  def handle_info({:joined, node, bootstrap, result}, state) do
-    case {Map.get(state.nodes, node.key), result} do
-      {^node, :ok} ->
-        {:noreply, mark_joined(state, node, bootstrap)}
+  def handle_info({:DOWN, _monitor, :process, run, _reason}, state) do
+    node = Enum.find(Map.values(state.nodes), &(&1.run == run))
 
-      {^node, {:error, message}} ->
-        {:noreply, stop_node(state, node, message)}
-
-      _removed_or_reset ->
-        {:noreply, state}
-    end
+    if node && is_map_key(state.nodes, node.bootstrap) && knows_live_node?(state, node),
+      do: {:noreply, mark_joined(state, node)},
+      else: {:noreply, state}
   end
 
-  defp valid_args?("put", [value, ttl]),
-    do: is_binary(value) and byte_size(value) in 1..1_000 and ttl in 1..@max_ttl
+  defp valid_args?("put", [value, ttl]), do: is_binary(value) and byte_size(value) in 1..1_000 and ttl in 1..@max_ttl
 
   defp valid_args?("get", []), do: true
   defp valid_args?("delete", [ttl]), do: ttl in 1..@max_ttl
@@ -201,13 +193,13 @@ defmodule KadexSite.Network do
     result =
       case {action, args} do
         {"put", [value, ttl]} ->
-          Kadex.put(pid, key, value, ttl: :timer.seconds(ttl), timeout: timeout)
+          Kadex.put(pid, key, value, ttl: to_timeout(second: ttl), timeout: timeout)
 
         {"get", []} ->
           Kadex.get(pid, key, timeout: timeout)
 
         {"delete", [ttl]} ->
-          Kadex.delete(pid, key, ttl: :timer.seconds(ttl), timeout: timeout)
+          Kadex.delete(pid, key, ttl: to_timeout(second: ttl), timeout: timeout)
       end
 
     case result do
@@ -215,23 +207,11 @@ defmodule KadexSite.Network do
       {:ok, count} -> ok(%{count: count})
       {:error, {reason, count}} -> ok(%{conflict: Atom.to_string(reason), count: count})
       {:error, :not_found} -> ok(%{missing: true})
+      {:error, :unreachable} -> error("No other node answered.")
       {:error, _reason} -> error("No node accepted the write.")
     end
   catch
     :exit, _reason -> error("The starting node stopped responding.")
-  end
-
-  defp reset_nodes(state, 0), do: {state, ok(%{snapshot: snapshot(state)})}
-
-  defp reset_nodes(state, remaining) do
-    with {:ok, state, node, bootstrap} <- start_node(state),
-         :ok <- join_node(node, bootstrap) do
-      state = if bootstrap, do: mark_joined(state, node, bootstrap.key), else: state
-      reset_nodes(state, remaining - 1)
-    else
-      {:error, message} -> {stop_all(state), error(message)}
-      {:error, message, state} -> {stop_all(state), error(message)}
-    end
   end
 
   defp start_node(state) when map_size(state.nodes) >= @max_nodes do
@@ -246,36 +226,41 @@ defmodule KadexSite.Network do
 
     opts = [
       store: KadexSite.Store,
-      transport: Transport,
-      transport_opts: [key: key, latency: latency],
+      transport: {Transport, key: key, latency: latency},
       id: id,
       k: state.k,
       replication_factor: state.replication_factor,
-      expire_interval: :timer.seconds(1),
+      expire_interval: to_timeout(second: 1),
       alpha: @alpha,
       stale_after: state.stale_after,
       refresh_interval: interval(state.refresh_ms),
       replication_interval: interval(state.repair_ms),
-      request_timeout: request_timeout(latency)
+      request_timeout: request_timeout(latency),
+      bootstrap: {GenServer, :call, [@name, {:bootstrap, key}]},
+      bootstrap_interval: @bootstrap_interval
     ]
 
-    case DynamicSupervisor.start_child(@node_supervisor, {Kadex, opts}) do
-      {:ok, pid} ->
-        bootstrap = Enum.min_by(Map.values(state.nodes), &{&1.joining, &1.key}, fn -> nil end)
+    # The network stops nodes by PID, so it would never stop a restarted one.
+    # Stopping one stands for losing it, so it hands nothing over.
+    child_spec = Supervisor.child_spec({Kadex, opts}, restart: :temporary, shutdown: :brutal_kill)
 
+    case DynamicSupervisor.start_child(@node_supervisor, child_spec) do
+      {:ok, pid} ->
         node = %{
           key: key,
           pid: pid,
           id: id,
           slot: slot,
           latency: latency,
-          joining: bootstrap != nil
+          joining: state.nodes != %{},
+          bootstrap: nil,
+          run: nil
         }
 
         notify(%{type: "node", change: "started", node: node_summary(node)})
 
         state = %{state | nodes: Map.put(state.nodes, key, node), next_key: key + 1, slots: slots}
-        {:ok, state, node, bootstrap}
+        {:ok, state, node}
 
       {:error, reason} ->
         {:error, "Could not start node #{short_id(id)}: #{inspect(reason)}.", state}
@@ -293,31 +278,37 @@ defmodule KadexSite.Network do
 
   defp ready_nodes(state), do: Enum.reject(Map.values(state.nodes), & &1.joining)
 
-  defp mark_joined(state, node, bootstrap) do
-    node = %{node | joining: false}
-    notify(%{type: "node", change: "joined", node: node_summary(node), bootstrap: bootstrap})
+  defp bootstrap(state, node, run) do
+    others = state.nodes |> Map.delete(node.key) |> Map.values()
+
+    case Enum.min_by(others, &{&1.joining, &1.key}, fn -> nil end) do
+      # Every other node has stopped, so this one starts the network anew.
+      nil ->
+        {[], mark_joined(state, %{node | bootstrap: nil})}
+
+      peer ->
+        Process.monitor(run)
+        node = %{node | bootstrap: peer.key, run: run}
+        {[{peer.key, peer.pid}], put_in(state.nodes[node.key], node)}
+    end
+  end
+
+  defp knows_live_node?(state, node) do
+    contacts = node.pid |> Kadex.routing_table() |> RoutingTable.contacts()
+    Enum.any?(contacts, fn %{endpoint: {key, _pid}} -> is_map_key(state.nodes, key) end)
+  catch
+    :exit, _reason -> false
+  end
+
+  defp mark_joined(state, node) do
+    node = %{node | joining: false, run: nil}
+    notify(%{type: "node", change: "joined", node: node_summary(node), bootstrap: node.bootstrap})
     put_in(state.nodes[node.key], node)
   end
 
-  defp join_node(_node, nil), do: :ok
-
-  defp join_node(node, bootstrap) do
-    endpoint = Kadex.contact(bootstrap.pid).endpoint
-
-    case Kadex.join(node.pid, endpoint, timeout: operation_timeout(node.latency)) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        {:error, "Node #{short_id(node.id)} could not join: #{inspect(reason)}."}
-    end
-  catch
-    :exit, _reason -> {:error, "Node #{short_id(node.id)} stopped before it joined."}
-  end
-
-  defp stop_node(state, node, error \\ nil) do
+  defp stop_node(state, node) do
     DynamicSupervisor.terminate_child(@node_supervisor, node.pid)
-    notify(%{type: "node", change: "stopped", node: node_summary(node), error: error})
+    notify(%{type: "node", change: "stopped", node: node_summary(node)})
     %{state | nodes: Map.delete(state.nodes, node.key), slots: state.slots ++ [node.slot]}
   end
 

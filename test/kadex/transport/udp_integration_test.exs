@@ -1,7 +1,8 @@
 defmodule Kadex.Transport.UDPIntegrationTest do
   use ExUnit.Case, async: true
 
-  alias Kadex.{Contact, Store}
+  alias Kadex.Contact
+  alias Kadex.Store
   alias Kadex.Transport.UDP
 
   @first_id <<0::160>>
@@ -37,14 +38,14 @@ defmodule Kadex.Transport.UDPIntegrationTest do
     assert Kadex.join(second, first_endpoint, timeout: 5_000) == :ok
 
     assert Kadex.ping(second, first_endpoint, timeout: 5_000) ==
-             {:ok, %Contact{id: @first_id, transport: UDP, endpoint: first_endpoint}}
+             {:ok, %Contact{id: @first_id, endpoint: first_endpoint}}
 
     assert Kadex.find_node(second, @first_id, timeout: 5_000) == [
-             %Contact{id: @first_id, transport: UDP, endpoint: first_endpoint}
+             %Contact{id: @first_id, endpoint: first_endpoint}
            ]
 
     assert Kadex.find_node(first, @second_id, timeout: 5_000) == [
-             %Contact{id: @second_id, transport: UDP, endpoint: second_endpoint}
+             %Contact{id: @second_id, endpoint: second_endpoint}
            ]
   end
 
@@ -57,7 +58,7 @@ defmodule Kadex.Transport.UDPIntegrationTest do
 
     test "a node bound to the #{family} wildcard address joins and can be joined" do
       start = fn name, transport_opts ->
-        start_supervised!({Kadex, name: name, transport: UDP, transport_opts: transport_opts})
+        start_supervised!({Kadex, name: name, transport: {UDP, transport_opts}})
       end
 
       peer = start.(:"#{__MODULE__}.Peer", host: @loopback)
@@ -78,11 +79,11 @@ defmodule Kadex.Transport.UDPIntegrationTest do
     key = Kadex.ID.from_key("deadline")
 
     for {time, reply} <- [
-          {deadline, {:accepted, <<1::64>>, @first_id, deadline}},
-          {deadline - 30_000, {:accepted, <<1::64>>, @first_id, deadline}},
-          {1, {:refused, <<1::64>>, @first_id}}
+          {deadline, {<<1::64>>, @first_id, {:accepted, deadline}}},
+          {deadline - 30_000, {<<1::64>>, @first_id, {:accepted, deadline}}},
+          {1, {<<1::64>>, @first_id, :refused}}
         ] do
-      message = {:store, <<1::64>>, @second_id, key, time, "value"}
+      message = {<<1::64>>, @second_id, {:store, key, time, "value"}}
       assert :ok = UDP.deliver(peer, endpoint, message)
       assert_receive {:udp, ^socket, _, _, _} = packet, 1_000
       assert {:ok, ^endpoint, ^reply, _} = UDP.handle_message(packet, peer)
@@ -114,12 +115,11 @@ defmodule Kadex.Transport.UDPIntegrationTest do
     assert Kadex.join(second, Kadex.contact(first).endpoint) == :ok
 
     eventually(fn -> entry(second, key) != :error end)
-    assert {:ok, {:value, "value", %{unix_ms: deadline}}} = entry(first, key)
-    assert {:ok, {:value, "value", %{unix_ms: ^deadline}}} = entry(second, key)
+    assert {:ok, {{:value, "value"}, %{unix_ms: deadline}}} = entry(first, key)
+    assert {:ok, {{:value, "value"}, %{unix_ms: ^deadline}}} = entry(second, key)
   end
 
-  defp entry(node, key),
-    do: Store.entry(:sys.get_state(node).store, key, System.monotonic_time(:millisecond))
+  defp entry(node, key), do: Store.entry(:sys.get_state(node).store, key, System.monotonic_time(:millisecond))
 
   defp eventually(fun, tries \\ 250) do
     cond do

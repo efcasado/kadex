@@ -1,59 +1,59 @@
 defmodule Kadex.Store do
   @moduledoc """
-  Keeps the key-value entries a node holds, behind a pluggable backend.
+  A behaviour for the backends that hold a node's entries.
 
-  A store maps `Kadex.ID` keys to `{:value, value, expiry}` or
-  `{:tombstone, expiry}`. Nodes use `Kadex.Store.Expiry` to keep an absolute
-  deadline and local monotonic expiry together.
+  Entries live in a backend the way messages travel through a transport:
+  Kadex has the rules, and a backend only keeps the entries. Set it with the
+  `:store` option of `Kadex.start_link/1`. `Kadex.Store.Map`, the default,
+  keeps them in memory.
 
-  The store reads no clock. Each operation takes monotonic milliseconds
-  explicitly. A copy whose local expiry is at or before `now` counts as
-  missing even before the next sweep.
+  An entry is `{content, expiry}`, stored under a 20-byte `Kadex.ID` key. The
+  content is `{:value, value}` or `:tombstone`, which marks a deleted key, and
+  the expiry is a `Kadex.Store.Expiry`.
 
-  Values are immutable. The first value put for a key wins: putting the same
-  value again moves its expiry to the later of the two, which is how a
-  publisher keeps a value alive, and putting a different value is refused with
-  `:exists` until the entry expires. Values are copied with `:binary.copy/1`
-  on the way in, so a stored value never keeps a whole decoded packet in
-  memory.
+  A backend keeps every entry until the node replaces or deletes it, and never
+  expires or evicts one itself. The node does both, and enforces `:max_values`
+  with its own count, which starts from the entries the backend holds after
+  `c:init/1`.
 
-  A tombstone overrides any value and refuses every put until it expires.
-  `delete/4` writes one even for an absent key. Deleting again extends the
-  tombstone to the later of the two expiries.
+  The node calls each callback from its own process, passes the backend's
+  state along, and keeps only the latest one. So the state can be a value,
+  such as a map, or refer to a mutable table, such as an ETS table.
 
-  The store holds at most `:max_values` entries, tombstones included, and
-  keeps its entry count so fullness is known without a fold. A new key on a
-  full store first drops expired entries, so a dead entry never pushes out a
-  live one, and then evicts the live value farthest from the local
-  identifier, but only when that value is farther than the new key; otherwise
-  the write is refused with `:full`. A live tombstone is never evicted, which
-  would undo a delete, and extending a value or tombstoning a held key never
-  needs room. XOR with a fixed identifier gives every key its own distance,
-  so there are no ties.
-
-  Entries live in a backend, the way contacts live in a routing table and
-  messages in a transport: this module holds the rules, and a backend holds
-  the entries. A backend implements the five callbacks below, each passing
-  its state along. `Kadex.Store.Map` is the backend Kadex ships; ETS, DETS or
-  another store can come later without touching these rules. The store owns
-  its backend and threads the state through every call, so a backend whose
-  state is a mutable table is no snapshot: only the latest store struct is
-  worth keeping.
+  [How Kadex works](how-kadex-works.md#values) explains what a node stores and
+  for how long.
   """
+
+  # The rest of this module holds the rules. It reads no clock: each function
+  # takes monotonic milliseconds as `now`.
+  #
+  # Values are immutable. The first value written for a key wins until it
+  # expires or is deleted. A tombstone replaces any value, with its own expiry
+  # even if that is earlier, and refuses every value until it expires. It can be
+  # written for an absent key too. Writing the same value or a tombstone again
+  # keeps the later of the two expiries, which is how a publisher keeps a value
+  # alive.
+  #
+  # Values are copied on the way in, so a stored value never keeps a whole
+  # decoded packet in memory.
+  #
+  # A full store, tombstones included, makes room for a new key by dropping
+  # expired entries, and then by evicting the live value farthest from the
+  # local identifier if it is farther than the new key. It never evicts a live
+  # tombstone, which would undo a delete.
 
   alias Kadex.ID
   alias Kadex.Store.Expiry
 
-  @default_max_values 10_000
-
   @enforce_keys [:local_id, :backend, :backend_state, :max_values]
   defstruct [:local_id, :backend, :backend_state, :max_values, size: 0]
 
-  @type entry :: {:value, binary(), Expiry.t()} | {:tombstone, Expiry.t()}
   @type content :: {:value, binary()} | :tombstone
+  @type entry :: {content(), Expiry.t()}
 
   @type backend_state :: term()
 
+  @typedoc false
   @type t :: %__MODULE__{
           local_id: ID.t(),
           backend: module(),
@@ -68,12 +68,15 @@ defmodule Kadex.Store do
   Returns `{:ok, state}` or `{:error, reason}`. Invalid options raise; the
   error tuple is for failures at run time. The node calls `c:init/1` once and
   fails to start if it errors.
+
+  A backend that keeps entries across restarts loads them here, each with a new
+  expiry from `Kadex.Store.Expiry.from_unix/1`.
   """
   @callback init(opts :: keyword()) :: {:ok, backend_state()} | {:error, term()}
 
   @doc """
   Returns the entry stored under `key`, or `:error` when the backend holds
-  none. The store, not the backend, decides whether an entry has expired.
+  none. The node, not the backend, decides whether an entry has expired.
   """
   @callback get(backend_state(), key :: ID.t()) :: {:ok, entry()} | :error
 
@@ -90,162 +93,78 @@ defmodule Kadex.Store do
 
   @doc """
   Folds over every entry, calling `fun` with `{key, entry}` and the
-  accumulator, and returns the accumulator. The store collects keys with
+  accumulator, and returns the accumulator. The node collects keys with
   `c:fold/3` and deletes them afterwards, so a backend never deletes while
   folding.
   """
   @callback fold(backend_state(), acc, fun :: ({ID.t(), entry()}, acc -> acc)) :: acc
             when acc: term()
 
-  @doc """
-  Creates a store over a started backend.
-
-  Takes the local identifier, which chooses the value evicted when the store
-  is full, and a `{backend, backend_state}` tuple as `c:init/1` returned.
-  Entries the backend already holds count towards `:max_values`.
-
-  ## Options
-
-    * `:max_values` - the most entries the store holds, tombstones included.
-      Defaults to 10,000.
-
-  ## Examples
-
-      {:ok, state} = Kadex.Store.Map.init([])
-      store = Kadex.Store.new(local_id, {Kadex.Store.Map, state})
-      store = Kadex.Store.new(local_id, {Kadex.Store.Map, state}, max_values: 100)
-  """
+  # Creates a store over a backend that `c:init/1` started. Entries it already
+  # holds count towards `:max_values`.
+  @doc false
   @spec new(ID.t(), {module(), backend_state()}, max_values: pos_integer()) :: t()
-  def new(local_id, {backend, backend_state}, opts \\ []) do
-    unless ID.valid?(local_id) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
-
-    unless valid_backend?(backend) do
-      raise ArgumentError, "expected a valid store backend module"
-    end
-
-    opts = Keyword.validate!(opts, max_values: @default_max_values)
-
-    unless is_integer(opts[:max_values]) and opts[:max_values] > 0 do
-      raise ArgumentError, "expected a positive :max_values"
-    end
-
+  def new(local_id, {backend, backend_state}, max_values: max_values) do
     size = backend.fold(backend_state, 0, fn {_key, _entry}, acc -> acc + 1 end)
 
     %__MODULE__{
       local_id: local_id,
       backend: backend,
       backend_state: backend_state,
-      max_values: opts[:max_values],
+      max_values: max_values,
       size: size
     }
   end
 
-  @doc """
-  Stores `value` under `key`, expiring at `expires_at`.
-
-  Returns `{:ok, store}` when the value is stored. Otherwise the store is
-  unchanged and the reason is:
-
-    * `:exists` - the key holds a live value other than `value`. The first
-      value wins until it expires or is deleted.
-    * `:deleted` - the key holds a live tombstone.
-    * `:expired` - the incoming deadline has already elapsed.
-    * `:full` - the key is new and the full store cannot make room.
-
-  Putting the same value again moves its expiry to the later of the two. A
-  key whose entry expired at or before `now` counts as missing, so any value
-  may be put under it. A new key on a full store drops expired entries and
-  then evicts the live value farthest from the local identifier, when that
-  value is farther than the key. The value is copied with `:binary.copy/1`
-  before it is stored.
-
-  ## Examples
-
-      expiry = Kadex.Store.Expiry.start(60_000, unix_ms, now)
-      {:ok, store} = Kadex.Store.put(store, key, "avatar URL", expiry, now)
-      {:error, :exists} = Kadex.Store.put(store, key, "other URL", expiry, now)
-  """
-  @spec put(t(), ID.t(), binary(), Expiry.t(), now :: integer()) ::
-          {:ok, t()} | {:error, :exists | :deleted | :full | :expired}
-  def put(%__MODULE__{} = store, key, value, expires_at, now)
-      when is_struct(expires_at, Expiry) and is_integer(now) do
-    with {:ok, store, _expiry} <- write(store, key, {:value, value}, expires_at, now) do
-      {:ok, store}
-    end
-  end
-
-  @doc """
-  Writes a tombstone under `key`, expiring at `expires_at`.
-
-  The tombstone replaces a live value or nothing and lasts until
-  `expires_at`, whatever the value's expiry was. A live tombstone is extended
-  to the later of the two expiries. An entry expired at or before `now`
-  counts as missing. Returns `{:ok, store}`, `{:error, :expired}` for an
-  elapsed deadline or `{:error, :full}` when the store cannot make room.
-  Tombstoning a held key never needs room, and a live tombstone is never
-  evicted.
-
-  ## Examples
-
-      expiry = Kadex.Store.Expiry.start(60_000, unix_ms, now)
-      {:ok, store} = Kadex.Store.delete(store, key, expiry, now)
-      :deleted = Kadex.Store.get(store, key, now)
-  """
-  @spec delete(t(), ID.t(), Expiry.t(), now :: integer()) ::
-          {:ok, t()} | {:error, :full | :expired}
-  def delete(%__MODULE__{} = store, key, expires_at, now)
-      when is_struct(expires_at, Expiry) and is_integer(now) do
-    with {:ok, store, _expiry} <- write(store, key, :tombstone, expires_at, now) do
-      {:ok, store}
-    end
-  end
-
-  @doc """
-  Applies a write and returns the expiry actually held after admission.
-
-  `put/5` and `delete/4` describe the rules. A matching live entry keeps the
-  later of the two expiries, so the one held may outlast the one given. The
-  caller converts incoming deadlines with `Kadex.Store.Expiry.from_deadline/3`
-  and rejects elapsed deadlines before admission.
-  """
+  # Writes a value or a tombstone, and returns the store with the expiry the key
+  # now has, which may be later than the one given. An entry that expired at or
+  # before `now` counts as missing.
+  #
+  # Refuses with `:exists` when the key holds another live value, `:deleted` when
+  # it holds a live tombstone and `content` is a value, `:expired` when `expiry`
+  # has already elapsed, and `:full` when the key is new and there is no room.
+  @doc false
   @spec write(t(), ID.t(), content(), Expiry.t(), now :: integer()) ::
           {:ok, t(), Expiry.t()} | {:error, :exists | :deleted | :full | :expired}
-  def write(%__MODULE__{} = store, key, content, expiry, now)
-      when is_struct(expiry, Expiry) and is_integer(now) do
-    unless ID.valid?(key) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+  def write(%__MODULE__{} = store, key, content, %Expiry{} = expiry, now) when is_integer(now) do
+    ID.validate!(key)
 
-    unless content == :tombstone or match?({:value, value} when is_binary(value), content) do
+    if !(content == :tombstone or match?({:value, value} when is_binary(value), content)) do
       raise ArgumentError, "expected a binary value"
     end
 
-    if expiry.monotonic_ms <= now do
-      {:error, :expired}
-    else
-      admit(store, key, content, expiry, now)
-    end
+    if expired?(expiry, now),
+      do: {:error, :expired},
+      else: admit(store, key, content, expiry, now)
   end
 
   defp admit(store, key, content, expiry, now) do
     case fetch(store, key) do
-      :error ->
-        insert_entry(store, key, new_entry(content, expiry), now)
+      {:ok, {held, current}} ->
+        if expired?(current, now),
+          do: put_entry(store, key, {copy(content), expiry}),
+          else: write_live(store, key, content, expiry, {held, current})
 
-      {:ok, entry} ->
-        if expired?(entry, now) do
-          put_entry(store, key, new_entry(content, expiry), store.size)
-        else
-          write_live(store, key, content, entry, expiry)
-        end
+      :error ->
+        with {:ok, store} <- make_room(store, key, now),
+             do: put_entry(%{store | size: store.size + 1}, key, {copy(content), expiry})
     end
   end
 
-  @doc """
-  Removes the entry under `key`, if any, without leaving a tombstone.
-  """
+  defp write_live(store, key, content, expiry, {held, current}) do
+    case {content, held} do
+      {same, same} -> put_entry(store, key, {held, Expiry.later(current, expiry)})
+      {:tombstone, _value} -> put_entry(store, key, {:tombstone, expiry})
+      {_value, :tombstone} -> {:error, :deleted}
+      {_value, _other} -> {:error, :exists}
+    end
+  end
+
+  defp copy({:value, value}), do: {:value, :binary.copy(value)}
+  defp copy(:tombstone), do: :tombstone
+
+  # Removes the entry under `key`, if any, without leaving a tombstone.
+  @doc false
   @spec drop(t(), ID.t()) :: t()
   def drop(%__MODULE__{} = store, key) do
     case fetch(store, key) do
@@ -254,157 +173,79 @@ defmodule Kadex.Store do
     end
   end
 
-  @doc """
-  Returns the value stored under `key`.
-
-  Returns `{:ok, value}` for a live value, `:deleted` for a live tombstone,
-  and `:error` when the key is missing or its entry expired at or before
-  `now`.
-
-  ## Examples
-
-      {:ok, "avatar URL"} = Kadex.Store.get(store, key, now)
-  """
+  # The live value under `key`, `:deleted` for a live tombstone, or `:error`.
+  @doc false
   @spec get(t(), ID.t(), now :: integer()) :: {:ok, binary()} | :deleted | :error
   def get(%__MODULE__{} = store, key, now) when is_integer(now) do
-    unless ID.valid?(key) do
-      raise ArgumentError, "expected a 20-byte identifier"
-    end
+    ID.validate!(key)
 
     case entry(store, key, now) do
-      {:ok, {:value, value, _expiry}} -> {:ok, value}
+      {:ok, {{:value, value}, _expiry}} -> {:ok, value}
       {:ok, {:tombstone, _expiry}} -> :deleted
       :error -> :error
     end
   end
 
-  @doc """
-  Returns `{:ok, entry}` with the live value or tombstone under `key` and its
-  expiry, or `:error` when the key is missing or its entry expired at or
-  before `now`.
-  """
+  # The live entry under `key`.
+  @doc false
   @spec entry(t(), ID.t(), now :: integer()) :: {:ok, entry()} | :error
   def entry(%__MODULE__{} = store, key, now) when is_integer(now) do
-    with {:ok, entry} <- fetch(store, key) do
-      if expired?(entry, now), do: :error, else: {:ok, entry}
+    with {:ok, {_content, expiry} = entry} <- fetch(store, key) do
+      if expired?(expiry, now), do: :error, else: {:ok, entry}
     end
   end
 
-  @doc """
-  Returns the keys of every entry, tombstones and expired entries included,
-  in no particular order.
-  """
+  # The keys of every entry, tombstones and expired entries included.
+  @doc false
   @spec keys(t()) :: [ID.t()]
   def keys(%__MODULE__{} = store),
     do: store.backend.fold(store.backend_state, [], fn {key, _entry}, keys -> [key | keys] end)
 
-  @doc """
-  Drops every entry that expired at or before `now` and returns the store.
-
-  Reading a key hides expired entries whether or not they have been swept;
-  expiring reclaims the room they hold.
-  """
+  # Drops expired entries. Reads hide them either way, but they take up room.
+  @doc false
   @spec expire(t(), now :: integer()) :: t()
   def expire(%__MODULE__{} = store, now) when is_integer(now) do
     expired =
-      store.backend.fold(store.backend_state, [], fn {key, entry}, keys ->
-        if expired?(entry, now), do: [key | keys], else: keys
+      store.backend.fold(store.backend_state, [], fn {key, {_content, expiry}}, keys ->
+        if expired?(expiry, now), do: [key | keys], else: keys
       end)
 
     Enum.reduce(expired, store, fn key, store -> delete_entry(store, key) end)
   end
 
-  defp new_entry({:value, value}, expiry), do: {:value, :binary.copy(value), expiry}
-  defp new_entry(:tombstone, expiry), do: {:tombstone, expiry}
-
-  defp write_live(store, key, {:value, value}, {:value, stored, current}, expiry)
-       when stored == value,
-       do: put_entry(store, key, {:value, stored, Expiry.later(current, expiry)}, store.size)
-
-  defp write_live(_store, _key, {:value, _}, {:value, _, _}, _expiry), do: {:error, :exists}
-  defp write_live(_store, _key, {:value, _}, {:tombstone, _}, _expiry), do: {:error, :deleted}
-
-  defp write_live(store, key, :tombstone, {:tombstone, current}, expiry),
-    do: put_entry(store, key, {:tombstone, Expiry.later(current, expiry)}, store.size)
-
-  defp write_live(store, key, :tombstone, {:value, _, _}, expiry),
-    do: put_entry(store, key, {:tombstone, expiry}, store.size)
-
-  defp insert_entry(store, key, entry, now) do
-    if store.size < store.max_values do
-      put_entry(store, key, entry, store.size + 1)
-    else
-      with {:ok, store} <- make_room(store, key, now) do
-        put_entry(store, key, entry, store.size + 1)
-      end
-    end
-  end
+  defp make_room(store, _key, _now) when store.size < store.max_values, do: {:ok, store}
 
   defp make_room(store, key, now) do
     store = expire(store, now)
-
-    if store.size < store.max_values do
-      {:ok, store}
-    else
-      evict_farthest(store, key, now)
-    end
+    if store.size < store.max_values, do: {:ok, store}, else: evict_farthest(store, key, now)
   end
 
-  defp evict_farthest(store, key, now) do
-    case farthest_value(store, now) do
-      nil ->
-        {:error, :full}
+  # The new key competes with the live values for the room.
+  defp evict_farthest(store, new_key, now) do
+    farthest =
+      store.backend.fold(store.backend_state, {ID.distance(store.local_id, new_key), new_key}, fn
+        {key, {{:value, _value}, expiry}}, farthest when expiry.monotonic_ms > now ->
+          max(farthest, {ID.distance(store.local_id, key), key})
 
-      farthest ->
-        if ID.distance(store.local_id, farthest) > ID.distance(store.local_id, key) do
-          {:ok, delete_entry(store, farthest)}
-        else
-          {:error, :full}
-        end
-    end
-  end
-
-  defp farthest_value(store, now) do
-    store.backend.fold(store.backend_state, nil, fn
-      {key, {:value, _value, expiry}}, farthest when expiry.monotonic_ms > now ->
-        if farthest == nil or
-             ID.distance(store.local_id, key) > ID.distance(store.local_id, farthest) do
-          key
-        else
+        _tombstone_or_expired, farthest ->
           farthest
-        end
+      end)
 
-      {_key, _entry}, farthest ->
-        farthest
-    end)
+    case farthest do
+      {_distance, ^new_key} -> {:error, :full}
+      {_distance, key} -> {:ok, delete_entry(store, key)}
+    end
   end
 
   defp fetch(store, key), do: store.backend.get(store.backend_state, key)
 
-  defp put_entry(store, key, entry, size) do
-    updated = %{
-      store
-      | backend_state: store.backend.put(store.backend_state, key, entry),
-        size: size
-    }
-
-    {:ok, updated, entry_expiry(entry)}
+  defp put_entry(store, key, {_content, expiry} = entry) do
+    {:ok, %{store | backend_state: store.backend.put(store.backend_state, key, entry)}, expiry}
   end
 
   defp delete_entry(store, key) do
     %{store | backend_state: store.backend.delete(store.backend_state, key), size: store.size - 1}
   end
 
-  defp entry_expiry({:value, _value, expiry}), do: expiry
-  defp entry_expiry({:tombstone, expiry}), do: expiry
-  defp expired?(entry, now), do: entry_expiry(entry).monotonic_ms <= now
-
-  defp valid_backend?(backend) do
-    is_atom(backend) and Code.ensure_loaded?(backend) and
-      function_exported?(backend, :init, 1) and
-      function_exported?(backend, :get, 2) and
-      function_exported?(backend, :put, 3) and
-      function_exported?(backend, :delete, 2) and
-      function_exported?(backend, :fold, 3)
-  end
+  defp expired?(expiry, now), do: expiry.monotonic_ms <= now
 end

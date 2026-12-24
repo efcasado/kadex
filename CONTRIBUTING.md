@@ -22,7 +22,7 @@ mix format
 mise check
 ```
 
-`mise check` verifies formatting, compiles with warnings as errors, runs Credo, and runs the test suite. If you cannot run a check in your environment, say so in the pull request.
+`mise check` verifies formatting, compiles with warnings as errors, runs Credo, and runs the test suite. `mise docs` builds the documentation, with warnings as errors too. CI runs both. If you cannot run a check in your environment, say so in the pull request.
 
 ## Design guidelines
 
@@ -39,7 +39,7 @@ mise check
 
 Keep each pull request focused on one contribution and include the tests and documentation it needs.
 
-We use Conventional Commits for commit messages and pull request titles, such as `feat:`, `fix:`, `docs:`, `test:`, `ci:`, and `chore:`.
+We use Conventional Commits for commit messages and pull request titles, such as `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `ci:`, and `chore:`. Add a `!` for a breaking change, as in `refactor!:`.
 
 ## Releases
 

@@ -1,8 +1,15 @@
-defmodule Kadex.NodeClusterTest do
+defmodule Kadex.ClusterTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
   import Kadex.Generators
+
+  alias Kadex.ID
+  alias Kadex.LossyTransport
+  alias Kadex.RoutingTable
+  alias Kadex.Store
+  alias Kadex.Store.Expiry
+  alias Kadex.Transport.LocalProcess
 
   defmodule SplitTransport do
     @moduledoc false
@@ -10,8 +17,6 @@ defmodule Kadex.NodeClusterTest do
 
     # LocalProcess, except that messages between sides are lost while the
     # `:network` table holds `:split`.
-
-    alias Kadex.Transport.LocalProcess
 
     @impl true
     defdelegate valid_endpoint?(endpoint), to: LocalProcess
@@ -42,14 +47,9 @@ defmodule Kadex.NodeClusterTest do
   # Failed nodes make their supervisor log errors.
   @moduletag :capture_log
 
-  alias Kadex.{ID, LossyTransport, Node, RoutingTable, Store}
-  alias Kadex.Store.Expiry
-  alias Kadex.Transport.LocalProcess
-
   # Kademlia promises no exact routing tables, but with no loss and nodes
   # joining one at a time, one refresh round leaves buckets nearly full and
   # lookups exact. Small buckets make lookups take several hops.
-
   property "joining and one refresh nearly fill buckets and make lookups exact" do
     check all k <- integer(2..8),
               ids <- cluster_ids(),
@@ -66,7 +66,7 @@ defmodule Kadex.NodeClusterTest do
         for {requester, target} <- lookups do
           expected = ids |> List.delete(requester) |> Enum.sort_by(&ID.distance(&1, target))
 
-          assert contact_ids(Node.find_node(nodes[requester], target)) == Enum.take(expected, k)
+          assert contact_ids(Kadex.find_node(nodes[requester], target)) == Enum.take(expected, k)
         end
       end)
     end
@@ -86,7 +86,7 @@ defmodule Kadex.NodeClusterTest do
         for id <- failed, do: Process.exit(nodes[id], :kill)
 
         for {requester, target} <- lookups do
-          result = contact_ids(Node.find_node(nodes[requester], target))
+          result = contact_ids(Kadex.find_node(nodes[requester], target))
 
           assert length(result) <= k
           assert result == Enum.uniq(result)
@@ -106,38 +106,36 @@ defmodule Kadex.NodeClusterTest do
 
     with_cluster(@originals, [k: 20, replication_factor: 3, stale_after: 1], fn nodes ->
       join(nodes, @originals, 1)
-      assert Node.put(nodes[hd(right)], @key, "Madrid", ttl: 60_000) == {:ok, 3}
+      assert Kadex.put(nodes[hd(right)], @key, "Madrid", ttl: 60_000) == {:ok, 3}
 
       for {ours, theirs} <- [{left, right}, {right, left}], id <- ours do
-        mark_stale(nodes[id], for(other <- theirs, do: Node.contact(nodes[other])))
+        mark_stale(nodes[id], for(other <- theirs, do: Kadex.contact(nodes[other])))
         assert stale_count(nodes[id]) == 3
       end
 
-      for id <- @originals, do: Node.find_node(nodes[id], id)
+      for id <- @originals, do: Kadex.find_node(nodes[id], id)
       eventually(fn -> Enum.all?(@originals, &(stale_count(nodes[&1]) == 0)) end)
-      for id <- @originals, do: assert(Node.get(nodes[id], @key) == {:ok, "Madrid"})
+      for id <- @originals, do: assert(Kadex.get(nodes[id], @key) == {:ok, "Madrid"})
     end)
   end
 
   defp mark_stale(node, contacts) do
     :sys.replace_state(node, fn state ->
       Enum.reduce(contacts, state, fn contact, state ->
-        {:stale, table} = RoutingTable.record_failure(state.table, contact, now())
-        %{state | table: table}
+        %{state | table: RoutingTable.record_failure(state.table, contact, now())}
       end)
     end)
   end
 
   defp stale_count(node) do
-    table = :sys.get_state(node).table
-
-    for({_, contacts, _} <- RoutingTable.buckets(table), contact <- contacts, do: contact)
-    |> Enum.count(&RoutingTable.stale?(table, &1))
+    table = Kadex.routing_table(node)
+    table |> RoutingTable.contacts() |> Enum.count(&RoutingTable.stale?(table, &1))
   end
 
   describe "replacing every holder of a value after its writer left" do
     test "keeps the value and its deadline when nodes repair" do
-      replace_holders([replication_interval: 200], fn nodes, live, deadline ->
+      [replication_interval: 200]
+      |> replace_holders(fn nodes, live, deadline ->
         closest = live |> Enum.sort_by(&ID.distance(&1, @key)) |> Enum.take(3)
 
         eventually(
@@ -163,22 +161,22 @@ defmodule Kadex.NodeClusterTest do
 
     with_cluster(ids, opts, fn nodes ->
       join(nodes, @originals, 1)
-      assert Node.put(nodes[hd(@originals)], @key, "Madrid", ttl: 60_000) == {:ok, 3}
+      assert Kadex.put(nodes[hd(@originals)], @key, "Madrid", ttl: 60_000) == {:ok, 3}
       deadline = ids |> Enum.map(&value_deadline(nodes[&1])) |> Enum.find(&is_integer/1)
       holders = fn -> for id <- ids, value_deadline(nodes[id]) == deadline, do: id end
       refute Enum.sort(holders.()) == closest
 
       for id <- @newcomers do
-        assert Node.join(nodes[id], Node.contact(nodes[hd(@originals)]).endpoint) == :ok
+        assert Kadex.join(nodes[id], Kadex.contact(nodes[hd(@originals)]).endpoint) == :ok
       end
 
       eventually(fn -> Enum.sort(holders.()) == closest end, 1_000)
-      for id <- ids, do: assert(Node.get(nodes[id], @key) == {:ok, "Madrid"})
+      for id <- ids, do: assert(Kadex.get(nodes[id], @key) == {:ok, "Madrid"})
 
-      assert Node.delete(nodes[hd(@originals)], @key, ttl: 2_000) == {:ok, 3}
+      assert Kadex.delete(nodes[hd(@originals)], @key, ttl: 2_000) == {:ok, 3}
       Process.sleep(2_500)
       assert holders.() == []
-      assert Node.get(nodes[hd(@originals)], @key) == {:error, :not_found}
+      assert Kadex.get(nodes[hd(@originals)], @key) == {:error, :not_found}
     end)
   end
 
@@ -189,17 +187,17 @@ defmodule Kadex.NodeClusterTest do
     with_cluster(@originals, opts, fn nodes ->
       join(nodes, @originals, 1)
       expiry = Expiry.start(60_000, System.system_time(:millisecond), now())
-      assert Node.delete(nodes[hd(@originals)], @key, ttl: 2_000) == {:ok, 3}
+      assert Kadex.delete(nodes[hd(@originals)], @key, ttl: 2_000) == {:ok, 3}
 
       :sys.replace_state(nodes[former], fn state ->
-        {:ok, store} = Store.put(state.store, @key, "Madrid", expiry, now())
+        {:ok, store, _expiry} = Store.write(state.store, @key, {:value, "Madrid"}, expiry, now())
         %{state | store: store}
       end)
 
       eventually(fn -> value_deadline(nodes[former]) == :error end)
       Process.sleep(2_500)
       for id <- @originals, do: assert(value_deadline(nodes[id]) == :error)
-      assert Node.get(nodes[former], @key) == {:error, :not_found}
+      assert Kadex.get(nodes[former], @key) == {:error, :not_found}
     end)
   end
 
@@ -210,8 +208,7 @@ defmodule Kadex.NodeClusterTest do
 
     node_opts = fn id ->
       [
-        transport: SplitTransport,
-        transport_opts: [network: network, side: sides[id]],
+        transport: {SplitTransport, network: network, side: sides[id]},
         k: 20,
         replication_factor: 3,
         request_timeout: 50,
@@ -221,14 +218,14 @@ defmodule Kadex.NodeClusterTest do
 
     with_cluster(@originals, node_opts, fn nodes ->
       join(nodes, @originals, 1)
-      assert Node.put(nodes[n1], @key, "Madrid", ttl: 60_000) == {:ok, 3}
+      assert Kadex.put(nodes[n1], @key, "Madrid", ttl: 60_000) == {:ok, 3}
       closest = [n6, n3, n5]
       assert Enum.sort(holders(nodes, @key, "Madrid")) == Enum.sort(closest)
 
       :ets.insert(network, {:split})
-      assert Node.delete(nodes[n1], @key, ttl: 60_000) == {:ok, 3}
-      assert Node.get(nodes[n4], @key) == {:error, :not_found}
-      assert Node.get(nodes[n2], @key) == {:ok, "Madrid"}
+      assert Kadex.delete(nodes[n1], @key, ttl: 60_000) == {:ok, 3}
+      assert Kadex.get(nodes[n4], @key) == {:error, :not_found}
+      assert Kadex.get(nodes[n2], @key) == {:ok, "Madrid"}
 
       :ets.delete(network, :split)
 
@@ -242,7 +239,7 @@ defmodule Kadex.NodeClusterTest do
         1_000
       )
 
-      for id <- @originals, do: assert(Node.get(nodes[id], @key) == {:error, :not_found})
+      for id <- @originals, do: assert(Kadex.get(nodes[id], @key) == {:error, :not_found})
     end)
   end
 
@@ -261,15 +258,15 @@ defmodule Kadex.NodeClusterTest do
 
     with_cluster(originals ++ newcomers, opts, fn nodes ->
       join(nodes, originals, 1)
-      assert Node.put(nodes[hd(originals)], @key, "Madrid", ttl: 60_000) == {:ok, 2}
+      assert Kadex.put(nodes[hd(originals)], @key, "Madrid", ttl: 60_000) == {:ok, 2}
 
-      known = &length(RoutingTable.closest_to(Node.routing_table(nodes[&1]), @key, 32))
+      known = &length(RoutingTable.closest_to(Kadex.routing_table(nodes[&1]), @key, 32))
       assert Enum.all?(originals, &(known.(&1) < 23))
 
       live =
         Enum.reduce(newcomers, originals, fn newcomer, live ->
           bootstrap = Enum.random(live)
-          assert Node.join(nodes[newcomer], Node.contact(nodes[bootstrap]).endpoint) == :ok
+          assert Kadex.join(nodes[newcomer], Kadex.contact(nodes[bootstrap]).endpoint) == :ok
           [holder | _] = holders(Map.take(nodes, live), @key, "Madrid")
           Process.exit(nodes[holder], :kill)
 
@@ -278,7 +275,65 @@ defmodule Kadex.NodeClusterTest do
           live
         end)
 
-      for id <- live, do: eventually(fn -> Node.get(nodes[id], @key) == {:ok, "Madrid"} end)
+      for id <- live, do: eventually(fn -> Kadex.get(nodes[id], @key) == {:ok, "Madrid"} end)
+    end)
+  end
+
+  for count <- [1, 2] do
+    test "values and tombstones survive the replacement of every node, #{count} at a time, without repair" do
+      {originals, newcomers} = Enum.split(for(n <- 1..12, do: :crypto.hash(:sha, <<n>>)), 6)
+      opts = [k: 20, replication_factor: 3, request_timeout: 100, stale_after: 2]
+      [deleted | keys] = for n <- 1..20, do: ID.from_key("key #{n}")
+
+      with_cluster(originals ++ newcomers, opts, fn nodes ->
+        join(nodes, originals, 1)
+        writer = nodes[hd(originals)]
+        for key <- [deleted | keys], do: assert({:ok, 3} = Kadex.put(writer, key, "value", ttl: 60_000))
+        assert {:ok, 3} = Kadex.delete(writer, deleted, ttl: 60_000)
+
+        originals
+        |> Enum.zip(newcomers)
+        |> Enum.chunk_every(unquote(count))
+        |> Enum.reduce(originals, fn swaps, live ->
+          {leaving, joining} = Enum.unzip(swaps)
+          contact = Kadex.contact(nodes[List.last(live)])
+          for id <- joining, do: assert(Kadex.join(nodes[id], contact.endpoint) == :ok)
+
+          leaving
+          |> Enum.map(&Task.async(fn -> GenServer.stop(nodes[&1], :shutdown) end))
+          |> Task.await_many(15_000)
+
+          (live -- leaving) ++ joining
+        end)
+
+        for id <- newcomers do
+          for key <- keys, do: assert(Kadex.get(nodes[id], key) == {:ok, "value"})
+          assert Kadex.get(nodes[id], deleted) == {:error, :not_found}
+        end
+
+        for key <- keys, do: assert(length(holders(Map.take(nodes, newcomers), key, "value")) >= 3)
+      end)
+    end
+  end
+
+  test "holders that stop together leave every copy on the nodes that stay" do
+    ids = for n <- 1..8, do: :crypto.hash(:sha, <<n>>)
+
+    with_cluster(ids, [k: 20, replication_factor: 3, request_timeout: 200], fn nodes ->
+      join(nodes, ids, 1)
+
+      for n <- 1..20 do
+        key = ID.from_key("key #{n}")
+        assert {:ok, 3} = Kadex.put(nodes[hd(ids)], key, "value", ttl: 60_000)
+      end
+
+      {leaving, staying} = Enum.split(ids, 4)
+
+      leaving
+      |> Enum.map(&Task.async(fn -> GenServer.stop(nodes[&1], :shutdown) end))
+      |> Task.await_many(15_000)
+
+      for n <- 1..20, do: assert(length(holders(Map.take(nodes, staying), ID.from_key("key #{n}"), "value")) >= 3)
     end)
   end
 
@@ -293,7 +348,7 @@ defmodule Kadex.NodeClusterTest do
       by_distance = Enum.sort_by(@originals, &ID.distance(&1, @key))
       {holders, [reader, _other, writer]} = Enum.split(by_distance, 3)
 
-      assert Node.put(nodes[writer], @key, "Madrid", ttl: 60_000) == {:ok, 3}
+      assert Kadex.put(nodes[writer], @key, "Madrid", ttl: 60_000) == {:ok, 3}
       deadline = value_deadline(nodes[hd(holders)])
       Process.exit(nodes[writer], :kill)
 
@@ -301,14 +356,14 @@ defmodule Kadex.NodeClusterTest do
         holders
         |> Enum.zip(@newcomers)
         |> Enum.reduce(@originals -- [writer], fn {holder, newcomer}, live ->
-          assert Node.join(nodes[newcomer], Node.contact(nodes[reader]).endpoint) == :ok
+          assert Kadex.join(nodes[newcomer], Kadex.contact(nodes[reader]).endpoint) == :ok
           repaired.(nodes, [newcomer | live], deadline)
           Process.exit(nodes[holder], :kill)
           [newcomer | live] -- [holder]
         end)
 
       repaired.(nodes, live, deadline)
-      Node.get(nodes[reader], @key)
+      Kadex.get(nodes[reader], @key)
     end)
   end
 
@@ -317,7 +372,7 @@ defmodule Kadex.NodeClusterTest do
   end
 
   defp value_deadline(node) do
-    with {:ok, {:value, _value, expiry}} <-
+    with {:ok, {{:value, _value}, expiry}} <-
            Store.entry(:sys.get_state(node).store, @key, System.monotonic_time(:millisecond)),
          do: expiry.unix_ms
   end
@@ -329,8 +384,7 @@ defmodule Kadex.NodeClusterTest do
 
     node_opts = fn id ->
       [
-        transport: LossyTransport,
-        transport_opts: [loss: 0.2, seed: {:erlang.phash2(id), 1, 2}],
+        transport: {LossyTransport, loss: 0.2, seed: {:erlang.phash2(id), 1, 2}},
         k: 2,
         request_timeout: 50,
         stale_after: 2
@@ -358,10 +412,10 @@ defmodule Kadex.NodeClusterTest do
         assert nodes |> join(ids, seed) |> Enum.uniq() == [:ok]
         refresh(nodes, ids)
 
-        assert {:ok, _count} = Node.put(nodes[writer], key, "value", ttl: 60_000)
+        assert {:ok, _count} = Kadex.put(nodes[writer], key, "value", ttl: 60_000)
 
         for id <- ids -- [writer] do
-          assert Node.get(nodes[id], key) == {:ok, "value"}
+          assert Kadex.get(nodes[id], key) == {:ok, "value"}
         end
       end)
     end
@@ -382,11 +436,11 @@ defmodule Kadex.NodeClusterTest do
       with_cluster(ids, [k: 4] ++ opts, fn nodes ->
         assert join(nodes, ids, 0) == [:ok, :ok, :ok, :ok]
         node = nodes[writer]
-        assert contact_ids(Node.find_node(node, key)) == nearest -- [writer]
-        assert Node.put(node, key, "value") == {:ok, count}
+        assert contact_ids(Kadex.find_node(node, key)) == nearest -- [writer]
+        assert Kadex.put(node, key, "value") == {:ok, count}
         assert Enum.sort(holders(nodes, key, "value"), :desc) == Enum.take(nearest, count)
-        assert Node.get(node, key) == {:ok, "value"}
-        assert Node.delete(node, key) == {:ok, count}
+        assert Kadex.get(node, key) == {:ok, "value"}
+        assert Kadex.delete(node, key) == {:ok, count}
         assert holders(nodes, key, "value") == []
       end)
     end
@@ -398,8 +452,8 @@ defmodule Kadex.NodeClusterTest do
     with_cluster(ids, [k: 5, replication_factor: 3], fn nodes ->
       assert join(nodes, ids, 0) == [:ok]
       node = nodes[hd(ids)]
-      assert Node.put(node, hd(ids), "value") == {:ok, 2}
-      assert Node.delete(node, hd(ids)) == {:ok, 2}
+      assert Kadex.put(node, hd(ids), "value") == {:ok, 2}
+      assert Kadex.delete(node, hd(ids)) == {:ok, 2}
     end)
   end
 
@@ -416,12 +470,12 @@ defmodule Kadex.NodeClusterTest do
         join(nodes, ids, seed)
         refresh(nodes, ids)
 
-        assert {:ok, _count} = Node.put(nodes[writer], key, "first", ttl: 60_000)
-        assert {:error, {:exists, count}} = Node.put(nodes[other], key, "second", ttl: 60_000)
+        assert {:ok, _count} = Kadex.put(nodes[writer], key, "first", ttl: 60_000)
+        assert {:error, {:exists, count}} = Kadex.put(nodes[other], key, "second", ttl: 60_000)
         assert count in 0..k
 
-        first = Task.async(fn -> Node.put(nodes[writer], race_key, "a", ttl: 60_000) end)
-        second = Task.async(fn -> Node.put(nodes[other], race_key, "b", ttl: 60_000) end)
+        first = Task.async(fn -> Kadex.put(nodes[writer], race_key, "a", ttl: 60_000) end)
+        second = Task.async(fn -> Kadex.put(nodes[other], race_key, "b", ttl: 60_000) end)
         results = [Task.await(first, 30_000), Task.await(second, 30_000)]
 
         assert Enum.any?(results, &match?({:error, {:exists, _count}}, &1))
@@ -440,15 +494,15 @@ defmodule Kadex.NodeClusterTest do
         join(nodes, ids, seed)
         refresh(nodes, ids)
 
-        assert {:ok, _count} = Node.put(nodes[writer], key, "value", ttl: 300)
-        assert {:ok, _count} = Node.delete(nodes[writer], key, ttl: 300)
+        assert {:ok, _count} = Kadex.put(nodes[writer], key, "value", ttl: 300)
+        assert {:ok, _count} = Kadex.delete(nodes[writer], key, ttl: 300)
 
         # Delete is best effort beyond the k closest: a holder the delete
         # missed keeps the value until it expires, and a get that reaches it
         # first finds it. Every copy expires within the ttls, so every node
         # gets not_found shortly after.
         eventually(fn ->
-          Enum.all?(ids, fn id -> Node.get(nodes[id], key) == {:error, :not_found} end)
+          Enum.all?(ids, fn id -> Kadex.get(nodes[id], key) == {:error, :not_found} end)
         end)
 
         # A tombstone lasts the delete's ttl (D7), so a publisher that passes
@@ -458,7 +512,7 @@ defmodule Kadex.NodeClusterTest do
         # waiting would poison itself, since a retry that reaches expired
         # tombstones stores the value and the next retry conflicts with it.
         Process.sleep(350)
-        assert {:ok, _count} = Node.put(nodes[writer], key, "new", ttl: 60_000)
+        assert {:ok, _count} = Kadex.put(nodes[writer], key, "new", ttl: 60_000)
       end)
     end
   end
@@ -474,7 +528,7 @@ defmodule Kadex.NodeClusterTest do
         join(nodes, ids, seed)
         refresh(nodes, ids)
 
-        assert {:ok, count} = Node.put(nodes[writer], key, "value", ttl: 60_000)
+        assert {:ok, count} = Kadex.put(nodes[writer], key, "value", ttl: 60_000)
         holders = holders(nodes, key, "value")
         assert length(holders) == count
 
@@ -482,7 +536,7 @@ defmodule Kadex.NodeClusterTest do
         for id <- killed, do: Process.exit(nodes[id], :kill)
 
         for id <- (ids -- holders) -- killed do
-          assert Node.get(nodes[id], key, timeout: 5_000) == {:ok, "value"}
+          assert Kadex.get(nodes[id], key, timeout: 5_000) == {:ok, "value"}
         end
       end)
     end
@@ -499,7 +553,7 @@ defmodule Kadex.NodeClusterTest do
         join(nodes, ids, seed)
         refresh(nodes, ids)
 
-        assert {:ok, _count} = Node.put(nodes[writer], key, "right", ttl: 60_000)
+        assert {:ok, _count} = Kadex.put(nodes[writer], key, "right", ttl: 60_000)
         holders = holders(nodes, key, "right")
         assert holders != []
 
@@ -507,7 +561,7 @@ defmodule Kadex.NodeClusterTest do
         corrupt(nodes, corrupted, key, "wrong")
 
         for id <- ids do
-          assert Node.get(nodes[id], key, verify: &(&1 == "right")) == {:ok, "right"}
+          assert Kadex.get(nodes[id], key, verify: &(&1 == "right")) == {:ok, "right"}
         end
       end)
     end
@@ -524,10 +578,10 @@ defmodule Kadex.NodeClusterTest do
         join(nodes, ids, seed)
         refresh(nodes, ids)
 
-        assert {:ok, _count} = Node.put(nodes[writer], key, "value", ttl: 100)
+        assert {:ok, _count} = Kadex.put(nodes[writer], key, "value", ttl: 100)
 
         eventually(fn ->
-          Enum.all?(ids, fn id -> Node.get(nodes[id], key) == {:error, :not_found} end)
+          Enum.all?(ids, fn id -> Kadex.get(nodes[id], key) == {:error, :not_found} end)
         end)
       end)
     end
@@ -536,7 +590,7 @@ defmodule Kadex.NodeClusterTest do
   # Failed contacts in buckets that have replacements waiting.
   defp stuck(nodes, live, failed) do
     for id <- live,
-        table = :sys.get_state(nodes[id]).table,
+        table = Kadex.routing_table(nodes[id]),
         {index, bucket} <- table.buckets,
         Map.has_key?(table.replacements, index),
         contact <- bucket,
@@ -552,7 +606,7 @@ defmodule Kadex.NodeClusterTest do
     |> Task.async_stream(
       fn id ->
         for target <- failed do
-          result = contact_ids(Node.find_node(nodes[id], target))
+          result = contact_ids(Kadex.find_node(nodes[id], target))
 
           assert length(result) <= 2
           assert result == Enum.uniq(result)
@@ -597,12 +651,12 @@ defmodule Kadex.NodeClusterTest do
     try do
       nodes =
         Map.new(ids, fn id ->
-          spec = {Node, [id: id] ++ node_opts.(id)}
+          spec = {Kadex, [id: id] ++ node_opts.(id)}
 
           {:ok, node} =
             DynamicSupervisor.start_child(
               supervisor,
-              Supervisor.child_spec(spec, restart: :temporary)
+              Supervisor.child_spec(spec, restart: :temporary, shutdown: :brutal_kill)
             )
 
           {id, node}
@@ -620,7 +674,7 @@ defmodule Kadex.NodeClusterTest do
     |> Enum.with_index(1)
     |> Enum.map(fn {id, count} ->
       bootstrap = Enum.at(ids, :erlang.phash2({seed, id}, count))
-      Node.join(nodes[id], Node.contact(nodes[bootstrap]).endpoint)
+      Kadex.join(nodes[id], Kadex.contact(nodes[bootstrap]).endpoint)
     end)
   end
 
@@ -630,9 +684,9 @@ defmodule Kadex.NodeClusterTest do
   # and refreshes nothing.
   defp refresh(nodes, ids) do
     for id <- Enum.sort(ids),
-        neighbor <- :sys.get_state(nodes[id]).table |> RoutingTable.closest_to(id, 1),
+        neighbor <- nodes[id] |> Kadex.routing_table() |> RoutingTable.closest_to(id, 1),
         index <- 0..ID.bucket_index(id, neighbor.id) do
-      Node.find_node(nodes[id], ID.random_in_bucket(id, index))
+      Kadex.find_node(nodes[id], ID.random_in_bucket(id, index))
     end
   end
 
@@ -641,7 +695,7 @@ defmodule Kadex.NodeClusterTest do
   defp full_bucket_share(nodes, ids, k) do
     full? =
       for id <- ids,
-          table = :sys.get_state(nodes[id]).table,
+          table = Kadex.routing_table(nodes[id]),
           {index, count} <-
             ids |> List.delete(id) |> Enum.frequencies_by(&ID.bucket_index(id, &1)) do
         length(Map.get(table.buckets, index, [])) == min(count, k)
@@ -668,7 +722,7 @@ defmodule Kadex.NodeClusterTest do
   defp corrupt(nodes, id, key, value) do
     :sys.replace_state(nodes[id], fn state ->
       store = state.store
-      entry = {:value, value, Store.Expiry.start(60_000, System.system_time(:millisecond), now())}
+      entry = {{:value, value}, Expiry.start(60_000, System.system_time(:millisecond), now())}
       backend_state = store.backend.put(store.backend_state, key, entry)
       %{state | store: %{store | backend_state: backend_state}}
     end)
