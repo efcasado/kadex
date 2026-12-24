@@ -100,7 +100,7 @@ function updateControls() {
   elements.addNode.disabled = unavailable || full;
   elements.addNode.title = full && state.ready ? "Stop a node to add another" : "Add node";
   elements.addNode.classList.toggle("is-next", count === 0);
-  elements.stopRandomNode.disabled = unavailable || randomCandidates().length === 0;
+  elements.stopRandomNode.disabled = unavailable || count === 0;
   elements.stopNode.disabled = unavailable;
   elements.reset.disabled = unavailable;
   for (const [, , select] of settings) select.disabled = unavailable;
@@ -473,14 +473,10 @@ function addNode() {
 // Nodes on their way out, so that a second click stops another one.
 const stopping = new Set();
 
-// The node in the center goes last.
-function randomCandidates() {
-  const { nodes, count } = state.snapshot;
-  return nodes.filter((node) => !node.joining && (node.key !== state.selected || count === 1));
-}
-
+// The node in the center goes last. Nodes that are still joining can go too.
 function stopRandomNode() {
-  const candidates = randomCandidates().filter((node) => !stopping.has(node.key));
+  const { nodes, count } = state.snapshot;
+  const candidates = nodes.filter(({ key }) => !stopping.has(key) && (key !== state.selected || count === 1));
   if (candidates.length) stopNode(candidates[Math.floor(Math.random() * candidates.length)].key);
 }
 

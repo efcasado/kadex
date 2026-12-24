@@ -121,20 +121,76 @@ test("reduced motion doesn't cut toasts short", async ({ page }) => {
   expect(time).toBeGreaterThan(5000);
 });
 
-test("toasts stay clear of the controls on a phone", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await bootSettled(page);
-  await run(page, "put");
-  await expect(page.locator(".toast")).toHaveCount(1);
-  const toast = await page.locator(".toast").boundingBox();
+test("three toasts stay clear of the controls on a phone", async ({ page }) => {
+  // The height that a browser's own bars leave on a common phone.
+  await page.setViewportSize({ width: 390, height: 664 });
+  await boot(page);
+  await holdToasts(page);
+  await addNodes(page);
+  await page.locator('.node[data-key="1"]').click();
+  const toasts = page.locator(".toast");
+  await expect(toasts).toHaveCount(3);
+  const oldest = await toasts.first().boundingBox();
   const controls = await page.locator("#node-actions").boundingBox();
-  expect(toast.y).toBeGreaterThan(controls.y + controls.height);
-  expect(toast.x).toBe(16);
-  expect(toast.width).toBe(358);
+  expect(oldest.y).toBeGreaterThan(controls.y + controls.height);
+  expect(oldest.x).toBe(16);
+  expect(oldest.width).toBe(358);
+
+  // An open form takes the place of the older ones.
+  await choose(page, "put");
+  await expect(toasts.first()).toBeHidden();
+  await expect(toasts.last()).toBeVisible();
+  const newest = await toasts.last().boundingBox();
+  const form = await page.locator("#store-form").boundingBox();
+  expect(newest.y).toBeGreaterThan(form.y + form.height);
+  await page.keyboard.press("Escape");
+  await expect(toasts.first()).toBeVisible();
   if (process.env.CAPTURE === "1") {
-    await expect(page.locator(".toast")).toHaveCSS("opacity", "1");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await run(page, "put");
     await page.screenshot({ path: "docs/playground-toast-mobile.png" });
   }
+});
+
+test("on a phone, failures leave the controls free and keep the keyboard focus", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await boot(page);
+  await holdToasts(page);
+  await addNodes(page);
+  await run(page, "put");
+  for (const value of ["London", "Paris", "Rome"]) await run(page, "put", { value });
+  await run(page, "get");
+  const toasts = page.locator(".toast");
+  const visible = page.locator(".toast:visible");
+  const controls = await page.locator("#node-actions").boundingBox();
+  const isClear = async () => {
+    const boxes = await visible.evaluateAll((all) => all.map((toast) => toast.getBoundingClientRect().top));
+    expect(Math.min(...boxes)).toBeGreaterThan(controls.y + controls.height);
+  };
+  // The oldest failure waits for its turn.
+  await expect(toasts).toHaveCount(4);
+  await expect(visible).toHaveCount(3);
+  await isClear();
+  await toasts.last().getByRole("button").click();
+  await expect(page.locator(".toast.is-error:visible")).toHaveCount(3);
+  await isClear();
+
+  // The form hides the older ones, but never the one with the focus.
+  await choose(page, "put");
+  await expect(visible).toHaveCount(1);
+  await toasts.last().getByRole("button").focus();
+  await page.keyboard.press("Enter");
+  await expect(toasts).toHaveCount(2);
+  await expect(toasts.last().getByRole("button")).toBeFocused();
+  await page.locator("#add-node").dispatchEvent("click");
+  await expect(toasts).toHaveCount(3);
+  await expect(toasts.nth(1).getByRole("button")).toBeFocused();
+  await expect(visible).toHaveCount(2);
+
+  await page.setViewportSize({ width: 375, height: 553 });
+  await page.locator("#store-key").focus();
+  await page.keyboard.press("Escape");
+  await expect(visible).toHaveCount(1);
 });
 
 test("a result and a failure look different", async ({ page }) => {
