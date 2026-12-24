@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { addNodes, boot, bootSettled, choose, openKey, ready, run, collectErrors, mockClipboard } from "./helpers.js";
+import { addNodes, boot, bootSettled, capture, choose, openKey, ready, run, collectErrors, mockClipboard } from "./helpers.js";
 
 const totalCopies = (page) => page.locator(".node-count:visible").evaluateAll((badges) =>
   badges.reduce((sum, badge) => sum + Number(badge.querySelector("text").textContent), 0),
@@ -38,8 +38,7 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
   await expect(page.locator(".key-badge")).toHaveText(["language", "city"]);
   if (process.env.CAPTURE === "1") {
     await expect(page.locator(".band.is-filled").first()).toBeVisible();
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: "docs/playground-selected.png", fullPage: true });
+    await capture(page, "playground-selected");
   }
 
   await openKey(page, "language");
@@ -47,8 +46,7 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
   await expect(page.locator(".node.has-copy")).toHaveCount(3);
   await expect(page.locator("#node-actions")).toBeHidden();
   if (process.env.CAPTURE === "1") {
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: "docs/playground.png", fullPage: true });
+    await capture(page, "playground");
   }
 
   expect(errors).toEqual([]);
