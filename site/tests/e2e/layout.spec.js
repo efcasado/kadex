@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { addNodes, boot, bootSettled, nodeId, pointOnBand, run, settled } from "./helpers.js";
 
-test("boots with the default cluster and layout", async ({ page }) => {
+test("boots with an empty ring, the default settings and layout", async ({ page }) => {
   await boot(page, {});
 
   await expect(page.locator(".hero")).toHaveCount(0);
@@ -75,6 +75,13 @@ test("an empty ring says what to do next", async ({ page }) => {
   await add.click();
   await expect(caption).toHaveText("Select a node to store or read a value");
   await expect(page.locator('#log .log-row[data-context="join"]').first()).toBeAttached();
+
+  // A filter can leave the table empty too.
+  const filter = page.getByRole("button", { name: "delete", exact: true });
+  await filter.click();
+  await expect(placeholder).toBeVisible();
+  await filter.click();
+  await expect(placeholder).toBeHidden();
 
   await page.locator("#toggle-settings").click();
   await page.locator("#reset").click();
@@ -163,7 +170,6 @@ test("a full ring keeps IDs legible across screen sizes and node replacements", 
   await bootSettled(page, { latency: "50", refresh: "off" });
   const add = page.locator("#add-node");
   const live = page.locator(".node:not(.is-ghost)");
-  const joining = page.locator(".node.is-joining");
   await addNodes(page, 27);
   await run(page, "put");
 
