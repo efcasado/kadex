@@ -1,6 +1,8 @@
-/* Below the ring and its legend: what is in the center and its operations, then its keys. */
+/* Between the ring and its legend: what is in the center and its operations, then its keys. */
 
 .focus-line {
+  /* A large canvas leaves space below its outer ring. */
+  --lift: clamp(-28px, 440px - var(--ring-size), 6px);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -9,7 +11,7 @@
   gap: var(--space-xs);
   width: 100%;
   height: 60px;
-  margin-top: var(--space-sm);
+  margin: var(--lift) 0 max(24px, 12px - var(--lift));
   font-size: var(--text-control);
 }
 

@@ -128,15 +128,6 @@
                 <span>Booting the BEAM on WebAssembly…</span>
               </div>
             </div>
-            <ul class="legend" aria-label="Legend and message filter">
-              <li class="kind-ping"><button type="button" data-kind="ping" aria-pressed="false" title="Show only ping messages"><i></i>ping</button></li>
-              <li class="kind-find_node"><button type="button" data-kind="find_node" aria-pressed="false" title="Show only find_node messages"><i></i>find_node</button></li>
-              <li class="kind-find_value"><button type="button" data-kind="find_value" aria-pressed="false" title="Show only find_value messages"><i></i>find_value</button></li>
-              <li class="kind-store"><button type="button" data-kind="store" aria-pressed="false" title="Show only store messages"><i></i>store</button></li>
-              <li class="kind-delete"><button type="button" data-kind="delete" aria-pressed="false" title="Show only delete messages"><i></i>delete</button></li>
-              <li class="kind-data"><b aria-hidden="true">#</b>keys</li>
-              <li class="kind-route"><i></i>bucket</li>
-            </ul>
             <div class="focus-line" id="focus-line">
               <button type="button" id="show-ring" hidden>Back</button>
               <div class="focus-row">
@@ -176,6 +167,15 @@
                 <ul id="focus-keys" aria-label="Keys on the selected node" hidden></ul>
               </div>
             </div>
+            <ul class="legend" aria-label="Legend and message filter">
+              <li class="kind-ping"><button type="button" data-kind="ping" aria-pressed="false" title="Show only ping messages"><i></i>ping</button></li>
+              <li class="kind-find_node"><button type="button" data-kind="find_node" aria-pressed="false" title="Show only find_node messages"><i></i>find_node</button></li>
+              <li class="kind-find_value"><button type="button" data-kind="find_value" aria-pressed="false" title="Show only find_value messages"><i></i>find_value</button></li>
+              <li class="kind-store"><button type="button" data-kind="store" aria-pressed="false" title="Show only store messages"><i></i>store</button></li>
+              <li class="kind-delete"><button type="button" data-kind="delete" aria-pressed="false" title="Show only delete messages"><i></i>delete</button></li>
+              <li class="kind-data"><b aria-hidden="true">#</b>keys</li>
+              <li class="kind-route"><i></i>bucket</li>
+            </ul>
             <ul class="sr-only" id="routing-summary" aria-label="Contacts of the selected node" hidden></ul>
             <span class="sr-only" id="ring-status" role="status"></span>
           </section>
