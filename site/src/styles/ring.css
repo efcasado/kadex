@@ -182,27 +182,75 @@
   fill: var(--text);
 }
 
+/* Prefix tree. The disc behind the title is its root. */
+
+.tree-root {
+  fill: rgb(10 12 20 / 85%);
+  stroke: rgb(255 255 255 / 16%);
+}
+
+.branch {
+  fill: none;
+  stroke: rgb(255 255 255 / 20%);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  animation: branch-in 500ms ease-out;
+  transition: stroke 240ms, stroke-width 240ms, opacity 240ms;
+}
+
+.branch.is-bucket {
+  stroke: var(--bucket);
+  stroke-width: 1.8;
+  opacity: 0.75;
+}
+
+.branch.is-path {
+  stroke: var(--accent-bright);
+  stroke-width: 2.6;
+}
+
+.branch.is-copy {
+  stroke: color-mix(in srgb, var(--result) 60%, transparent);
+  stroke-width: 1.6;
+}
+
+.branch.is-key {
+  stroke: var(--result);
+  stroke-width: 2.6;
+}
+
+.is-focusing .branch.is-bucket {
+  opacity: 0.25;
+}
+
+.is-focusing .branch.is-hot {
+  opacity: 1;
+  stroke-width: 2.8;
+}
+
+.key-marker {
+  fill: var(--result);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+
+/* The branch colors show the buckets, so chords only appear on demand. */
 .route {
   fill: none;
   stroke: var(--bucket);
   stroke-width: 1.4;
   stroke-dasharray: 1;
-  opacity: 0.55;
+  opacity: 0;
   transition: opacity 240ms, stroke-width 240ms;
 }
 
 .route.is-waiting {
   stroke-dasharray: 0.012 0.012;
-  opacity: 0.35;
 }
 
 .route.is-offline {
   stroke: var(--danger);
   stroke-dasharray: 0.01 0.014;
-}
-
-.is-focusing .route {
-  opacity: 0.12;
 }
 
 .is-focusing .route.is-hot {
@@ -417,8 +465,8 @@
   .node-hit { rx: 33px; ry: 33px; }
   .node-count circle { r: 15px; }
   .node-count text { font-size: 18px; }
-  .center-title { font-size: 35px; }
-  .center-caption { font-size: 20px; letter-spacing: 0; }
+  .center-title { font-size: 32px; }
+  .center-caption { font-size: 18px; letter-spacing: 0; }
   .ring-scale-label, .band-label { font-size: 17px; }
 }
 

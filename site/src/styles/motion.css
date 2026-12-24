@@ -15,6 +15,10 @@
   to { opacity: 0.4; }
 }
 
+@keyframes branch-in {
+  from { opacity: 0; }
+}
+
 @keyframes send {
   /* Dark enough to keep the node's label readable. */
   0% { fill: color-mix(in srgb, var(--kind) 40%, #151a2a); }

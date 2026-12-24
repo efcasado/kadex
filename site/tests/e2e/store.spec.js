@@ -26,6 +26,10 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
   await holder.click();
   await expect(page.locator("#node-keys .value")).toHaveText("city");
   await expect(page.locator("#inspector")).toBeVisible();
+  // The branches now show the node's buckets instead of the key.
+  await expect(page.locator(".key-marker")).toBeHidden();
+  await expect(page.locator(".branch.is-key, .branch.is-copy")).toHaveCount(0);
+  await expect(page.locator(".branch.is-path")).not.toHaveCount(0);
   if (process.env.CAPTURE === "1") {
     await expect(page.locator("#routing-table .bucket-row").first()).toBeVisible();
     await page.waitForTimeout(800);
@@ -38,7 +42,7 @@ test("put stores copies on the closest nodes and get retrieves them", async ({ p
 
   await page.locator("#store-key").fill("language");
   await run(page, "put", "Elixir");
-  await expect(page.locator(".key-marker, .replica-link")).toHaveCount(0);
+  await expect(page.locator(".key-marker")).toBeVisible();
   const totalCopies = () => page.locator(".node-count:visible").evaluateAll((badges) =>
     badges.reduce((sum, badge) => sum + Number(badge.textContent), 0),
   );

@@ -1,4 +1,5 @@
 import { isReply, messageClass } from "./messages.js";
+import { branchBucket, prefixFraction, prefixTree, toBits } from "./tree.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 export const ID_SPACE = 1n << 160n;
@@ -6,6 +7,13 @@ export const ID_SPACE = 1n << 160n;
 const CENTER = 320;
 const NODE_RADIUS = 214;
 const BAND_RADIUS = 238;
+// The title sits inside the root of the prefix tree.
+const ROOT_RADIUS = 92;
+const LEVEL_HEIGHT = 18;
+const DEEPEST_RADIUS = 190;
+// Outside the key badges.
+const KEY_RADIUS = 262;
+const CAPTION_WIDTH = 15;
 const MAX_BANDS = 8;
 const TRAIL_LENGTH = 54;
 const GHOST_MS = 25_000;
@@ -107,6 +115,35 @@ function chordPath(from, to) {
   return `M ${from.x} ${from.y} Q ${controlX} ${controlY} ${to.x} ${to.y}`;
 }
 
+function branchRadius(depth) {
+  return Math.min(ROOT_RADIUS + depth * LEVEL_HEIGHT, DEEPEST_RADIUS);
+}
+
+// Turn along the parent's level, then go straight out to the child.
+export function branchPath(prefix, leaf, leafRadius = NODE_RADIUS) {
+  const parent = prefix.slice(0, -1);
+  const inner = branchRadius(parent.length);
+  const from = prefixFraction(parent);
+  const to = leaf ? idFraction(leaf) : prefixFraction(prefix);
+  const turn = pointAt(to, inner);
+  const end = pointAt(to, leaf ? leafRadius : branchRadius(prefix.length));
+  const line = `${turn.x} ${turn.y} L ${end.x} ${end.y}`;
+  if (parent === "") return `M ${line}`;
+  const start = pointAt(from, inner);
+  return `M ${start.x} ${start.y} A ${inner} ${inner} 0 0 ${to > from ? 1 : 0} ${line}`;
+}
+
+export function wrapCaption(caption, width = CAPTION_WIDTH) {
+  const glue = caption.includes(" · ") ? " · " : " ";
+  const lines = [];
+  for (const part of caption.split(glue)) {
+    const joined = lines.length ? lines.at(-1) + glue + part : part;
+    if (lines.length && joined.length <= width) lines[lines.length - 1] = joined;
+    else lines.push(part);
+  }
+  return lines;
+}
+
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 export function createRing(container, { onSelect }) {
@@ -118,10 +155,6 @@ export function createRing(container, { onSelect }) {
           <stop offset="72%" stop-color="#7c6cf2" stop-opacity="0.07" />
           <stop offset="100%" stop-color="#7c6cf2" stop-opacity="0" />
         </radialGradient>
-        <radialGradient id="center-fade">
-          <stop offset="45%" stop-color="#0a0c14" stop-opacity="0.92" />
-          <stop offset="100%" stop-color="#0a0c14" stop-opacity="0" />
-        </radialGradient>
         <filter id="packet-glow" x="-200%" y="-200%" width="500%" height="500%">
           <feGaussianBlur stdDeviation="3" result="blur" />
           <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
@@ -131,9 +164,10 @@ export function createRing(container, { onSelect }) {
       <g class="ring-scale" aria-hidden="true"></g>
       <circle class="ring-track" cx="320" cy="320" r="${NODE_RADIUS}" />
       <g class="band-layer" aria-hidden="true"></g>
+      <g class="tree-layer" aria-hidden="true"></g>
       <g class="route-layer" aria-hidden="true"></g>
       <g class="ring-center" aria-hidden="true">
-        <circle cx="320" cy="320" r="92" fill="url(#center-fade)" />
+        <circle class="tree-root" cx="320" cy="320" r="${ROOT_RADIUS}" />
         <text class="center-title" x="320" y="314" text-anchor="middle"></text>
         <text class="center-caption" x="320" y="348" text-anchor="middle"></text>
       </g>
@@ -147,12 +181,19 @@ export function createRing(container, { onSelect }) {
   const messageLayer = layer("message-layer");
   const routeLayer = layer("route-layer");
   const bandLayer = layer("band-layer");
+  const treeLayer = layer("tree-layer");
   const centerTitle = layer("center-title");
   const centerCaption = layer("center-caption");
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const nodes = new Map();
   const routes = new Map();
   const packets = new Set();
+  const branches = new Map();
+  const keyMarker = svg("path", { class: "key-marker", d: "M 0 -8 L 8 0 L 0 8 L -8 0 Z", display: "none" });
+  treeLayer.append(keyMarker);
+  let liveIds = [];
+  let activeRecord = null;
+  let filledBuckets = new Set();
   let selected = null;
   let frame = null;
 
@@ -232,7 +273,57 @@ export function createRing(container, { onSelect }) {
     }, GHOST_MS);
   }
 
+  // With a node selected, color each branch by the bucket it falls in.
+  // Otherwise mark the way to the active key and to the nodes that hold it.
+  function drawTree() {
+    const source = nodes.get(selected);
+    const sourceBits = source && toBits(source.id);
+    const key = source || !activeRecord || liveIds.length === 0 ? null : activeRecord.id;
+    const keyBits = key && toBits(key);
+    const holders = key ? [...activeRecord.holders.keys()].map((node) => nodes.get(node)).filter(Boolean) : [];
+    const holderBits = holders.map((entry) => toBits(entry.id));
+    const seen = new Set();
+
+    for (const { prefix, leaf } of prefixTree(key ? [...liveIds, key] : liveIds)) {
+      seen.add(prefix);
+      let branch = branches.get(prefix);
+      if (!branch) {
+        branch = svg("path", { class: "branch" });
+        treeLayer.insertBefore(branch, keyMarker);
+        branches.set(prefix, branch);
+      }
+      const bucket = source ? branchBucket(prefix, sourceBits) : null;
+      branch.setAttribute("d", branchPath(prefix, leaf, leaf === key ? KEY_RADIUS : NODE_RADIUS));
+      branch.classList.toggle("is-path", Boolean(source) && bucket === null);
+      branch.classList.toggle("is-bucket", filledBuckets.has(bucket));
+      branch.classList.toggle("is-key", Boolean(key) && keyBits.startsWith(prefix));
+      branch.classList.toggle("is-copy", holderBits.some((bits) => bits.startsWith(prefix)));
+      if (bucket === null) {
+        delete branch.dataset.index;
+        branch.style.removeProperty("--bucket");
+      } else {
+        branch.dataset.index = bucket;
+        branch.style.setProperty("--bucket", `var(--bucket-${Math.min(bucket, 5)})`);
+      }
+    }
+
+    for (const [prefix, branch] of branches) {
+      if (seen.has(prefix)) continue;
+      branch.remove();
+      branches.delete(prefix);
+    }
+
+    if (key) {
+      const { x, y } = pointForId(key, CENTER, CENTER, KEY_RADIUS);
+      keyMarker.setAttribute("transform", `translate(${x} ${y})`);
+      keyMarker.removeAttribute("display");
+    } else {
+      keyMarker.setAttribute("display", "none");
+    }
+  }
+
   function render(snapshot) {
+    liveIds = snapshot.nodes.map((node) => node.id);
     const live = new Set(snapshot.nodes.map((node) => node.key));
 
     const labels = nodePrefixes(snapshot.nodes, 2);
@@ -261,22 +352,27 @@ export function createRing(container, { onSelect }) {
         nodes.delete(entry.key);
       }
     }
+    drawTree();
   }
 
   function clear() {
     for (const entry of nodes.values()) window.clearTimeout(entry.ghostTimer);
     nodes.clear();
     nodeLayer.replaceChildren();
+    liveIds = [];
+    activeRecord = null;
     clearMessages();
     setRoutes(null, []);
   }
 
   function setCenter(title, caption) {
+    const lines = wrapCaption(caption);
+    const rise = (lines.length - 1) * 9;
     centerTitle.textContent = title;
-    // A key with copies and tombstones can outgrow the ring on one line.
-    const lines = caption.length > 26 ? caption.split(/ · (?!.* · )/) : [caption];
+    centerTitle.setAttribute("y", 314 - rise);
+    centerCaption.setAttribute("y", 344 - rise);
     centerCaption.replaceChildren(
-      ...lines.map((line, index) => svg("tspan", { x: CENTER, dy: index ? "1.6em" : 0 }, line)),
+      ...lines.map((line, index) => svg("tspan", { x: CENTER, dy: index ? "1.35em" : 0 }, line)),
     );
   }
 
@@ -294,6 +390,7 @@ export function createRing(container, { onSelect }) {
     const source = nodes.get(selected);
     const seen = new Set();
     bandLayer.replaceChildren();
+    filledBuckets = new Set();
 
     for (const entry of nodes.values()) {
       entry.group.classList.remove("is-contact");
@@ -302,14 +399,14 @@ export function createRing(container, { onSelect }) {
 
     if (id && source) {
       const deepest = Math.max(-1, ...buckets.map((bucket) => bucket.index));
-      const filled = new Set(buckets.filter((bucket) => bucket.contacts.length > 0).map((bucket) => bucket.index));
+      filledBuckets = new Set(buckets.filter((bucket) => bucket.contacts.length > 0).map((bucket) => bucket.index));
 
       for (let index = 0; index <= Math.min(MAX_BANDS - 1, deepest + 1); index += 1) {
         const { start, size } = bucketRange(id, index);
         const gap = Math.min(0.0025, size / 6);
         const arc = svg("path", {
           d: arcPath(BAND_RADIUS, start + gap, start + size - gap),
-          class: `band ${filled.has(index) ? "is-filled" : ""}`,
+          class: `band ${filledBuckets.has(index) ? "is-filled" : ""}`,
           "data-index": index,
         });
         arc.style.setProperty("--bucket", `var(--bucket-${Math.min(index, 5)})`);
@@ -375,9 +472,10 @@ export function createRing(container, { onSelect }) {
       if (reducedMotion.matches) {
         route.remove();
       } else {
-        route.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400 }).onfinish = () => route.remove();
+        route.animate({ opacity: 0 }, { duration: 400 }).onfinish = () => route.remove();
       }
     }
+    drawTree();
   }
 
   function highlight({ key = null, keys = key === null ? [] : [key], index = null } = {}) {
@@ -388,8 +486,8 @@ export function createRing(container, { onSelect }) {
       route.classList.toggle("is-hot", hot);
     }
 
-    for (const band of bandLayer.querySelectorAll("[data-index]")) {
-      band.classList.toggle("is-hot", index !== null && Number(band.dataset.index) === index);
+    for (const mark of container.querySelectorAll(".band-layer [data-index], .branch")) {
+      mark.classList.toggle("is-hot", index !== null && Number(mark.dataset.index) === index);
     }
 
     for (const entry of nodes.values()) {
@@ -398,6 +496,8 @@ export function createRing(container, { onSelect }) {
   }
 
   function setData(active, liveKeys) {
+    activeRecord = active;
+    drawTree();
     for (const entry of nodes.values()) {
       const kind = !entry.ghost && selected === null && active?.holders.get(entry.key);
       entry.group.classList.toggle("has-copy", kind === "value");
