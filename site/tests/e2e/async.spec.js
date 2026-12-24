@@ -62,7 +62,7 @@ test("fast clicks each add or stop a node", async ({ page }) => {
   const clicks = (id, count) => page.locator(id).evaluate((button, count) => {
     for (let click = 0; click < count; click += 1) button.click();
   }, count);
-  await clicks("#stop-node", 3);
+  await clicks("#stop-random-node", 3);
   await expect(live).toHaveCount(2);
   await clicks("#add-node", 4);
   await expect(live).toHaveCount(6);

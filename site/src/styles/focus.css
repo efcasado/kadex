@@ -147,6 +147,21 @@
   transition: background 160ms, border-color 160ms, opacity 160ms;
 }
 
+/* Stopping the node is not a store operation. */
+.node-actions > #stop-node {
+  margin-left: 13px;
+}
+
+#stop-node::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: -11px;
+  width: 1px;
+  background: var(--line-strong);
+}
+
 .node-actions > button:hover:not(:disabled) {
   background: rgb(255 255 255 / 7%);
 }

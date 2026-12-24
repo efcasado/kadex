@@ -11,7 +11,9 @@ const byId = (id) => document.getElementById(id);
 const elements = {
   addNode: byId("add-node"),
   stopNode: byId("stop-node"),
-  stopLabel: byId("stop-label"),
+  stopRandomNode: byId("stop-random-node"),
+  nodeTotal: byId("node-total"),
+  nodeUnit: byId("node-unit"),
   reset: byId("reset"),
   toggleSettings: byId("toggle-settings"),
   settingsPanel: byId("cluster-settings"),
@@ -90,25 +92,26 @@ function setBusy(busy) {
 }
 
 function updateControls() {
-  const hasSelection = state.selected !== null;
+  const { count, max_nodes } = state.snapshot;
   const unavailable = state.busy || state.failed || !state.ready;
-  const full = state.snapshot.count >= state.snapshot.max_nodes;
+  const full = count >= max_nodes;
+  elements.nodeTotal.textContent = count;
+  elements.nodeUnit.textContent = count === 1 ? "node" : "nodes";
   elements.addNode.disabled = unavailable || full;
-  elements.addNode.title = full && state.ready ? "Stop a node to add another" : "";
+  elements.addNode.title = full && state.ready ? "Stop a node to add another" : "Add node";
+  elements.addNode.classList.toggle("is-next", count === 0);
+  elements.stopRandomNode.disabled = unavailable || randomCandidates().length === 0;
+  elements.stopNode.disabled = unavailable;
   elements.reset.disabled = unavailable;
   for (const [, , select] of settings) select.disabled = unavailable;
-  const noneReady = !state.snapshot.nodes.some((node) => !node.joining);
-  elements.stopNode.disabled = unavailable || (noneReady && !hasSelection);
-  elements.stopLabel.textContent = hasSelection ? `Stop ${labelForKey(state.selected)}` : "Stop node";
-  elements.stopNode.title = hasSelection ? "Stop the selected node" : "Stop a random node";
   const node = nodeByKey(state.selected);
   store.setSource(node ? labelForKey(node.key) : null, unavailable || !node || node.joining);
   // A button loses the focus when it is disabled. After the last add, another
   // press must not stop a node.
-  const { addNode, stopNode, toggleSettings } = elements;
+  const { addNode, stopRandomNode, toggleSettings } = elements;
   const active = document.activeElement;
   if (active === addNode && addNode.disabled) toggleSettings.focus({ preventScroll: true });
-  else if (active === stopNode && stopNode.disabled) addNode.focus({ preventScroll: true });
+  else if (active === stopRandomNode && stopRandomNode.disabled) addNode.focus({ preventScroll: true });
 }
 
 function setRange(select, max) {
@@ -272,11 +275,16 @@ function clearSelection({ keyCentered = false } = {}) {
 
 function applySnapshot(snapshot) {
   state.snapshot = snapshot;
-  if (state.selected !== null && !nodeByKey(state.selected)) clearSelection();
+  const active = document.activeElement;
+  const stopped = state.selected !== null && !nodeByKey(state.selected);
+  const losesFocus = stopped && (elements.focusLine.contains(active) || active.matches(".node.is-selected"));
+  if (stopped) clearSelection();
   if (snapshot.count === 0) state.keyCentered = false;
   ring.render(snapshot);
   updateSelection();
   updateControls();
+  // Another press must not stop a second node.
+  if (losesFocus) (byId("ring").querySelector(".node:not(.is-ghost)") ?? elements.addNode).focus({ preventScroll: true });
 }
 
 let highlighted = null;
@@ -465,10 +473,19 @@ function addNode() {
 // Nodes on their way out, so that a second click stops another one.
 const stopping = new Set();
 
-async function stopNode() {
-  const ready = state.snapshot.nodes.filter((node) => !node.joining && !stopping.has(node.key));
-  const key = state.selected ?? ready[Math.floor(Math.random() * ready.length)]?.key;
-  if (key === undefined || stopping.has(key)) return;
+// The node in the center goes last.
+function randomCandidates() {
+  const { nodes, count } = state.snapshot;
+  return nodes.filter((node) => !node.joining && (node.key !== state.selected || count === 1));
+}
+
+function stopRandomNode() {
+  const candidates = randomCandidates().filter((node) => !stopping.has(node.key));
+  if (candidates.length) stopNode(candidates[Math.floor(Math.random() * candidates.length)].key);
+}
+
+async function stopNode(key) {
+  if (stopping.has(key)) return;
   stopping.add(key);
   await changeNetwork(["remove_node", key]);
   stopping.delete(key);
@@ -533,7 +550,7 @@ function dismissSelection() {
     target = keyBadge(store.active.id) ?? elements.showRing;
   } else {
     target = byId("ring").querySelector(".node.is-selected")
-      ?? [elements.stopNode, elements.addNode, elements.toggleSettings].find((button) => !button.disabled);
+      ?? [elements.addNode, elements.toggleSettings].find((button) => !button.disabled);
     clearSelection();
   }
   if (losesFocus) target?.focus({ preventScroll: true });
@@ -568,7 +585,8 @@ for (const event of ["pointerdown", "focusin"]) {
     }
   });
 }
-elements.stopNode.addEventListener("click", stopNode);
+elements.stopRandomNode.addEventListener("click", stopRandomNode);
+elements.stopNode.addEventListener("click", () => stopNode(state.selected));
 elements.reset.addEventListener("click", resetNetwork);
 const EMPTY_PAGE = "html, body, .site-shell, main, .workspace, .stage, .stage-canvas, .focus-line, .focus-row";
 const DOUBLE_CLICK_MS = 400;

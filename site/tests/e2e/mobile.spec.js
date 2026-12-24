@@ -34,7 +34,7 @@ test.describe("phone interactions", () => {
     await expect(page.locator('#node-actions [data-action="get"]')).toBeFocused();
     await page.locator("#stop-node").tap();
     await expect(page.locator(".node:not(.is-ghost)")).toHaveCount(4);
-    await expect(page.locator("#stop-node")).toBeFocused();
+    await expect(page.locator(".node:not(.is-ghost):focus")).toHaveCount(1);
   });
 
   test("a node's line keeps its place and scrolls to all of its keys", async ({ page }) => {
