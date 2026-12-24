@@ -55,7 +55,7 @@
             <label title="Contacts per routing bucket and maximum lookup results">
               <span>K</span>
               <select id="cluster-k" aria-label="K, bucket capacity and lookup width" disabled>
-                <option selected>20</option>
+                <option selected>4</option>
               </select>
             </label>
             <label title="Target copies per write, including the first. Limited by K and available nodes.">
@@ -68,8 +68,8 @@
               <span>Refresh</span>
               <select id="cluster-refresh" aria-label="Bucket refresh interval" disabled>
                 <option value="15000">15s</option>
-                <option value="30000" selected>30s</option>
-                <option value="60000">1m</option>
+                <option value="30000">30s</option>
+                <option value="60000" selected>1m</option>
                 <option value="300000">5m</option>
                 <option value="900000">15m</option>
                 <option value="3600000">1h</option>
@@ -101,8 +101,8 @@
                 <option value="0">Off</option>
                 <option value="50">50ms</option>
                 <option value="100">100ms</option>
-                <option value="250">250ms</option>
-                <option value="500" selected>500ms</option>
+                <option value="250" selected>250ms</option>
+                <option value="500">500ms</option>
                 <option value="1000">1s</option>
                 <option value="2000">2s</option>
               </select>

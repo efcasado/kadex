@@ -35,6 +35,24 @@ defmodule KadexSite.NetworkTest do
     assert_receive {:kadex_trace, %{type: "lookup", key: 2}}
   end
 
+  test "the network's defaults match the page's settings" do
+    page = File.read!(Path.expand("../../../index.html", __DIR__))
+
+    for {setting, field} <- [
+          {"k", :k},
+          {"replicas", :replication_factor},
+          {"refresh", :refresh_ms},
+          {"repair", :repair_ms},
+          {"stale-after", :stale_after},
+          {"latency", :latency_ms}
+        ] do
+      [_, select] = Regex.run(~r{<select id="cluster-#{setting}".*?>(.*?)</select>}s, page)
+      # An option without a value has it as its text.
+      [value] = Regex.run(~r{\d+(?=" selected>)|(?<=<option selected>)\d+}, select)
+      assert String.to_integer(value) == Map.fetch!(%KadexSite.Network{}, field), setting
+    end
+  end
+
   test "requests name the operation they serve" do
     assert %{ok: true} = reset(6)
     flush_traces()
@@ -73,7 +91,7 @@ defmodule KadexSite.NetworkTest do
     assert %{snapshot: %{nodes: [first | _]}} = reset(2)
     assert_receive {:kadex_trace, %{type: "routing", key: first_key}} when first_key == first.key
     assert %{ok: true, inspection: before_join} = call(["inspect", first.key])
-    assert before_join.k == 20
+    assert before_join.k == 4
     assert before_join.contact_count > 0
     assert before_join.buckets != []
 
@@ -183,7 +201,7 @@ defmodule KadexSite.NetworkTest do
   end
 
   test "joining nodes count towards the limit independently of K" do
-    assert %{snapshot: %{max_nodes: 32, k: 20, replication_factor: 3}} = reset(1, latency: 500)
+    assert %{snapshot: %{max_nodes: 32, k: 4, replication_factor: 3}} = reset(1, latency: 500)
     for _ <- 2..31, do: assert(%{ok: true} = call(["add_node"]))
     assert %{node: %{key: 32, joining: true}} = call(["add_node"])
     assert {:error, message} = call(["add_node"])
@@ -393,7 +411,7 @@ defmodule KadexSite.NetworkTest do
       end
     end
 
-    assert %{snapshot: %{refresh_ms: 30_000, repair_ms: "off"}} = reset(1)
+    assert %{snapshot: %{refresh_ms: 60_000, repair_ms: "off"}} = reset(1)
   end
 
   test "a repair replaces the copy of a stopped holder" do
@@ -492,9 +510,9 @@ defmodule KadexSite.NetworkTest do
     assert %{
              snapshot: %{
                count: 1,
-               k: 20,
+               k: 4,
                replication_factor: 3,
-               refresh_ms: 30_000
+               refresh_ms: 60_000
              }
            } = call(["snapshot"])
 
@@ -544,9 +562,9 @@ defmodule KadexSite.NetworkTest do
   defp configure(opts) do
     call([
       "reset",
-      Keyword.get(opts, :k, 20),
+      Keyword.get(opts, :k, 4),
       Keyword.get(opts, :replication_factor, 3),
-      Keyword.get(opts, :refresh, 30_000),
+      Keyword.get(opts, :refresh, 60_000),
       Keyword.get(opts, :repair, "off"),
       Keyword.get(opts, :stale_after, 2),
       Keyword.get(opts, :latency, 0)

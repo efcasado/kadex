@@ -157,7 +157,7 @@ test("reset restores default settings and clears stored data", async ({ page }) 
   await refresh.selectOption("off");
   await staleAfter.selectOption("5");
   await latency.selectOption("0");
-  await expect(settings).toContainText("Active K 20 · Replicas 3 · Refresh 30s · Stale after 2 · Latency 50ms");
+  await expect(settings).toContainText("Active K 4 · Replicas 3 · Refresh 1m · Stale after 2 · Latency 50ms");
 
   await choose(page, "delete");
   await ttl.selectOption("5");

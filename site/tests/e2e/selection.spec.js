@@ -100,12 +100,21 @@ test("rings tell a node's contacts from waiting and unknown nodes", async ({ pag
   await expect(page.locator(".node.is-contact").first()).toBeVisible();
   await expect(page.locator(".node.is-unknown")).not.toHaveCount(0);
   await expect(page.locator(".node.is-waiting")).not.toHaveCount(0, { timeout: 30_000 });
+  const waiting = page.locator(".node.is-waiting").first();
+  await expect(waiting.locator(".node-clock")).toBeVisible();
+  await expect(waiting).toHaveAccessibleName(/, waiting for a slot in bucket \d+, /);
+  await expect(page.locator(".node.is-unknown").first()).toHaveAccessibleName(/, not a contact of [0-9a-f]{2}, /);
+  await expect(page.locator(".node.is-contact .node-clock:visible")).toHaveCount(0);
 
   const { x, y } = await pointOnBand(page, 0);
   await page.mouse.move(x, y);
   await expect(page.locator("#focus-caption")).toContainText("Bucket 0 · 2 of 2");
   await page.mouse.move(5, 5);
   await expect(page.locator("#focus-caption")).toHaveText("No keys");
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".node-clock:visible")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /waiting for a slot|not a contact/ })).toHaveCount(0);
 });
 
 test("a key badge moves its key to the center, and Back returns to the node", async ({ page }) => {
