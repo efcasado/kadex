@@ -150,19 +150,33 @@ defmodule KadexSite.NetworkTest do
     assert %{snapshot: %{count: 0}} = call(["snapshot"])
   end
 
+  test "nodes join through random joined ones" do
+    assert %{ok: true} = reset(10)
+    nodes = :sys.get_state(@network).nodes
+    peers = for key <- 2..10, do: nodes[key].bootstrap
+
+    assert Enum.all?(Enum.zip(peers, 2..10), fn {peer, key} -> peer in 1..(key - 1) end)
+    # All nine picking the first node by chance is a one in 362,880 event.
+    assert Enum.any?(peers, &(&1 != 1))
+  end
+
   # Before and after the stopped node introduces the other one.
-  for {kind, from, to} <- [{"FIND_NODE", 3, 1}, {"NODES", 1, 3}] do
+  for kind <- ["FIND_NODE", "NODES"] do
     test "a node joins through another one if the first stops after #{kind}" do
       assert %{ok: true} = reset(2, latency: 250)
       flush_traces()
       assert %{node: %{key: 3, joining: true}} = call(["add_node"])
 
-      assert_receive {:kadex_trace, %{kind: unquote(kind), from: unquote(from), to: unquote(to)}},
+      assert_receive {:kadex_trace, %{kind: "PING", from: 3, to: first}}, 2_000
+      [other] = [1, 2] -- [first]
+
+      assert_receive {:kadex_trace, %{kind: unquote(kind), from: from, to: to}}
+                     when {from, to} in [{3, first}, {first, 3}],
                      2_000
 
-      assert %{ok: true} = call(["remove_node", 1])
+      assert %{ok: true} = call(["remove_node", first])
       assert_receive {:kadex_trace, %{change: "joined", node: %{key: 3}, bootstrap: peer}}, 15_000
-      assert peer == 2
+      assert peer == other
     end
   end
 

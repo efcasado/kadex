@@ -280,7 +280,7 @@ defmodule KadexSite.Network do
   defp bootstrap(state, node, run) do
     others = state.nodes |> Map.delete(node.key) |> Map.values()
 
-    case Enum.min_by(others, &{&1.joining, &1.key}, fn -> nil end) do
+    case random_joined(others) || oldest(others) do
       # Every other node has stopped, so this one starts the network anew.
       nil ->
         {[], mark_joined(state, %{node | bootstrap: nil})}
@@ -291,6 +291,17 @@ defmodule KadexSite.Network do
         {[{peer.key, peer.pid}], put_in(state.nodes[node.key], node)}
     end
   end
+
+  defp random_joined(nodes) do
+    case Enum.reject(nodes, & &1.joining) do
+      [] -> nil
+      joined -> Enum.random(joined)
+    end
+  end
+
+  # With no joined node left, the others meet at the same one. Random picks
+  # could split them into separate networks.
+  defp oldest(nodes), do: Enum.min_by(nodes, & &1.key, fn -> nil end)
 
   defp knows_live_node?(state, node) do
     contacts = node.pid |> Kadex.routing_table() |> RoutingTable.contacts()
