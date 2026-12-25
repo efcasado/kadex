@@ -3,7 +3,7 @@ defmodule Kadex.Server do
 
   # The process behind the `Kadex` API. It owns the routing table, the store
   # and the transport, answers peers, and tracks its requests until they are
-  # answered or time out. `Kadex.Operation` runs lookups and writes on top of
+  # answered or time out. `Kadex.Lookup` and `Kadex.Replicas` run on top of
   # it. The Kadex function docs and the how-Kadex-works guide describe both.
 
   use GenServer
@@ -31,6 +31,8 @@ defmodule Kadex.Server do
     :replication_factor,
     :alpha,
     :request_timeout,
+    :lookup_timeout,
+    :write_timeout,
     :refresh_interval,
     :replication_interval,
     :transport,
@@ -63,12 +65,11 @@ defmodule Kadex.Server do
   # Answers `{:pong, contact}`, `:failed` or `:invalid_endpoint`. A timeout that
   # passes before the node answers counts as a failed ping.
   def ping(node, endpoint, reason, timeout) do
-    request = :gen_server.send_request(node, {:ping, endpoint, reason})
+    pending = :gen_server.send_request(node, {:ping, endpoint, reason}, endpoint, no_requests())
 
-    case :gen_server.receive_response(request, timeout) do
-      {:reply, answer} -> answer
-      :timeout -> :failed
-      {:error, {reason, node}} -> exit({reason, {__MODULE__, node}})
+    case next_answer(pending, now() + timeout) do
+      {answer, _endpoint, _pending} -> answer
+      nil -> :failed
     end
   end
 
@@ -83,15 +84,33 @@ defmodule Kadex.Server do
   # Sends a `Kadex.Message` body to a contact. The response is the body of the
   # contact's reply, or `:failed` if the request can't be delivered or times
   # out. The contacts in a `:nodes` reply come as `Kadex.Contact` structs. The
-  # `purpose` is for telemetry.
-  def send_request(node, contact, body, purpose, label, pending),
-    do: :gen_server.send_request(node, {:request, contact, body, purpose}, label, pending)
+  # `purpose` is for telemetry. A write to the node's own contact goes to its
+  # own store.
+  def send_request(node, contact, body, purpose, pending),
+    do: :gen_server.send_request(node, {:request, contact, body, purpose}, contact, pending)
 
-  # Writes to the node's own store. The response is like that of a peer. The
-  # deadline is in Unix time, since the caller may run in another VM, with
-  # another monotonic clock.
-  def send_write(node, key, content, deadline, label, pending),
-    do: :gen_server.send_request(node, {:write, key, content, deadline}, label, pending)
+  def no_requests, do: :gen_server.reqids_new()
+
+  # The next answer with its contact, or `nil` when none is left to wait for or
+  # the deadline has passed.
+  def next_answer(pending, deadline) do
+    case :gen_server.receive_response(pending, {:abs, deadline}, true) do
+      {{:reply, answer}, contact, pending} ->
+        {answer, contact, pending}
+
+      {{:error, {reason, node}}, _contact, pending} ->
+        abandon(pending)
+        exit({reason, {__MODULE__, node}})
+
+      _none_left_or_too_late ->
+        nil
+    end
+  end
+
+  # Keeps the answers still on their way out of the caller's mailbox.
+  def abandon(pending) do
+    with {_answer, _contact, pending} <- :gen_server.receive_response(pending, 0, true), do: abandon(pending)
+  end
 
   def keys(node), do: GenServer.call(node, :keys, :infinity)
 
@@ -161,7 +180,7 @@ defmodule Kadex.Server do
   end
 
   @impl true
-  def handle_call(:contact, _from, state), do: {:reply, %Contact{id: state.id, endpoint: state.endpoint}, state}
+  def handle_call(:contact, _from, state), do: {:reply, own_contact(state), state}
 
   def handle_call(:routing_table, _from, state), do: {:reply, state.table, state}
 
@@ -172,18 +191,31 @@ defmodule Kadex.Server do
         :k,
         :alpha,
         :request_timeout,
+        :lookup_timeout,
+        :write_timeout,
         :replication_factor,
         :max_value_size,
         :accept_deletes
       ])
 
-    {:reply, Map.put(info, :pid, self()), state}
+    {:reply, Map.merge(info, %{pid: self(), contact: own_contact(state)}), state}
   end
 
   def handle_call({:ping, endpoint, reason}, from, state) do
     if state.transport.valid_endpoint?(endpoint),
       do: request(state, endpoint, nil, :ping, %{kind: :ping, reason: reason}, from),
       else: {:reply, :invalid_endpoint, state}
+  end
+
+  # The node is a replica like any other, but takes its own writes unchecked.
+  def handle_call({:request, %{id: id}, {:store, key, deadline, value}, _purpose}, _from, %{id: id} = state) do
+    {reply, state} = write_entry(state, key, {:value, value}, deadline)
+    {:reply, reply, state}
+  end
+
+  def handle_call({:request, %{id: id}, {:delete, key, deadline}, _purpose}, _from, %{id: id} = state) do
+    {reply, state} = write_entry(state, key, :tombstone, deadline)
+    {:reply, reply, state}
   end
 
   def handle_call({:request, contact, body, purpose}, from, state),
@@ -211,11 +243,6 @@ defmodule Kadex.Server do
 
   def handle_call(:keys, _from, state), do: {:reply, Store.keys(state.store), state}
   def handle_call({:entry, key}, _from, state), do: {:reply, Store.entry(state.store, key, now()), state}
-
-  def handle_call({:write, key, content, deadline}, _from, state) do
-    {reply, state} = write_entry(state, key, content, deadline)
-    {:reply, reply, state}
-  end
 
   def handle_call({:drop, key, entry}, _from, state) do
     if Store.entry(state.store, key, now()) == {:ok, entry},
@@ -651,6 +678,8 @@ defmodule Kadex.Server do
     Telemetry.table_changed(state.table, table, contact)
     %{state | table: table}
   end
+
+  defp own_contact(state), do: %Contact{id: state.id, endpoint: state.endpoint}
 
   defp now, do: System.monotonic_time(:millisecond)
 end

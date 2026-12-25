@@ -5,6 +5,28 @@ defmodule Kadex.Server.ValuesTest do
   alias Kadex.Store
   alias Kadex.Transport.LocalProcess
 
+  defmodule SlowStoreTransport do
+    @moduledoc false
+    @behaviour Kadex.Transport
+
+    # LocalProcess, except that delivering a store blocks the node for a while.
+
+    @impl true
+    defdelegate valid_endpoint?(endpoint), to: LocalProcess
+
+    @impl true
+    defdelegate open(opts), to: LocalProcess
+
+    @impl true
+    defdelegate handle_message(info, state), to: LocalProcess
+
+    @impl true
+    def deliver(state, endpoint, message) do
+      if match?({_request_id, _sender_id, {:store, _key, _deadline, _value}}, message), do: Process.sleep(1_000)
+      LocalProcess.deliver(state, endpoint, message)
+    end
+  end
+
   describe "getting values" do
     test "answers from the local entry without a lookup", %{node: node} do
       hold(node, {@request_id, id(1), {:store, id(10), deadline(60_000), "value"}})
@@ -320,6 +342,18 @@ defmodule Kadex.Server.ValuesTest do
       key = id(10)
       assert Kadex.put(node, key, "value", ttl: 60_000, timeout: 60_000) == {:ok, 1}
       assert Store.get(store(node), key, now()) == {:ok, "value"}
+    end
+
+    test "stores locally before a slow delivery to a closer peer", %{node_id: node_id} do
+      node = start_node(transport: SlowStoreTransport, request_timeout: 200)
+      meet(node, self(), id(11))
+      key = id(10)
+      task = Task.async(fn -> Kadex.put(node, key, "value", timeout: 800) end)
+
+      assert_node_sent(node, {request_id, ^node_id, {:find_node, ^key}})
+      send_as(self(), node, {request_id, id(11), {:nodes, []}})
+
+      assert Task.await(task) == {:ok, 1}
     end
 
     test "reports exists, with how many took the value, when any holder holds another", %{
@@ -655,6 +689,12 @@ defmodule Kadex.Server.ValuesTest do
       key = id(10)
       assert Kadex.delete(node, key, ttl: 60_000, timeout: 60_000) == {:ok, 1}
       assert Store.get(store(node), key, now()) == :deleted
+    end
+
+    test "deletes locally even when it takes no deletes from peers" do
+      node = start_node(accept_deletes: false)
+      assert Kadex.delete(node, id(10)) == {:ok, 1}
+      assert Kadex.put(node, id(10), "value") == {:error, {:deleted, 0}}
     end
 
     test "reports not_deleted when no holder takes the delete" do

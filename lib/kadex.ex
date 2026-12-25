@@ -61,8 +61,9 @@ defmodule Kadex do
 
   alias Kadex.Contact
   alias Kadex.ID
-  alias Kadex.Operation
+  alias Kadex.Lookup
   alias Kadex.Options
+  alias Kadex.Replicas
   alias Kadex.Server
   alias Kadex.Store.Expiry
   alias Kadex.Telemetry
@@ -156,9 +157,9 @@ defmodule Kadex do
   defp join_through(%{id: id} = local, endpoint, timeout) do
     with {:ok, %Contact{id: bootstrap_id}} when bootstrap_id != id <-
            ping(local, endpoint, :join, timeout),
-         [neighbor | _] <- Operation.find_node(local, id, timeout, :join) do
+         [neighbor | _] <- Lookup.find_node(local, id, timeout, :join) do
       Enum.each(0..(ID.bucket_index(id, neighbor.id) - 1)//1, fn index ->
-        Operation.find_node(local, ID.random_in_bucket(id, index), timeout, :join)
+        Lookup.find_node(local, ID.random_in_bucket(id, index), timeout, :join)
       end)
     else
       {:ok, %Contact{}} -> {:error, :own_endpoint}
@@ -186,7 +187,7 @@ defmodule Kadex do
     [timeout: timeout] = Keyword.validate!(opts, timeout: nil)
     {local, timeout} = lookup_info!(node, timeout)
 
-    Operation.find_node(local, target, timeout, :caller)
+    Lookup.find_node(local, target, timeout, :caller)
   end
 
   @doc """
@@ -280,7 +281,7 @@ defmodule Kadex do
     {local, timeout} = lookup_info!(node, opts[:timeout])
     accept? = &(byte_size(&1) <= local.max_value_size and verified?(verify, &1))
 
-    Operation.find_value(local, key, timeout, accept?)
+    Replicas.get(local, key, timeout, accept?)
   end
 
   defp verified?(nil, _value), do: true
@@ -324,7 +325,8 @@ defmodule Kadex do
     ttl = opts[:ttl] || @default_ttl
     if !(is_integer(ttl) and ttl > 0), do: raise(ArgumentError, "expected a positive :ttl")
 
-    {local, timeout} = info!(node, opts[:timeout], &Operation.write_timeout/1)
+    local = info!(node, opts[:timeout])
+    timeout = opts[:timeout] || local.write_timeout
     validate_size!(content, local.max_value_size)
 
     if !(timeout > 2 * local.request_timeout) do
@@ -338,7 +340,7 @@ defmodule Kadex do
       raise ArgumentError, "expected :ttl to fit a 64-bit Unix deadline"
     end
 
-    Operation.write(local, key, {content, expiry}, timeout)
+    Replicas.write(local, key, {content, expiry}, timeout)
   end
 
   @doc """
@@ -372,7 +374,8 @@ defmodule Kadex do
   def ping(node, endpoint, opts) when is_list(opts) do
     [timeout: timeout] = Keyword.validate!(opts, timeout: nil)
     started_at = System.monotonic_time(:millisecond)
-    {local, timeout} = info!(node, timeout, &Operation.lookup_timeout/1)
+    local = info!(node, timeout)
+    timeout = timeout || local.lookup_timeout
     deadline = started_at + timeout
 
     Telemetry.ping(local.id, endpoint, fn ->
@@ -405,7 +408,8 @@ defmodule Kadex do
 
   # A lookup's deadline must leave time for at least one request.
   defp lookup_info!(node, timeout) do
-    {local, timeout} = info!(node, timeout, &Operation.lookup_timeout/1)
+    local = info!(node, timeout)
+    timeout = timeout || local.lookup_timeout
 
     if !(timeout > local.request_timeout) do
       raise ArgumentError, "expected a timeout longer than the request timeout"
@@ -414,23 +418,11 @@ defmodule Kadex do
     {local, timeout}
   end
 
-  # What the node says about itself, and the timeout to use. The default one
-  # depends on the node's request timeout.
-  defp info!(node, nil, default) do
-    local = Server.info(node, @info_timeout)
-    {local, default.(local.request_timeout)}
-  end
+  # What the node says about itself.
+  defp info!(node, nil), do: Server.info(node, @info_timeout)
+  defp info!(node, timeout) when is_integer(timeout) and timeout in 1..@max_timeout, do: Server.info(node, timeout)
 
-  defp info!(node, timeout, _default) do
-    validate_timeout!(timeout)
-    {Server.info(node, timeout), timeout}
-  end
-
-  defp validate_timeout!(timeout) do
-    if !(is_integer(timeout) and timeout in 1..@max_timeout) do
-      raise ArgumentError, "expected a timeout from 1 to #{@max_timeout} milliseconds"
-    end
-  end
+  defp info!(_node, _timeout), do: raise(ArgumentError, "expected a timeout from 1 to #{@max_timeout} milliseconds")
 
   defp validate_size!({:value, value}, max) when byte_size(value) > max,
     do: raise(ArgumentError, "expected a value up to #{max} bytes")

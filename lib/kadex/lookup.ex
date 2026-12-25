@@ -1,126 +1,93 @@
 defmodule Kadex.Lookup do
   @moduledoc false
 
-  # Kademlia's iterative lookup, as a pure state machine: it decides whom to
-  # ask and when the answer is complete, but sends nothing and keeps no timers.
-  # The caller asks every contact `next_contacts/1` returns, reports each one
-  # with `put_reply/3` or `put_failure/2`, and repeats until `done?/1`. It
-  # passes on only replies that match their request and come from the contact
-  # asked.
-  #
-  # Every contact is `:new`, `:waiting`, `:responded` or `:failed`. The lookup
-  # is done once the `k` closest contacts that have not failed have all
-  # responded. Each contact is asked once, and again only if it failed and a
-  # later reply lists it at another endpoint.
+  # Kademlia's iterative lookup. It runs in the calling process, which asks the
+  # node to send each request. `Kadex.Shortlist` decides whom to ask. `local` is
+  # what `Kadex.Server.info/1` returns.
 
-  alias Kadex.Contact
-  alias Kadex.ID
+  alias Kadex.Server
+  alias Kadex.Shortlist
+  alias Kadex.Telemetry
 
-  @enforce_keys [:local_id, :target, :k, :alpha]
-  defstruct [:local_id, :target, :k, :alpha, contacts: %{}]
-
-  @type status :: :new | :waiting | :responded | :failed
-
-  @type t :: %__MODULE__{
-          local_id: ID.t(),
-          target: ID.t(),
-          k: pos_integer(),
-          alpha: pos_integer(),
-          contacts: %{optional(ID.t()) => {Contact.t(), status()}}
-        }
-
-  # Keeps only the `k` given contacts closest to the target, without the local
-  # identifier.
-  @spec new(ID.t(), ID.t(), [Contact.t()], k: pos_integer(), alpha: pos_integer()) :: t()
-  def new(local_id, target, contacts, opts) do
-    __MODULE__ |> struct!([local_id: local_id, target: target] ++ opts) |> merge(contacts)
+  def find_node(local, target, timeout, reason) do
+    purpose = %{kind: :find_node, reason: reason}
+    Telemetry.lookup(local.id, purpose, target, fn -> closest(local, purpose, target, now() + timeout) end)
   end
 
-  # Returns the contacts to ask now, nearest first, and marks them as waiting.
-  # Only contacts among the `k` closest are asked, but every waiting contact takes
-  # one of the `alpha` slots, even once closer contacts have pushed it out.
-  @spec next_contacts(t()) :: {[Contact.t()], t()}
-  def next_contacts(%__MODULE__{} = lookup) do
-    waiting = Enum.count(lookup.contacts, &match?({_id, {_contact, :waiting}}, &1))
-    contacts = lookup |> closest() |> with_status(:new) |> Enum.take(max(lookup.alpha - waiting, 0))
-
-    {contacts, Enum.reduce(contacts, lookup, &put_status(&2, &1, :waiting))}
+  # The closest contacts that answered, and the number of queries it took.
+  def closest(local, purpose, target, deadline) do
+    {_outcome, lookup} = run(local, purpose, {:find_node, target}, deadline)
+    {Shortlist.result(lookup.shortlist), lookup.queries}
   end
 
-  # Marks the contact as responded and adds the contacts it returned. A reply is
-  # ignored once the lookup is done, or if the contact isn't waiting at that
-  # endpoint. A known contact keeps its status and endpoint, except that a failed
-  # one listed at another endpoint is asked again there.
-  #
-  # Returned entries without a valid identifier are skipped, the first entry for
-  # each identifier wins, and only the `k` closest to the target are kept,
-  # without the local identifier. The caller validates their endpoints.
-  @spec put_reply(t(), Contact.t(), [term()]) :: t()
-  def put_reply(%__MODULE__{} = lookup, %Contact{} = contact, contacts) when is_list(contacts) do
-    if waiting?(lookup, contact) and not done?(lookup) do
-      lookup
-      |> put_status(contact, :responded)
-      |> merge(Enum.filter(contacts, &valid_contact?/1))
+  # The first value that `accept?` takes, and the number of queries it took.
+  def find_value(local, purpose, key, deadline, accept?) do
+    case run(local, purpose, {:find_value, key}, deadline, accept?) do
+      {{:value, value}, lookup} -> {{:ok, value}, lookup.queries}
+      {:done, %{answered?: false, queries: queries}} when queries > 0 -> {{:error, :unreachable}, queries}
+      {_deleted_or_done, lookup} -> {{:error, :not_found}, lookup.queries}
+    end
+  end
+
+  # Asks the closest contacts, `alpha` at a time, and learns closer ones from
+  # their answers. It ends when the shortlist is done, at the first value or
+  # tombstone, when it has sent `10 * k` queries and none is left to wait for,
+  # or at the deadline.
+  defp run(local, purpose, {_type, target} = query, deadline, accept? \\ fn _value -> true end) do
+    seeds = Server.start_lookup(local.pid, target, deadline - now())
+
+    ask(%{
+      pid: local.pid,
+      purpose: purpose,
+      query: query,
+      accept?: accept?,
+      deadline: deadline,
+      shortlist: Shortlist.new(local.id, target, seeds, k: local.k, alpha: local.alpha),
+      pending: Server.no_requests(),
+      queries: 0,
+      max_queries: 10 * local.k,
+      answered?: false
+    })
+  end
+
+  defp ask(lookup) do
+    {contacts, shortlist} = Shortlist.next_contacts(lookup.shortlist)
+    contacts = Enum.take(contacts, lookup.max_queries - lookup.queries)
+
+    pending =
+      Enum.reduce(contacts, lookup.pending, &Server.send_request(lookup.pid, &1, lookup.query, lookup.purpose, &2))
+
+    wait(%{lookup | shortlist: shortlist, pending: pending, queries: lookup.queries + length(contacts)})
+  end
+
+  defp wait(lookup) do
+    if Shortlist.done?(lookup.shortlist) or now() >= lookup.deadline do
+      stop(lookup, :done)
     else
-      lookup
+      case Server.next_answer(lookup.pending, lookup.deadline) do
+        {answer, contact, pending} -> learn(%{lookup | pending: pending}, contact, answer)
+        nil -> stop(lookup, :done)
+      end
     end
   end
 
-  @spec put_failure(t(), Contact.t()) :: t()
-  def put_failure(%__MODULE__{} = lookup, %Contact{} = contact) do
-    if waiting?(lookup, contact), do: put_status(lookup, contact, :failed), else: lookup
+  defp learn(lookup, contact, {:nodes, contacts}),
+    do: ask(%{lookup | shortlist: Shortlist.put_reply(lookup.shortlist, contact, contacts), answered?: true})
+
+  defp learn(lookup, contact, :failed), do: ask(%{lookup | shortlist: Shortlist.put_failure(lookup.shortlist, contact)})
+
+  defp learn(lookup, _contact, :deleted), do: stop(lookup, :deleted)
+
+  defp learn(lookup, contact, {:value, value}) do
+    if lookup.accept?.(value),
+      do: stop(lookup, {:value, value}),
+      else: learn(%{lookup | answered?: true}, contact, :failed)
   end
 
-  # Whether the `k` closest contacts that have not failed have all responded. A
-  # lookup that is done stays done.
-  @spec done?(t()) :: boolean()
-  def done?(%__MODULE__{} = lookup) do
-    Enum.all?(closest(lookup), &(elem(&1, 1) == :responded))
+  defp stop(lookup, outcome) do
+    Server.abandon(lookup.pending)
+    {outcome, lookup}
   end
 
-  # The `k` closest contacts that responded, nearest first. Before `done?/1`, it
-  # is the best result so far.
-  @spec result(t()) :: [Contact.t()]
-  def result(%__MODULE__{} = lookup), do: lookup |> sorted() |> with_status(:responded) |> Enum.take(lookup.k)
-
-  defp with_status(contacts, status), do: for({contact, ^status} <- contacts, do: contact)
-
-  defp closest(lookup) do
-    lookup
-    |> sorted()
-    |> Enum.reject(&(elem(&1, 1) == :failed))
-    |> Enum.take(lookup.k)
-  end
-
-  defp sorted(lookup) do
-    lookup.contacts
-    |> Map.values()
-    |> Enum.sort_by(fn {contact, _status} -> ID.distance(lookup.target, contact.id) end)
-  end
-
-  defp waiting?(lookup, contact), do: Map.get(lookup.contacts, contact.id) == {contact, :waiting}
-
-  defp merge(lookup, contacts) do
-    contacts
-    |> Enum.uniq_by(& &1.id)
-    |> Enum.reject(&(&1.id == lookup.local_id))
-    |> Enum.sort_by(&ID.distance(lookup.target, &1.id))
-    |> Enum.take(lookup.k)
-    |> Enum.reduce(lookup, &add/2)
-  end
-
-  defp add(contact, lookup) do
-    case Map.fetch(lookup.contacts, contact.id) do
-      :error -> put_status(lookup, contact, :new)
-      {:ok, {known, :failed}} when known != contact -> put_status(lookup, contact, :new)
-      {:ok, _known} -> lookup
-    end
-  end
-
-  defp put_status(lookup, contact, status) do
-    %{lookup | contacts: Map.put(lookup.contacts, contact.id, {contact, status})}
-  end
-
-  defp valid_contact?(%Contact{id: id}), do: ID.valid?(id)
-  defp valid_contact?(_other), do: false
+  defp now, do: System.monotonic_time(:millisecond)
 end
