@@ -187,12 +187,19 @@ defmodule Kadex.Options do
         opts = Keyword.put_new(opts, :replication_factor, opts[:k])
         validate_replication_factor!(opts)
         for key <- [:refresh_interval, :replication_interval], do: validate_interval!(opts, key)
-        opts
+        opts ++ default_timeouts(opts[:request_timeout])
 
       {:error, error} ->
         raise ArgumentError, Exception.message(error)
     end
   end
+
+  # Ten seconds, or two request timeouts if that is longer. A write gets one more,
+  # since it follows its lookup.
+  defp default_timeouts(request_timeout),
+    do: [lookup_timeout: default_timeout(2 * request_timeout), write_timeout: default_timeout(3 * request_timeout)]
+
+  defp default_timeout(timeout), do: timeout |> max(10_000) |> min(@max_timeout)
 
   defp validate_replication_factor!(opts) do
     if opts[:replication_factor] > opts[:k],

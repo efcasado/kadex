@@ -149,9 +149,9 @@ have all replied. That is the paper's stopping rule. Kadex adds two
 safety nets: a lookup sends at most `10 * k` queries, and at its deadline it
 answers with the best it has found.
 
-The lookup itself sends nothing and keeps no timers. It is a pure state
-machine: given replies and timeouts, it decides whom to ask next and when
-the answer is complete. The rest is a loop in the calling process, which has
+A shortlist of contacts makes the decisions. It is a pure state machine that
+sends nothing and keeps no timers: given replies and timeouts, it says whom to
+ask next and when the answer is complete. The rest is a loop in the calling process, which has
 the node send the queries and feeds the replies and timeouts back in. The
 node tracks each query until it is answered or times out, but never blocks on
 one, so it keeps answering peers and other callers while lookups run. That
@@ -517,12 +517,14 @@ identifier over only once its old endpoint has stopped answering.
 ## Where to go from here
 
 The pure modules are the easiest way into the code: identifiers, the routing
-table, the [lookup](https://github.com/efcasado/kadex/blob/main/lib/kadex/lookup.ex)
-and the [store's rules](https://github.com/efcasado/kadex/blob/main/lib/kadex/store.ex),
+table, the [shortlist](https://github.com/efcasado/kadex/blob/main/lib/kadex/shortlist.ex)
+of a lookup and the [store's rules](https://github.com/efcasado/kadex/blob/main/lib/kadex/store.ex),
 each tested on its own, with property tests. The node process in
 [`lib/kadex/server.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/server.ex)
-ties them to a transport and timers. Lookups and writes, in
-[`lib/kadex/operation.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/operation.ex),
+ties them to a transport and timers. Lookups, in
+[`lib/kadex/lookup.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/lookup.ex),
+and reads and writes of values, in
+[`lib/kadex/replicas.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/replicas.ex),
 run on top of it in the process that calls `Kadex`, the public API. The
 node's own refreshes and repairs, in
 [`lib/kadex/maintenance.ex`](https://github.com/efcasado/kadex/blob/main/lib/kadex/maintenance.ex),

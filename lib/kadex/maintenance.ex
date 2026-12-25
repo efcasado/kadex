@@ -4,7 +4,8 @@ defmodule Kadex.Maintenance do
   # What a node does on its own timers and before it stops. Each function runs
   # in a task the node starts, and returns when its round is over.
 
-  alias Kadex.Operation
+  alias Kadex.Lookup
+  alias Kadex.Replicas
   alias Kadex.Server
 
   # A lookup that reaches a dead node waits for a request timeout, so
@@ -42,27 +43,26 @@ defmodule Kadex.Maintenance do
   def refresh(pid) do
     if target = Server.refresh_target(pid) do
       local = Server.info(pid)
-      Operation.find_node(local, target, Operation.lookup_timeout(local.request_timeout), :refresh)
+      Lookup.find_node(local, target, local.lookup_timeout, :refresh)
       refresh(pid)
     end
   end
 
   # Sends every entry the node holds to the nodes closest to its key. Entries
   # keep their own deadlines.
-  def repair(pid), do: send_entries(pid, &Operation.repair/4)
+  def repair(pid), do: send_entries(pid, &Replicas.repair/4)
 
   # The same for a node that is about to stop, which leaves itself out.
-  def handoff(pid), do: send_entries(pid, &Operation.handoff/4)
+  def handoff(pid), do: send_entries(pid, &Replicas.handoff/4)
 
   defp send_entries(pid, send_entry) do
     local = Server.info(pid)
-    timeout = Operation.write_timeout(local.request_timeout)
 
     pid
     |> Server.keys()
     |> Task.async_stream(
       fn key ->
-        with {:ok, entry} <- Server.entry(pid, key), do: send_entry.(local, key, entry, timeout)
+        with {:ok, entry} <- Server.entry(pid, key), do: send_entry.(local, key, entry, local.write_timeout)
       end,
       max_concurrency: @concurrent_entries,
       timeout: :infinity
