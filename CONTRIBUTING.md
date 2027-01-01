@@ -11,7 +11,7 @@ mise install
 mise setup
 ```
 
-The tool versions are defined in [mise.toml](mise.toml).
+The tool versions are defined in [mise.toml](https://github.com/efcasado/kadex/blob/main/mise.toml).
 
 ## Verification
 
@@ -40,3 +40,7 @@ mise check
 Keep each pull request focused on one contribution and include the tests and documentation it needs.
 
 We use Conventional Commits for commit messages and pull request titles, such as `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `ci:`, and `chore:`. Add a `!` for a breaking change, as in `refactor!:`.
+
+## Releases
+
+[release-please](https://github.com/googleapis/release-please) keeps a release pull request open with the next version and its changelog, built from the commit messages on `main`. Changes that only touch `site/` don't count. Merging it tags the version and publishes the package to Hex. Until 1.0, a breaking change raises the minor version.

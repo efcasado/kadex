@@ -1,10 +1,13 @@
 defmodule Kadex.MixProject do
   use Mix.Project
 
+  @version "0.1.0"
+  @source_url "https://github.com/efcasado/kadex"
+
   def project do
     [
       app: :kadex,
-      version: "0.1.0",
+      version: @version,
       elixir: "~> 1.20",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
@@ -13,7 +16,7 @@ defmodule Kadex.MixProject do
       description: description(),
       package: package(),
       docs: docs(),
-      source_url: "https://github.com/efcasado/kadex"
+      source_url: @source_url
     ]
   end
 
@@ -43,10 +46,11 @@ defmodule Kadex.MixProject do
 
   defp package do
     [
-      files: ~w(lib guides .formatter.exs mix.exs README.md CONTRIBUTING.md LICENSE),
+      files: ~w(lib guides .formatter.exs mix.exs README.md CHANGELOG.md CONTRIBUTING.md LICENSE),
       licenses: ["MIT"],
       links: %{
-        "GitHub" => "https://github.com/efcasado/kadex"
+        "GitHub" => @source_url,
+        "Changelog" => "#{@source_url}/blob/main/CHANGELOG.md"
       }
     ]
   end
@@ -54,12 +58,16 @@ defmodule Kadex.MixProject do
   defp docs do
     [
       main: "Kadex",
+      source_ref: "v#{@version}",
+      logo: "assets/logo/kadex-icon.svg",
+      assets: %{"assets/logo" => "assets/logo"},
       extras: [
         "README.md",
         "guides/how-kadex-works.md",
         "guides/phoenix.md",
         "guides/transports.md",
         "guides/telemetry.md",
+        "CHANGELOG.md",
         "CONTRIBUTING.md"
       ],
       before_closing_body_tag: &before_closing_body_tag/1,

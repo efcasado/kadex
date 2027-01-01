@@ -1,6 +1,8 @@
 # Kadex
 
 [![CI](https://img.shields.io/github/actions/workflow/status/efcasado/kadex/ci.yml?branch=main&label=CI&logo=github&logoColor=white&labelColor=343b42)](https://github.com/efcasado/kadex/actions/workflows/ci.yml)
+[![Hex](https://img.shields.io/hexpm/v/kadex?label=Hex&logo=elixir&logoColor=white&labelColor=343b42&color=7054d3)](https://hex.pm/packages/kadex)
+[![HexDocs](https://img.shields.io/badge/HexDocs-7054d3?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNCIgaGVpZ2h0PSIxNCI%2BPHBhdGggZD0iTTEgMmg0cTIgMCAyIDJ2OHEwLTEtMi0xSDFaTTEzIDJIOXEtMiAwLTIgMnY4cTAtMSAyLTFoNFoiIGZpbGw9Im5vbmUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMS41IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8%2BPC9zdmc%2B&labelColor=343b42)](https://hexdocs.pm/kadex)
 [![See it live!](https://img.shields.io/badge/See%20it%20live%21-7054d3?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNCIgaGVpZ2h0PSIxNCI%2BPHBhdGggZD0iTTMgMSAxMyA3IDMgMTNaIiBmaWxsPSJ3aGl0ZSIvPjwvc3ZnPg%3D%3D&labelColor=343b42)](https://efcasado.github.io/kadex/)
 
 <img src="assets/logo/kadex-icon.svg" alt="Kadex logo" width="96">
@@ -10,14 +12,17 @@ Kadex is a distributed hash table for Elixir, based on the
 It spreads expiring values across a network of nodes, with no central server.
 See [how it works](guides/how-kadex-works.md).
 
+> **Warning:** Kadex is a work in progress. Its public API is likely to break
+> before it reaches 1.0.0.
+
 ## Installation
 
-Add Kadex to your `mix.exs` dependencies:
+Kadex needs Elixir 1.20 or later. Add it to your `mix.exs` dependencies:
 
 ```elixir
 def deps do
   [
-    {:kadex, github: "efcasado/kadex", branch: "main"}
+    {:kadex, "~> 0.1.0"} # x-release-please-version
   ]
 end
 ```

@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+
+    steps:
+      - name: Update the release pull request or create the release
+        id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ secrets.GH_PAT_HEX }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # A separate job, so that a failed publish can be rerun on its own.
+  publish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the release
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+
+      - name: Install mise
+        uses: jdx/mise-action@v5.6.2
+        with:
+          experimental: true
+
+      - name: Set up project
+        run: |
+          mise install
+          mise setup
+
+      - name: Publish package to Hex
+        shell: 'script -q -e -c "bash --noprofile --norc -eo pipefail {0}"'
+        run: mise exec -- mix hex.publish --yes
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
